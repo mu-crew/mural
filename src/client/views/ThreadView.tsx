@@ -226,7 +226,12 @@ class TurnBoundary extends Component<{ text: string; children: ReactNode }, { fa
 }
 
 const CLUSTER =
-  "absolute right-0 top-0 flex items-center gap-2 text-xs text-zinc-500 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-within:opacity-100 [@media(hover:none)]:opacity-100";
+  "mb-1 flex items-center justify-end gap-2 text-[11px] text-zinc-500 opacity-60 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100";
+
+function shortTime(ts: string): string {
+  const m = /T(\d{2}:\d{2}:\d{2})/.exec(ts);
+  return m?.[1] ?? ts;
+}
 
 function ToolRow({
   tc,
@@ -339,10 +344,12 @@ function TurnCard({
         : node.role === "summary"
           ? "Summary"
           : "System";
-  const cluster = (
+  const cluster = narration ? null : (
     <div className={CLUSTER}>
       {node.retracted && <span className="rounded bg-zinc-800 px-1 opacity-100">retracted</span>}
-      <time title={node.timestamp}>{node.timestamp}</time>
+      <time title={node.timestamp} className="font-mono tabular-nums">
+        {shortTime(node.timestamp)}
+      </time>
       {actions}
     </div>
   );
@@ -401,7 +408,8 @@ function TurnCard({
 
   if (node.role === "user") {
     return (
-      <article {...common} className={`group relative mt-8 mb-3 first:mt-0 ${retracted}`}>
+      <article {...common} className={`group relative mt-6 mb-3 first:mt-0 ${retracted}`}>
+        {cluster}
         <div className="whitespace-pre-wrap border-l-2 border-blue-400/60 py-0.5 pl-4 text-[15px] font-medium leading-7 text-zinc-50">
           {node.text && (
             <TurnBoundary text={node.text}>
@@ -412,7 +420,6 @@ function TurnCard({
         <div className="ml-4 flex flex-wrap gap-2">
           <TurnImages node={node} tree={tree} />
         </div>
-        {cluster}
         {comment}
       </article>
     );
@@ -438,6 +445,7 @@ function TurnCard({
       {...(isError ? { role: "alert" } : {})}
       className={`group relative ${narration ? "mt-1" : "mt-4"} ${frame} ${retracted}`}
     >
+      {cluster}
       {isError && (
         <div
           className={`mb-1 text-xs font-semibold uppercase tracking-wide ${aborted ? "text-amber-300" : "text-red-300"}`}
@@ -462,7 +470,6 @@ function TurnCard({
       {tools.length > 0 && <div className="mt-1">{tools}</div>}
 
       {delegate}
-      {cluster}
       {comment}
     </article>
   );
