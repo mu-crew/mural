@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { CommentAnchor, InlineComment } from "../../shared/types";
 import { type FileInfo, type LoadedFile, loadFileInfo, type PreviewTarget } from "../lib/artifacts";
 import { copyImageFromUrl } from "../lib/clipboard";
+import { modalOpen } from "../lib/keys";
 import { isTypingTarget } from "../lib/nav";
 import { CommentBox } from "./Composer";
 import { CopyButton } from "./CopyButton";
@@ -157,6 +158,7 @@ function useEscapeClose(onClose: () => void) {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape" || isTypingTarget(e.target) || e.metaKey || e.ctrlKey || e.altKey)
         return;
+      if (modalOpen()) return;
       if (document.querySelector("[data-thread-actions] [role=menu]")) return;
       e.stopImmediatePropagation();
       ref.current();

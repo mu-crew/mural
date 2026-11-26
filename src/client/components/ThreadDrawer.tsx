@@ -2,6 +2,7 @@ import { type ReactNode, useEffect, useState } from "react";
 import type { TaskDetail, WorkGraph } from "../../shared/types";
 import type { ArtifactRef } from "../lib/artifacts";
 import { buildLineage, type LineageNode, splitKey } from "../lib/dag-context";
+import { modalOpen } from "../lib/keys";
 import { THREAD_ACTIONS, type ThreadActionContext } from "../lib/thread-actions";
 import { useJson } from "../lib/useJson";
 import type { OutlineEntry } from "../lib/work-runs";
@@ -423,7 +424,7 @@ export function ThreadActionsMenu({
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
+      if (e.key !== "Escape" || modalOpen()) return;
       e.stopImmediatePropagation();
       setOpen(false);
     };

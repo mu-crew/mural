@@ -25,6 +25,7 @@ import {
   pushEntry,
   type Route,
 } from "./lib/history";
+import { CHORD_MS, chordStep, IDLE_CHORD } from "./lib/keys";
 import { isTypingTarget } from "./lib/nav";
 import { useJson } from "./lib/useJson";
 import { AgentsView } from "./views/AgentsView";
@@ -535,6 +536,32 @@ export function App() {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [palette, help, goal, view, detail, returnToGoal]);
+
+  // `g n|a|g|o`: direct tab switch (1s window). Plain `g` is never consumed, so Thread/Goal `g` still works.
+  useEffect(() => {
+    let chord = IDLE_CHORD;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.metaKey || e.ctrlKey || e.altKey || e.repeat || isTypingTarget(e.target)) return;
+      if (e.key.length !== 1 || palette || help) {
+        chord = IDLE_CHORD;
+        return;
+      }
+      const step = chordStep(chord, e.key, Date.now());
+      chord = step.state;
+      clearTimeout(timer);
+      if (chord.armedAt !== null) timer = setTimeout(() => (chord = IDLE_CHORD), CHORD_MS);
+      if (!step.view) return;
+      e.preventDefault();
+      if (step.view === "goal" && goal) returnToGoal();
+      else onSwitchView(step.view);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => {
+      clearTimeout(timer);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [palette, help, goal, returnToGoal, onSwitchView]);
 
   const onOpenGraph = useCallback(
     (ws: string, focus?: string) => {

@@ -1,20 +1,68 @@
-export const SHORTCUTS: [string, string][] = [
-  ["j / ↓", "Next item"],
-  ["k / ↑", "Previous item"],
-  ["Enter", "Open selected item"],
-  ["Esc", "Clear filter / go back / close"],
-  ["/", "Focus filter / search"],
-  ["f / 0", "Graph: fit & recenter"],
-  ["1", "Graph: reset 100% zoom"],
-  ["+ / -", "Graph: zoom in / out"],
-  ["\\", "Thread: toggle drawer"],
-  ["1 / 2 / 3", "Thread: Outline / Task & Verdicts / Lineage"],
-  ["d", "Thread: worktree diff"],
-  ["O", "Thread: expand / collapse all work runs"],
-  ["G / g", "Thread: latest / top"],
-  ["⌘K / Ctrl+K", "Command palette"],
-  ["?", "Toggle this help"],
+export type ShortcutSection = { title: string; rows: [string, string][] };
+
+/** Every row maps to a real handler; test/ui-keyboard-audit.test.tsx pins the keys. */
+export const SHORTCUT_SECTIONS: ShortcutSection[] = [
+  {
+    title: "Global",
+    rows: [
+      ["⌘K / Ctrl+K", "Command palette (↑↓ / Ctrl+N/P move, Enter run, Esc close)"],
+      ["?", "Toggle this help"],
+      ["Alt+[ / Alt+]", "History back / forward"],
+      ["Esc", "Peel off: menu → help/palette → drawer/preview → peek → thread/task"],
+    ],
+  },
+  {
+    title: "Navigation",
+    rows: [
+      ["g n / g a / g g / g o", "Go to Next / Agents / Graph / Goal (second key within 1s)"],
+      ["j / ↓", "Next item (Next, Agents, Goal)"],
+      ["k / ↑", "Previous item (Next, Agents, Goal)"],
+      ["Enter", "Open selected item"],
+      ["/", "Focus filter / search"],
+      ["Esc", "Leave filter; clear Next filters"],
+      ["u", "Return to the pinned Goal"],
+    ],
+  },
+  {
+    title: "Graph",
+    rows: [
+      ["f / 0", "Fit & recenter"],
+      ["1", "Reset 100% zoom"],
+      ["+ / = / -", "Zoom in / out"],
+      ["Enter", "Open selected node"],
+      ["/", "Search nodes (↑↓ move, Enter jump, Esc cancel)"],
+    ],
+  },
+  {
+    title: "Goal",
+    rows: [
+      ["j / k", "Move through the task list"],
+      ["Enter / Space", "Open peek (or task when no thread)"],
+      ["z", "Expand / collapse rows"],
+      ["g / u", "Jump to the goal row"],
+      ["/", "Focus goal filter"],
+      ["Esc", "Close peek, then bundle"],
+    ],
+  },
+  {
+    title: "Thread",
+    rows: [
+      ["g", "Scroll to top"],
+      ["G", "Scroll to latest"],
+      ["/", "Search thread"],
+      ["[ / ]", "Previous / next prompt"],
+      ["\\", "Toggle drawer"],
+      ["1 / 2 / 3 / 4", "Outline / Task & Verdicts / Lineage / Artifacts"],
+      ["d", "Worktree diff"],
+      ["O", "Expand / collapse all work runs"],
+      ["Ctrl+Enter / ⌘Enter", "Send message"],
+      ["Esc (composer)", "Abort & edit last prompt, else leave the box"],
+      ["← / → (panel edge)", "Resize side panel"],
+    ],
+  },
 ];
+
+export const SHORTCUTS: [string, string][] = SHORTCUT_SECTIONS.flatMap((s) => s.rows);
 
 export function ShortcutHelp({ open, onClose }: { open: boolean; onClose: () => void }) {
   if (!open) return null;
@@ -27,18 +75,23 @@ export function ShortcutHelp({ open, onClose }: { open: boolean; onClose: () => 
       <div
         role="dialog"
         aria-label="Keyboard shortcuts"
-        className="w-80 rounded-lg border border-zinc-700 bg-[#14161b] p-4 text-sm"
+        className="max-h-[80vh] w-[28rem] overflow-y-auto rounded-lg border border-zinc-700 bg-[#14161b] p-4 text-sm"
         onMouseDown={(e) => e.stopPropagation()}
       >
         <h2 className="mb-2 font-semibold">Keyboard shortcuts</h2>
-        <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1">
-          {SHORTCUTS.map(([k, d]) => (
-            <div key={k} className="contents">
-              <dt className="font-mono text-zinc-300">{k}</dt>
-              <dd className="text-zinc-400">{d}</dd>
-            </div>
-          ))}
-        </dl>
+        {SHORTCUT_SECTIONS.map((sec) => (
+          <section key={sec.title} aria-label={sec.title} className="mb-3">
+            <h3 className="mb-1 text-xs uppercase tracking-wide text-zinc-500">{sec.title}</h3>
+            <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1">
+              {sec.rows.map(([k, d]) => (
+                <div key={k} className="contents">
+                  <dt className="font-mono text-zinc-300">{k}</dt>
+                  <dd className="text-zinc-400">{d}</dd>
+                </div>
+              ))}
+            </dl>
+          </section>
+        ))}
       </div>
     </div>
   );

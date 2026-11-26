@@ -59,6 +59,7 @@ import {
 import { formatTurnForCopy } from "../lib/clipboard";
 import { useComments } from "../lib/comments";
 import { buildDagContext, buildTaskRefMap, splitKey } from "../lib/dag-context";
+import { modalOpen } from "../lib/keys";
 import { isTypingTarget } from "../lib/nav";
 import {
   defaultLeaf,
@@ -766,7 +767,7 @@ function ThreadBody({
   // closes only the open overlay before App's (bubble) handler can close the thread.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (isTypingTarget(e.target) || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (isTypingTarget(e.target) || e.metaKey || e.ctrlKey || e.altKey || modalOpen()) return;
       if (e.key === "Escape") {
         // The actions menu closes itself (its own capture listener); never also close the drawer.
         const menuOpen = !!document.querySelector("[data-thread-actions] [role=menu]");

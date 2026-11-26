@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import type { ConversationTree } from "../../shared/types";
+import { modalOpen } from "../lib/keys";
 
 export interface BranchChoice {
   leafId: string;
@@ -118,7 +119,7 @@ export function PromptRail({ tree, viewLeafId, currentTurnId, onJump, onSelectBr
   // biome-ignore lint/correctness/useExhaustiveDependencies: `ids` stands in for `markers`
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.altKey || e.metaKey || e.ctrlKey || typing(e.target)) return;
+      if (e.altKey || e.metaKey || e.ctrlKey || typing(e.target) || modalOpen()) return;
       const dir = e.key === "[" ? -1 : e.key === "]" ? 1 : 0;
       if (!dir) return;
       const id = stepPrompt(markers, currentTurnId, dir);

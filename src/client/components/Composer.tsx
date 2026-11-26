@@ -297,6 +297,9 @@ export function Composer({
                   e.preventDefault();
                   e.stopPropagation();
                   void abortAndEdit();
+                } else if (e.key === "Escape") {
+                  // Never trap focus: Esc leaves the box, the next Esc peels the view.
+                  e.currentTarget.blur();
                 }
               }}
               className="flex-1 rounded border border-zinc-700 bg-zinc-950 px-2 py-1 text-sm text-zinc-200 disabled:opacity-50"
