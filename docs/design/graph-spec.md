@@ -1,6 +1,6 @@
 # `mural` Thread ↔ Task Graph & Visual Vocabulary — Hardened Design Spec
 
-**Status:** Draft for user review (2026-11-26)  
+**Status:** Approved (2026-11-26)  
 **Target:** `v0.3.0` (exact read-only slice + visual vocabulary + stable identity) → `v0.4.0` (upstream `mu` provenance + fork/split/accept writes)  
 **Process:** Stage 0 Ground Truth (`ground-truth.md`) → Stage 1 Tournament (5 attempts, 13 cross-family pairwise judges in `results.md`) → Stage 2 Refutation (10 refuters on finalists in `refutations.md`) → Stage 3 Council (3 rounds, 4 members in `council.md`) → Stage 4 Synthesis.
 
@@ -30,8 +30,7 @@ Neither raw finalist survived refutation unchanged (Attempt 3's 4-zone canvas ov
 - **Focus-Scoped Topology Strip** (reusing existing `layoutGraph` + dagre, NO second layout engine, NO pan/zoom):
   - Deterministic layout (stable rank order keyed on task id after transitive reduction — no stale persisted coordinates).
   - Shows three things: the selected row's path to the Goal, convergence points (diamonds), and fork/wave siblings.
-  - Overflow collapses into counted, named bundles; opening a bundle drills into its outline rows.
-  - *(Open call for user — see Section 6: default strip budget `12/16` vs `16/24` vs `25/40` + `z` expand.)*
+  - Budget: **default `≤16 nodes / ≤24 edges`** (stateless, comparison-scoped on `layoutGraph`), with **`z` to expand to `≤25 nodes / ≤40 edges`**; overflow collapses into counted, named bundles; opening a bundle drills into its outline rows.
   - **Acceptance replays before freezing strip budget**: `crew-ladder/vocab` (7-dependant diamond), `vtmux-upstream/review` (12 calls → 8 targets, 6 failures), and `vtmux 01a1aaf6` (18-deep tree, 21 leaves).
 
 ### Q2 — What a Goal Is in Data
@@ -100,10 +99,6 @@ Every relation carries a typed **`Receipt { source, precision: "entity" | "entry
 
 ---
 
-## 4. One Open Decision for the User
+## 4. Resolved User Decision
 
-❓ **Topology strip default size & expansion policy** (the sole remaining disagreement in Council Round 3):
-- **(a) Compact ribbon (Tomás):** `≤12 nodes / ≤16 edges`, stateless, selection-scoped only; grow only if the 3 acceptance replays prove it's too tight.
-- **(b) Balanced + expandable (Ilse / Priya / Ken — Recommended):** default `≤16 nodes / ≤24 edges` (stateless, comparison-scoped on `layoutGraph`), with **`z` to expand to `≤25 nodes / ≤40 edges`** (overflow into named bundles), and frozen only after replaying `vocab`, `vtmux-upstream/review` (12→8), and `01a1aaf6` (18-deep).
-
-➡️ **Recommendation: (b)** — stays compact by default (doesn't eat the outline), gives `vtmux-upstream/review`'s 12→8 wave room to stay legible when you press `z`, and lets the 3 real-data replays settle the final default empirically.
+- **Topology strip default size & expansion policy — Option (b) approved**: default `≤16 nodes / ≤24 edges` (stateless, comparison-scoped on `layoutGraph`), press **`z`** to expand to `≤25 nodes / ≤40 edges` (overflow into named bundles), empirically validated on the 3 replays (`crew-ladder/vocab`, `vtmux-upstream/review`, `vtmux 01a1aaf6`).
