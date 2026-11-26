@@ -1,4 +1,12 @@
-import { closeSync, fstatSync, openSync, readSync, statSync } from "node:fs";
+import {
+  closeSync,
+  existsSync,
+  fstatSync,
+  openSync,
+  readFileSync,
+  readSync,
+  statSync,
+} from "node:fs";
 import type {
   BranchPoint,
   ConversationTree,
@@ -7,6 +15,8 @@ import type {
   ToolCallDiff,
   TurnNode,
 } from "../../../shared/types.js";
+
+import { uuidFromSessionFile, uuidSessionKey } from "./identity.js";
 
 export const INLINE_IMAGE_MAX_BYTES = 32 * 1024;
 export const TOOL_OUTPUT_MAX_BYTES = 64 * 1024;
@@ -28,7 +38,151 @@ interface Cache {
   malformed: number;
   tree?: ConversationTree;
   treeKey?: string;
+  links?: { size: number; value: SessionLinks };
   ino: number;
+}
+
+/** One `mu_delegate` call as the caller's transcript records it (survives delegate-row pruning). */
+export interface CallLink {
+  callId: string;
+  /** Assistant node holding the `mu_delegate` toolCall. */
+  callerTurnId?: string;
+  /** Workstream / wave / record / label the call was made with (toolCall arguments). */
+  workstream?: string;
+  wave?: string;
+  record?: { workstream: string; task: string };
+  label?: string;
+  /** `ws/task` of the delegate task, from the toolResult details. */
+  delegateTask?: string;
+  /** Raw entry id that delivered the answer (settle message or branch summary). */
+  returnEntryId?: string;
+  /** Nearest conversation node at/above `returnEntryId` (what `?turn=` can address). */
+  returnTurnId?: string;
+  returnKind?: "delegate_settle" | "branch_summary";
+  verdict?: string;
+  summary?: string;
+}
+
+export interface SessionLinks {
+  calls: CallLink[];
+}
+
+const CALL_ID_RE = /pi:[0-9a-f]{8}-[0-9a-f-]{27}:[A-Za-z0-9]+-\d+/gi;
+const VERDICT_RE = /\b(CONFIRMED|REFUTED|UNVERIFIED)\b/;
+
+/**
+ * Exact `call_id` -> caller turn / return links from a pi transcript: `mu_delegate`
+ * toolCall + toolResult pairs, `mu-delegate` settle custom messages (answers shown;
+ * "Interrupted ... dropped" ones are not deliveries) and `branch_summary` entries that
+ * name a call id. No timestamps, no heuristics.
+ */
+export function extractCallLinks(entries: Json[]): SessionLinks {
+  const parentOf = new Map<string, string | null>();
+  const isNode = new Set<string>();
+  const callOwner = new Map<string, { turn: string; args: Json }>(); // toolCall id
+  const calls = new Map<string, CallLink>();
+  const turnOf = (id: string | null | undefined): string | undefined => {
+    let cur = id ?? null;
+    const seen = new Set<string>();
+    while (cur && !seen.has(cur)) {
+      if (isNode.has(cur)) return cur;
+      seen.add(cur);
+      cur = parentOf.get(cur) ?? null;
+    }
+    return undefined;
+  };
+  const get = (callId: string): CallLink => {
+    let l = calls.get(callId);
+    if (!l) {
+      l = { callId };
+      calls.set(callId, l);
+    }
+    return l;
+  };
+  const deliver = (
+    callId: string,
+    e: Json,
+    kind: NonNullable<CallLink["returnKind"]>,
+    text: string,
+  ) => {
+    const l = get(callId);
+    if (l.returnEntryId) return; // first delivery wins
+    l.returnEntryId = e.id;
+    const turn = turnOf(e.id);
+    if (turn) l.returnTurnId = turn;
+    l.returnKind = kind;
+    const line = text.split("\n").find((x) => x.includes(callId)) ?? text;
+    const v = VERDICT_RE.exec(line)?.[1];
+    if (v) l.verdict = v;
+    l.summary = line.replace(/^-\s*/, "").trim().slice(0, 300);
+  };
+
+  for (const e of entries) {
+    if (!e || typeof e !== "object" || typeof e.id !== "string") continue;
+    parentOf.set(e.id, e.parentId ?? null);
+    if (e.type === "compaction" || e.type === "branch_summary") isNode.add(e.id);
+    if (e.type === "message" && e.message) {
+      const m = e.message;
+      if (m.role === "user") isNode.add(e.id);
+      else if (m.role === "assistant") {
+        isNode.add(e.id);
+        for (const b of Array.isArray(m.content) ? m.content : [])
+          if (b?.type === "toolCall" && b.name === "mu_delegate" && typeof b.id === "string")
+            callOwner.set(b.id, { turn: e.id, args: b.arguments ?? {} });
+      } else if (m.role === "toolResult" && m.toolName === "mu_delegate") {
+        const callId = m.details?.call_id;
+        if (typeof callId !== "string") continue;
+        const l = get(callId);
+        const own = callOwner.get(m.toolCallId);
+        if (own) {
+          l.callerTurnId = own.turn;
+          const a = own.args;
+          if (typeof a.workstream === "string") l.workstream = a.workstream;
+          if (typeof a.wave === "string") l.wave = a.wave;
+          if (typeof a.label === "string") l.label = a.label;
+          if (typeof a.record?.task === "string")
+            l.record = {
+              workstream:
+                typeof a.record.workstream === "string"
+                  ? a.record.workstream
+                  : (l.workstream ?? ""),
+              task: a.record.task,
+            };
+        }
+        if (typeof m.details?.task === "string") l.delegateTask = m.details.task;
+      }
+    } else if (e.type === "custom_message" && e.customType === "mu-delegate") {
+      const content = typeof e.content === "string" ? e.content : "";
+      const shown = Array.isArray(e.details?.calls) ? (e.details.calls as unknown[]) : [];
+      for (const id of shown)
+        if (typeof id === "string") deliver(id, e, "delegate_settle", content);
+    } else if (e.type === "branch_summary" && typeof e.summary === "string") {
+      for (const id of new Set<string>(e.summary.match(CALL_ID_RE) ?? []))
+        deliver(id, e, "branch_summary", e.summary);
+    }
+  }
+  return { calls: [...calls.values()] };
+}
+
+/** Pi's exact fork point: the last entry id (file order) the child shares with its parent file. */
+export function forkOriginEntryId(childEntries: Json[], parentFile: string): string | undefined {
+  let ids: Set<string>;
+  try {
+    ids = new Set<string>();
+    for (const line of readFileSync(parentFile, "utf8").split("\n")) {
+      if (!line.includes('"id"')) continue;
+      try {
+        const o = JSON.parse(line);
+        if (o?.type !== "session" && typeof o?.id === "string") ids.add(o.id);
+      } catch {}
+    }
+  } catch {
+    return undefined;
+  }
+  let last: string | undefined;
+  for (const e of childEntries)
+    if (e?.type !== "session" && typeof e?.id === "string" && ids.has(e.id)) last = e.id;
+  return last;
 }
 
 function cap(s: string): { text: string; truncated: boolean } {
@@ -306,7 +460,26 @@ export class PiJsonlReader {
     this.advance(c, sourceFile);
     const degraded = c.malformed ? ["malformed_lines"] : [];
     c.tree = buildTree(binding, c.entries, sourceFile, degraded);
+    const ref = c.tree.forkedFrom?.sessionRef;
+    if (c.tree.forkedFrom && ref && existsSync(ref)) {
+      const parentUuid = uuidFromSessionFile(ref);
+      const origin = forkOriginEntryId(c.entries, ref);
+      c.tree.forkedFrom = {
+        ...c.tree.forkedFrom,
+        ...(parentUuid ? { sessionKey: uuidSessionKey("pi", parentUuid) } : {}),
+        ...(origin ? { nodeId: origin } : {}),
+      };
+    }
     return c.tree;
+  }
+
+  /** `mu_delegate` call links for a transcript (cached per file size). */
+  links(binding: SessionBinding, sourceFile: string): SessionLinks {
+    this.read(binding, sourceFile);
+    const c = this.cache.get(sourceFile) as Cache;
+    if (!c.links || c.links.size !== c.state.size)
+      c.links = { size: c.state.size, value: extractCallLinks(c.entries) };
+    return c.links.value;
   }
 
   state(sourceFile: string): ReaderState | undefined {
