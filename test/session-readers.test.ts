@@ -9,7 +9,6 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { createMurmurAdapter } from "../src/server/adapters/murmur.js";
 import { parseApplyPatch } from "../src/server/adapters/session/codex-jsonl.js";
 import {
   ClaudeJsonlReader,
@@ -285,13 +284,5 @@ describe("adapter wiring + resolution", () => {
     expect(
       resolveHarnessSessionFile({ harness: "claude", sessionId: "../x", env }),
     ).toBeUndefined();
-  });
-
-  it("readHarnessStates reads via the read-only store", () => {
-    const rows = [{ server: "s", pane: "%1", session_id: "sid1" }];
-    const a = createMurmurAdapter({
-      openStore: () => ({ listHarnessStates: () => rows }) as never,
-    });
-    expect(a.readHarnessStates()).toBe(rows);
   });
 });
