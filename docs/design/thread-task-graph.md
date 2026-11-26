@@ -77,6 +77,21 @@ interface Correlation {
 
 Recommendation: ship **A + B** in `v0.3.0`, **C as a focus mode** (one task or one session at a time), **D** in a later release.
 
+## Visual vocabulary (prerequisite)
+
+The overlay is unreadable unless node types are distinct at a glance. Shape encodes **type**, colour encodes **state**, and icons encode **harness / verb**:
+
+| Type | Shape | Notes |
+|---|---|---|
+| Task | square-cornered card, left status bar | `ws/id` in mono |
+| Delegate check | small diamond chip attached to the task it judges | verdict glyph |
+| Thread (session) | rounded chat-style card, harness avatar, live state dot | last output line |
+| Branch / fork point | dot on a user-prompt node with `⎇ n` | abandoned branches greyed |
+| Wave (fan-out) | stacked-cards node with an `n✓ m✗ k…` tally | expands in place |
+| Actor: you / agent / daemon | distinct avatar ring styles | daemons de-emphasised |
+
+Shape alone must carry the type, so it stays readable when colour shows status, when nodes are focus-dimmed, and for colour-blind users. The same vocabulary is used in Next, Agents, Cmd+K and Graph, so the graph needs no legend once you've used the lists.
+
 ## Interaction rules
 
 - **User inputs are the fork points.** Each user prompt in a thread is an anchor (a marker on a scroll rail, t3code style) and a potential fork location: pi `/tree` branches by re-asking from an earlier user message, and Claude/Codex `/fork` start from a turn. In the thread graph, branch points therefore sit on user-prompt nodes, and `Fork from here` (v0.4.0+) attaches there.
