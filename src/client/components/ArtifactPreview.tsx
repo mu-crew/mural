@@ -1,0 +1,280 @@
+import { useEffect, useRef, useState } from "react";
+import type { CommentAnchor, InlineComment } from "../../shared/types";
+import { type FileInfo, type LoadedFile, loadFileInfo, type PreviewTarget } from "../lib/artifacts";
+import { isTypingTarget } from "../lib/nav";
+import { CommentBox } from "./Composer";
+import { CodeBlock, MarkdownBody } from "./Markdown";
+
+const btn = "rounded border border-zinc-700 px-1.5 py-0.5 text-xs hover:bg-zinc-800";
+
+function OpenInTab({ href }: { href: string }) {
+  return (
+    <a
+      data-open-new-tab
+      href={href}
+      target="_blank"
+      rel="noopener noreferrer"
+      className="text-xs text-blue-300 hover:underline"
+    >
+      Open in new tab
+    </a>
+  );
+}
+
+/** Rendered report (default) or source. NEVER add `allow-same-origin` to the sandbox. */
+export function HtmlPreview({
+  html,
+  title,
+  openHref,
+  truncated,
+}: {
+  html: string;
+  title: string;
+  openHref?: string | undefined;
+  truncated?: boolean | undefined;
+}) {
+  const [mode, setMode] = useState<"preview" | "source">("preview");
+  return (
+    <div data-html-preview className="flex min-h-0 flex-1 flex-col gap-2">
+      <div className="flex items-center gap-1">
+        {(["preview", "source"] as const).map((m) => (
+          <button
+            type="button"
+            key={m}
+            data-html-mode={m}
+            aria-pressed={mode === m}
+            onClick={() => setMode(m)}
+            className={`${btn} ${mode === m ? "bg-zinc-700 text-zinc-100" : "text-zinc-400"}`}
+          >
+            {m === "preview" ? "Preview" : "Source"}
+          </button>
+        ))}
+        <span className="ml-auto" />
+        {openHref && <OpenInTab href={openHref} />}
+      </div>
+      {truncated && (
+        <p className="text-xs text-yellow-300">
+          Truncated at 1 MB — open in new tab for the full file.
+        </p>
+      )}
+      {mode === "preview" ? (
+        <iframe
+          title={title}
+          sandbox="allow-scripts"
+          srcDoc={html}
+          className="min-h-[300px] w-full flex-1 rounded border border-zinc-700 bg-white"
+        />
+      ) : (
+        <CodeBlock code={html} lang="html" lineNumbers />
+      )}
+    </div>
+  );
+}
+
+function Fallback({ info, why }: { info: FileInfo; why: string }) {
+  return (
+    <div data-artifact-fallback className="space-y-1 text-xs text-zinc-400">
+      <p>{why}</p>
+      <p>
+        {info.mime} · {info.size.toLocaleString()} bytes
+      </p>
+      <OpenInTab href={info.rawUrl} />
+    </div>
+  );
+}
+
+function MarkdownPreview({
+  info,
+  onComment,
+}: {
+  info: FileInfo;
+  onComment?: ((p: { quote: string; label: string; anchor: CommentAnchor }) => void) | undefined;
+}) {
+  const text = info.text ?? "";
+  return (
+    <div data-md-preview>
+      {onComment && (
+        <button
+          type="button"
+          data-action="comment-artifact"
+          className={`${btn} mb-2 text-blue-300`}
+          onClick={() =>
+            onComment({
+              // Selected text if any, else the document head.
+              quote:
+                globalThis.getSelection?.()?.toString().trim() ||
+                text.split("\n").slice(0, 20).join("\n"),
+              label: `Comment on ${info.path}`,
+              anchor: {
+                type: "artifact",
+                turnId: "",
+                kind: "markdown",
+                index: 0,
+                title: info.path,
+                src: info.path,
+              },
+            })
+          }
+        >
+          Comment
+        </button>
+      )}
+      <MarkdownBody text={text} />
+      {info.truncated && <Fallback info={info} why="Truncated at 1 MB." />}
+    </div>
+  );
+}
+
+/** Presentational: one loaded file. Pure for SSR tests. */
+export function ArtifactPreviewBody({
+  info,
+  line,
+  onComment,
+}: {
+  info: FileInfo;
+  line?: number | undefined;
+  onComment?: ((p: { quote: string; label: string; anchor: CommentAnchor }) => void) | undefined;
+}) {
+  const root = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (line)
+      root.current?.querySelector(`[data-line="${line}"]`)?.scrollIntoView?.({ block: "center" });
+  }, [line]);
+  const hasText = info.text !== undefined;
+  return (
+    <div ref={root} data-artifact-kind={info.kind} className="flex min-h-0 flex-1 flex-col">
+      {info.kind === "markdown" && hasText && <MarkdownPreview info={info} onComment={onComment} />}
+      {info.kind === "html" && hasText && (
+        <HtmlPreview
+          html={info.text as string}
+          title={info.path}
+          openHref={info.rawUrl}
+          truncated={info.truncated}
+        />
+      )}
+      {info.kind === "code" && hasText && (
+        <>
+          <CodeBlock code={info.text as string} lang={info.lang} lineNumbers highlightLine={line} />
+          {info.truncated && <Fallback info={info} why="Truncated at 1 MB." />}
+        </>
+      )}
+      {info.kind === "image" && (
+        <img
+          data-artifact-image
+          src={info.rawUrl}
+          alt={info.path}
+          className="max-h-full max-w-full rounded border border-zinc-700"
+        />
+      )}
+      {(info.kind === "binary" || (info.kind !== "image" && !hasText)) && (
+        <Fallback info={info} why="Binary or too large to preview." />
+      )}
+    </div>
+  );
+}
+
+/** Esc closes the panel (capture phase, before ThreadView/App). Skips typing targets and the open actions menu. */
+function useEscapeClose(onClose: () => void) {
+  const ref = useRef(onClose);
+  ref.current = onClose;
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || isTypingTarget(e.target) || e.metaKey || e.ctrlKey || e.altKey)
+        return;
+      if (document.querySelector("[data-thread-actions] [role=menu]")) return;
+      e.stopImmediatePropagation();
+      ref.current();
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, []);
+}
+
+/** Right-side panel in ThreadView (replaces the drawer while open). */
+export function ArtifactPreview({
+  target,
+  sessionKey,
+  onClose,
+  onAddComment,
+  fetchImpl,
+}: {
+  target: PreviewTarget;
+  sessionKey: string;
+  onClose: () => void;
+  onAddComment?:
+    | ((anchor: CommentAnchor, quote: string, body: string, kind: InlineComment["kind"]) => void)
+    | undefined;
+  fetchImpl?: typeof fetch;
+}) {
+  useEscapeClose(onClose);
+  const [loaded, setLoaded] = useState<LoadedFile | null>(null);
+  const [pending, setPending] = useState<{
+    quote: string;
+    label: string;
+    anchor: CommentAnchor;
+  } | null>(null);
+  const path = target.type === "file" ? target.path : null;
+  useEffect(() => {
+    setLoaded(null);
+    setPending(null);
+    if (!path) return;
+    let live = true;
+    loadFileInfo(path, sessionKey, fetchImpl).then((r) => live && setLoaded(r));
+    return () => {
+      live = false;
+    };
+  }, [path, sessionKey, fetchImpl]);
+
+  const title = target.type === "file" ? target.path : (target.title ?? "HTML artifact");
+  return (
+    <aside
+      data-artifact-preview
+      aria-label="Artifact preview"
+      className="flex min-h-0 w-[560px] max-w-[90vw] shrink-0 flex-col border-l border-zinc-700 bg-zinc-900"
+    >
+      <div className="flex items-center gap-2 border-b border-zinc-700 px-2 py-1 text-xs">
+        <span
+          data-preview-title
+          className="min-w-0 flex-1 truncate font-medium text-zinc-200"
+          title={title}
+        >
+          {title}
+        </span>
+        <button
+          type="button"
+          aria-label="Close preview"
+          onClick={onClose}
+          className="text-zinc-400 hover:text-zinc-100"
+        >
+          ×
+        </button>
+      </div>
+      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto p-2">
+        {target.type === "html" && <HtmlPreview html={target.html} title={title} />}
+        {target.type === "file" && !loaded && <p className="text-xs text-zinc-500">Loading…</p>}
+        {loaded?.state === "notice" && (
+          <p data-artifact-notice role="note" className="text-xs text-zinc-400">
+            {loaded.message}
+          </p>
+        )}
+        {loaded?.state === "ok" && target.type === "file" && (
+          <ArtifactPreviewBody
+            info={loaded.info}
+            line={target.line}
+            onComment={onAddComment ? setPending : undefined}
+          />
+        )}
+        {pending && (
+          <CommentBox
+            label={pending.label}
+            onCancel={() => setPending(null)}
+            onSave={(body, kind) => {
+              onAddComment?.(pending.anchor, pending.quote, body, kind);
+              setPending(null);
+            }}
+          />
+        )}
+      </div>
+    </aside>
+  );
+}

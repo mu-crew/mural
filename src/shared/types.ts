@@ -267,7 +267,7 @@ export type CommentAnchor =
   | {
       type: "artifact";
       turnId: string;
-      kind: "image" | "html";
+      kind: "image" | "html" | "markdown";
       index: number;
       title?: string;
       src?: string;
