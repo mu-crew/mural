@@ -4,10 +4,18 @@ export type Route =
   | { kind: "next" }
   | { kind: "agents" }
   | { kind: "graph"; workstream?: string }
-  | { kind: "thread"; sessionKey: string }
+  | { kind: "thread"; sessionKey: string; turn?: string; branch?: string }
+  | { kind: "goal"; workstream: string; id: string; selected?: string }
   | { kind: "task"; workstream: string; id: string };
 
 const enc = encodeURIComponent;
+
+function query(p: Record<string, string | undefined>): string {
+  const q = Object.entries(p)
+    .filter(([, v]) => v)
+    .map(([k, v]) => `${k}=${enc(v as string)}`);
+  return q.length ? `?${q.join("&")}` : "";
+}
 
 /** Serialize a route to a hash string without the leading '#'. */
 export function formatRoute(r: Route): string {
@@ -19,7 +27,9 @@ export function formatRoute(r: Route): string {
     case "graph":
       return r.workstream ? `/graph/${enc(r.workstream)}` : "/graph";
     case "thread":
-      return `/thread/${enc(r.sessionKey)}`;
+      return `/thread/${enc(r.sessionKey)}${query({ turn: r.turn, branch: r.branch })}`;
+    case "goal":
+      return `/goal/${enc(r.workstream)}/${enc(r.id)}${query({ selected: r.selected })}`;
     case "task":
       return `/task/${enc(r.workstream)}/${enc(r.id)}`;
   }
@@ -27,14 +37,28 @@ export function formatRoute(r: Route): string {
 
 /** Parse `#/...` (or `/...`); unknown/malformed input falls back to `next`. */
 export function parseRoute(hash: string): Route {
-  const path = hash.replace(/^#/, "").split("?")[0] ?? "";
+  const [path = "", qs = ""] = hash.replace(/^#/, "").split("?", 2);
+  const params = new URLSearchParams(qs);
   const parts = path.split("/").filter(Boolean);
   try {
     const dec = parts.map(decodeURIComponent);
     const [kind, a, b] = dec;
     if (kind === "agents") return { kind: "agents" };
     if (kind === "graph") return a ? { kind: "graph", workstream: a } : { kind: "graph" };
-    if (kind === "thread" && a) return { kind: "thread", sessionKey: a };
+    if (kind === "thread" && a) {
+      const turn = params.get("turn");
+      const branch = params.get("branch");
+      return {
+        kind: "thread",
+        sessionKey: a,
+        ...(turn ? { turn } : {}),
+        ...(branch ? { branch } : {}),
+      };
+    }
+    if (kind === "goal" && a && b) {
+      const selected = params.get("selected");
+      return { kind: "goal", workstream: a, id: b, ...(selected ? { selected } : {}) };
+    }
     if (kind === "task" && a && b) return { kind: "task", workstream: a, id: b };
   } catch {
     // malformed percent-encoding
@@ -44,7 +68,12 @@ export function parseRoute(hash: string): Route {
 
 export interface NavEntry {
   route: string;
+  turnId?: string;
+  branchId?: string;
+  selection?: string;
+  scrollTop?: number;
 }
+type EntryExtra = Omit<NavEntry, "route">;
 export interface NavHistory {
   entries: NavEntry[];
   index: number;
@@ -53,14 +82,33 @@ export interface NavHistory {
 export const NAV_CAP = 50;
 
 export function createHistory(route: string): NavHistory {
-  return { entries: [{ route }], index: 0 };
+  return { entries: [entryFor(route)], index: 0 };
 }
 
 /** Push, truncating forward entries; no-op if same as current. Caps at NAV_CAP (drops oldest). */
-export function pushEntry(h: NavHistory, route: string): NavHistory {
+export function pushEntry(h: NavHistory, route: string, extra: EntryExtra = {}): NavHistory {
   if (h.entries[h.index]?.route === route) return h;
-  const entries = [...h.entries.slice(0, h.index + 1), { route }].slice(-NAV_CAP);
+  const entries = [...h.entries.slice(0, h.index + 1), { ...entryFor(route), ...extra }].slice(
+    -NAV_CAP,
+  );
   return { entries, index: entries.length - 1 };
+}
+
+/** Derive turn/branch/selection from the route's own query so entries restore without App help. */
+function entryFor(route: string): NavEntry {
+  const r = parseRoute(route);
+  const e: NavEntry = { route };
+  if (r.kind === "thread") {
+    if (r.turn) e.turnId = r.turn;
+    if (r.branch) e.branchId = r.branch;
+  } else if (r.kind === "goal" && r.selected) e.selection = r.selected;
+  return e;
+}
+
+/** Record view state (e.g. scrollTop) on the current entry. */
+export function updateEntry(h: NavHistory, extra: EntryExtra): NavHistory {
+  const entries = h.entries.map((e, i) => (i === h.index ? { ...e, ...extra } : e));
+  return { ...h, entries };
 }
 
 export const canBack = (h: NavHistory) => h.index > 0;
