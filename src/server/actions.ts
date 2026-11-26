@@ -99,7 +99,7 @@ function messageOf(o: ExecOutcome, json: Record<string, unknown> | null): string
 }
 
 /** mu exit-code classes (Spike 3). */
-function mapMu(o: ExecOutcome, verb: "send" | "answer" | "abort"): ActionResult {
+function mapMu(o: ExecOutcome, verb: "send" | "answer" | "abort" | "write"): ActionResult {
   const tf = transportFailure(o, "mu");
   if (tf) return tf;
   const json = parseJson(o.stdout);
@@ -124,7 +124,7 @@ function mapMu(o: ExecOutcome, verb: "send" | "answer" | "abort"): ActionResult 
 }
 
 function mapSuccess(
-  verb: "send" | "answer" | "abort",
+  verb: "send" | "answer" | "abort" | "write",
   data: Record<string, unknown> | null,
 ): ActionResult {
   if (verb === "send" && data?.delivered === false) {
@@ -173,6 +173,43 @@ function mapMurmur(
   return out;
 }
 
+export const EFFORTS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
+const MODEL_RE = /^[A-Za-z0-9][A-Za-z0-9._/@+-]*$/;
+const HOST_RE = /^[A-Za-z0-9_][A-Za-z0-9_.-]*$/;
+const T_WRITE = 30_000;
+const T_SPAWN = 120_000;
+
+export interface PromoteSpec {
+  workstream: string;
+  /** Pinned goal task; the new task blocks it. */
+  goal: string;
+  id: string;
+  title: string;
+  note?: string;
+  spawn?: {
+    agent: string;
+    /** 3-axis placement: here, a mule worktree, or a host profile. */
+    placement: { kind: "local" } | { kind: "mule" | "host"; host: string };
+    model?: string;
+    effort?: string;
+  };
+}
+export interface SplitSpec {
+  workstream: string;
+  /** Umbrella task the new parallel tasks block. */
+  parent: string;
+  tasks: { id: string; title: string }[];
+  /** One shared brief note for every new task (mu applies --note to all). */
+  note?: string;
+}
+export interface AcceptSpec {
+  workstream: string;
+  goal: string;
+  /** What is accepted: a task key, session key or branch name. */
+  source: string;
+  decision: string;
+}
+
 export interface CliActionsOptions {
   exec?: Exec;
   env?: NodeJS.ProcessEnv;
@@ -190,6 +227,17 @@ export interface CliActions {
     comments: InlineComment[],
     opts?: { note?: string; taskKey?: string; turnOrder?: string[] },
   ): Promise<ActionResult>;
+  taskNote(
+    workstream: string,
+    task: string,
+    text: string,
+    opts?: { review?: boolean },
+  ): Promise<ActionResult>;
+  /** Switch a mu pi agent's model (and thinking effort) through `/model` sent to its pane. */
+  model(target: ActionTarget, model: string, effort?: string): Promise<ActionResult>;
+  promote(spec: PromoteSpec): Promise<ActionResult>;
+  split(spec: SplitSpec): Promise<ActionResult>;
+  accept(spec: AcceptSpec): Promise<ActionResult>;
 }
 
 export function createCliActions(options: CliActionsOptions = {}): CliActions {
@@ -232,8 +280,107 @@ export function createCliActions(options: CliActionsOptions = {}): CliActions {
     );
   }
 
+  const badName = (what: string, v: string): ActionResult | null =>
+    NAME_RE.test(v) ? null : fail("bad_target", `${what} must match ^[a-z0-9_-]+$`);
+  const blank = (v: string | undefined) => v === undefined || v.trim() === "";
+
+  async function taskNote(
+    workstream: string,
+    task: string,
+    text: string,
+    o: { review?: boolean } = {},
+  ): Promise<ActionResult> {
+    const bad = badName("workstream", workstream) ?? badName("task", task);
+    if (bad) return bad;
+    if (text.trim() === "") return fail("usage", "text must not be empty");
+    const args = ["task", "note", task, "-w", workstream, "--json"];
+    if (o.review) args.push("--review");
+    args.push("-");
+    return mapMu(await run(mu, args, T_WRITE, text), "write");
+  }
+
+  const modelSpec = (model: string, effort?: string): ActionResult | string => {
+    if (!MODEL_RE.test(model)) return fail("usage", "invalid model id");
+    if (effort === undefined) return model;
+    if (!(EFFORTS as readonly string[]).includes(effort))
+      return fail("usage", `effort must be one of ${EFFORTS.join(", ")}`);
+    return `${model}:${effort}`;
+  };
+
   return {
     send,
+    taskNote,
+    async model(target, model, effort) {
+      if (target.kind !== "mu") return fail("unsupported", "model switch needs a mu agent");
+      const spec = modelSpec(model, effort);
+      if (typeof spec !== "string") return spec;
+      return send(target, `/model ${spec}`);
+    },
+    async promote(p) {
+      const bad =
+        badName("workstream", p.workstream) ?? badName("goal", p.goal) ?? badName("id", p.id);
+      if (bad) return bad;
+      if (blank(p.title) || /[\r\n]/.test(p.title)) return fail("usage", "title must be one line");
+      let spawnArgs: string[] | null = null;
+      if (p.spawn) {
+        const s = p.spawn;
+        const sbad = badName("agent", s.agent);
+        if (sbad) return sbad;
+        if (s.placement.kind !== "local" && !HOST_RE.test(s.placement.host))
+          return fail("bad_target", "invalid host");
+        const m = s.model === undefined ? undefined : modelSpec(s.model, s.effort);
+        if (m !== undefined && typeof m !== "string") return m;
+        if (m === undefined && s.effort !== undefined) return fail("usage", "effort needs a model");
+        spawnArgs = ["agent", "spawn", s.agent, "-w", p.workstream, "--task", p.id, "--json"];
+        if (s.placement.kind === "mule") spawnArgs.push("--mule", s.placement.host);
+        else if (s.placement.kind === "host") spawnArgs.push("--host", s.placement.host);
+        if (m) spawnArgs.push("--model", m);
+      }
+      const add = [
+        "task",
+        "add",
+        p.id,
+        `--title=${p.title}`,
+        "-w",
+        p.workstream,
+        "--blocks",
+        p.goal,
+      ];
+      if (!blank(p.note)) add.push("--note", "-");
+      add.push("--json");
+      const added = mapMu(await run(mu, add, T_WRITE, p.note), "write");
+      if (!added.ok || !spawnArgs) return added;
+      const spawned = mapMu(await run(mu, spawnArgs, T_SPAWN), "write");
+      const taskKey = `${p.workstream}/${p.id}`;
+      return spawned.ok
+        ? { ...spawned, data: { taskKey, spawn: spawned.data } }
+        : { ...spawned, data: { taskKey, taskCreated: true, spawn: spawned.data } };
+    },
+    async split(p) {
+      const bad = badName("workstream", p.workstream) ?? badName("parent", p.parent);
+      if (bad) return bad;
+      if (p.tasks.length < 2) return fail("usage", "split needs at least two tasks");
+      for (const t of p.tasks) {
+        const b = badName("id", t.id);
+        if (b) return b;
+        if (blank(t.title) || /[\r\n]/.test(t.title))
+          return fail("usage", "titles must be one line");
+      }
+      if (new Set(p.tasks.map((t) => t.id)).size !== p.tasks.length)
+        return fail("usage", "duplicate task ids");
+      const args = ["task", "add", ...p.tasks.map((t) => t.id)];
+      for (const t of p.tasks) args.push(`--title=${t.title}`);
+      args.push("-w", p.workstream, "--blocks", p.parent);
+      if (!blank(p.note)) args.push("--note", "-");
+      args.push("--json");
+      return mapMu(await run(mu, args, T_WRITE, p.note), "write");
+    },
+    async accept(p) {
+      if (blank(p.source) || /[\r\n]/.test(p.source))
+        return fail("usage", "source must be one line");
+      if (blank(p.decision)) return fail("usage", "decision must not be empty");
+      return taskNote(p.workstream, p.goal, `ACCEPT: ${p.source.trim()} — ${p.decision.trim()}`);
+    },
     async answer(target, keys) {
       if (target.kind !== "mu")
         return fail("unsupported", "answer is only available for mu agents");

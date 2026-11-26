@@ -159,6 +159,28 @@ describe("buildGoal", () => {
         : undefined,
   });
 
+  it("keeps provenance of cone tasks only", () => {
+    const rcpt = { source: "mu:ops", precision: "entry" as const, durability: "durable" as const };
+    const mk = (taskKey: string) => ({
+      sessionKey: "pi:s",
+      taskKey,
+      verb: "task.note",
+      at: "t",
+      receipt: rcpt,
+    });
+    const g = buildGoal({
+      graph,
+      id: "root",
+      delegates: [],
+      agents: [],
+      linksOf: () => undefined,
+      forkOf: () => undefined,
+      provenance: [mk("w/a"), mk("w/x")],
+    });
+    expect(g?.provenance.map((p) => p.taskKey)).toEqual(["w/a"]);
+    expect(goal?.provenance).toEqual([]);
+  });
+
   it("returns the cone, judging delegate and downstream counts only", () => {
     expect(goal?.nodes.map((n) => n.key).sort()).toEqual([
       "scratch/d_chk",

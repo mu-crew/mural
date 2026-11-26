@@ -9,6 +9,7 @@ import {
   type DelegateRow,
   defaultDbPath,
   listDelegates,
+  listLogs,
   listNotes,
   listTasks,
   listWorkstreamEdges,
@@ -23,6 +24,7 @@ import {
 import type {
   AdapterHealth,
   AgentSummary,
+  Provenance,
   TaskDetail,
   WorkEdge,
   WorkGraph,
@@ -82,6 +84,8 @@ export interface MuAdapter {
   readOverview(): Promise<MuResult<MuOverview>>;
   readWorkstreamGraph(ws: string, opts?: { closed?: boolean }): Promise<MuResult<WorkGraph>>;
   readTaskDetail(ws: string, id: string): Promise<MuResult<TaskDetail>>;
+  /** Ops of a workstream that carry an exact `actorSession` (oldest first). */
+  readProvenance(ws: string): Promise<MuResult<Provenance[]>>;
   close(): void;
 }
 
@@ -373,6 +377,28 @@ export function createMuAdapter(options: MuAdapterOptions = {}): MuAdapter {
           })),
           hints: [],
         };
+      }),
+
+    readProvenance: (ws) =>
+      run((d): Provenance[] => {
+        const out: Provenance[] = [];
+        for (const r of listLogs(d, { workstream: ws })) {
+          if (!r.actorSession || !r.key.startsWith(`${ws}/`)) continue;
+          const turnId = r.actorAnchor ?? undefined;
+          out.push({
+            sessionKey: r.actorSession,
+            ...(turnId ? { turnId } : {}),
+            taskKey: r.key.split("#")[0] as string,
+            verb: r.intent ?? r.kind,
+            at: r.createdAt,
+            receipt: {
+              source: "mu:ops",
+              precision: turnId?.includes(":") ? "tool_call" : turnId ? "entry" : "entity",
+              durability: "durable",
+            },
+          });
+        }
+        return out;
       }),
 
     close() {

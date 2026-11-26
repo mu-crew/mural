@@ -3,7 +3,7 @@ import type { CliActions } from "../src/server/actions.js";
 import type { MuAdapter, MuOverview } from "../src/server/adapters/mu.js";
 import type { MurmurAdapter } from "../src/server/adapters/murmur.js";
 import type { SessionTreeReader } from "../src/server/adapters/session/index.js";
-import type { ActionResult, WorkGraph } from "../src/shared/types.js";
+import type { ActionResult, Provenance, WorkGraph } from "../src/shared/types.js";
 
 export const OK = { status: "ok" } as const;
 
@@ -91,7 +91,11 @@ export const graph: WorkGraph = {
 };
 
 export function fakes(init: { ov?: MuOverview | null; panes?: PaneView[] } = {}) {
-  const state = { ov: init.ov === undefined ? muOverview() : init.ov, panes: init.panes ?? [] };
+  const state = {
+    ov: init.ov === undefined ? muOverview() : init.ov,
+    panes: init.panes ?? [],
+    provenance: [] as Provenance[],
+  };
   const calls: string[] = [];
   const mu: MuAdapter = {
     readOverview: async () => ({ health: OK, data: state.ov }),
@@ -115,6 +119,7 @@ export function fakes(init: { ov?: MuOverview | null; panes?: PaneView[] } = {})
             }
           : null,
     }),
+    readProvenance: async () => ({ health: OK, data: state.provenance }),
     close: () => {},
   };
   const murmur: MurmurAdapter = {
@@ -157,6 +162,26 @@ export function fakes(init: { ov?: MuOverview | null; panes?: PaneView[] } = {})
     },
     feedback: async () => {
       calls.push("feedback");
+      return res("ok");
+    },
+    taskNote: async (ws, id, text, o) => {
+      calls.push(`taskNote:${ws}/${id}:${o?.review ? "review:" : ""}${text}`);
+      return res("ok");
+    },
+    model: async (_t, model, effort) => {
+      calls.push(`model:${model}:${effort}`);
+      return res("ok");
+    },
+    promote: async (p) => {
+      calls.push(`promote:${JSON.stringify(p)}`);
+      return res("ok");
+    },
+    split: async (p) => {
+      calls.push(`split:${JSON.stringify(p)}`);
+      return res("ok");
+    },
+    accept: async (p) => {
+      calls.push(`accept:${JSON.stringify(p)}`);
       return res("ok");
     },
   };

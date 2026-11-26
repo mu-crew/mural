@@ -11,6 +11,7 @@ import {
   openDb,
   registerDelegateCall,
   SchemaTooNewError,
+  withOpContext,
 } from "@mu-crew/mu";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { computeUnblocksCounts, createMuAdapter } from "../src/server/adapters/mu.js";
@@ -164,6 +165,37 @@ describe("mu adapter", () => {
     expect(g2?.nodes.find((x) => x.id === "b")?.checksTally?.pending).toBe(1);
     const detB = (await a.readTaskDetail("w", "b")).data;
     expect(detB?.delegates.map((x) => x.callId)).toContain("call2");
+    a.close();
+  });
+});
+
+describe("readProvenance", () => {
+  it("exposes exact session/turn of ops, skipping ops without a session", async () => {
+    add("a");
+    withOpContext(db, { actor: "worker-1", actorSession: "pi:abc", actorAnchor: "e1:call_9" }, () =>
+      addNote(db, "a", "hello", { workstream: "w" }),
+    );
+    withOpContext(db, { actor: "w2", actorSession: "pi:abc", actorAnchor: "e2" }, () =>
+      addNote(db, "a", "again", { workstream: "w" }),
+    );
+    const a = createMuAdapter({ dbPath: path });
+    const r = await a.readProvenance("w");
+    a.close();
+    // task.add inherits ambient provenance of whoever runs the test; look at the notes only
+    const rows = (r.data ?? []).filter((x) => x.verb === "task.note");
+    expect(rows.length).toBe(2);
+    expect(rows[0]).toMatchObject({
+      sessionKey: "pi:abc",
+      turnId: "e1:call_9",
+      taskKey: "w/a",
+      receipt: { source: "mu:ops", precision: "tool_call", durability: "durable" },
+    });
+    expect(rows[1]).toMatchObject({ turnId: "e2", receipt: { precision: "entry" } });
+    expect(rows.every((x) => x.verb.length > 0 && x.at.length > 0)).toBe(true);
+  });
+  it("unhealthy DB -> null data", async () => {
+    const a = createMuAdapter({ dbPath: join(dir, "nope.db") });
+    expect((await a.readProvenance("w")).data).toBeNull();
     a.close();
   });
 });

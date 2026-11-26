@@ -432,6 +432,31 @@ export interface GoalFork {
   receipt: Receipt;
 }
 
+/** One mu op attributed to an exact harness session (and turn) by upstream provenance. */
+export interface Provenance {
+  sessionKey: string;
+  /** Assistant turn (`<entry id>[:<toolCallId>]`) that ran the verb. */
+  turnId?: string;
+  taskKey: string;
+  verb: string;
+  at: string;
+  receipt: Receipt;
+}
+
+export interface ModelInfo {
+  provider: string;
+  model: string;
+  /** `provider/model`, as accepted by `--model` and `/model`. */
+  id: string;
+  thinking: boolean;
+}
+
+/** `GET /api/models`. */
+export interface ModelsResponse {
+  models: ModelInfo[];
+  efforts: string[];
+}
+
 /** `GET /api/goals/:ws/:id` — exact read-only Goal dependency cone & provenance. */
 export interface GoalData {
   goalKey: string;
@@ -446,6 +471,8 @@ export interface GoalData {
   waves: GoalWave[];
   returns: ReturnPort[];
   forks: GoalFork[];
+  /** Exact session/turn attribution of mu ops on the cone's tasks, oldest first. */
+  provenance: Provenance[];
   /** Live-only owner bindings (explicitly marked durability: "live_only"). */
   liveOwners: Record<string, { agent: string; sessionKey?: string; receipt: Receipt }>;
 }

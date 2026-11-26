@@ -297,3 +297,181 @@ describe("renderFeedback / feedback", () => {
     expect(exec.mock.calls[0]?.[1]).toEqual(["prompt", TOKEN, "-", "--json"]);
   });
 });
+
+describe("write verbs", () => {
+  const argsOf = (exec: ReturnType<typeof setup>["exec"], i = 0) => exec.mock.calls[i]?.[1];
+  const inputOf = (exec: ReturnType<typeof setup>["exec"], i = 0) => exec.mock.calls[i]?.[2].input;
+
+  it("taskNote: prose via stdin, --review optional", async () => {
+    const { exec, a } = setup(ok({}));
+    expect((await a.taskNote("ws-1", "t1", "-it's\nprose", { review: true })).code).toBe("ok");
+    expect(argsOf(exec)).toEqual(["task", "note", "t1", "-w", "ws-1", "--json", "--review", "-"]);
+    expect(inputOf(exec)).toBe("-it's\nprose");
+    await a.taskNote("ws-1", "t1", "x");
+    expect(argsOf(exec, 1)).toEqual(["task", "note", "t1", "-w", "ws-1", "--json", "-"]);
+  });
+  it("taskNote rejects flag-like names and empty text without exec", async () => {
+    const { exec, a } = setup(ok({}));
+    expect((await a.taskNote("-w", "t1", "x")).code).toBe("bad_target");
+    expect((await a.taskNote("ws", "--x", "x")).code).toBe("bad_target");
+    expect((await a.taskNote("ws", "t", "  ")).code).toBe("usage");
+    expect(exec).not.toHaveBeenCalled();
+  });
+  it("taskNote maps mu exit codes", async () => {
+    expect((await setup(errJson(3, "NotFound")).a.taskNote("w", "t", "x")).code).toBe("not_found");
+  });
+
+  it("model: sends /model provider/id:effort to a mu agent", async () => {
+    const { exec, a } = setup(ok({ delivered: true }));
+    expect((await a.model(mu("pi"), "anthropic/claude-x", "high")).code).toBe("ok");
+    expect(inputOf(exec)).toBe("/model anthropic/claude-x:high");
+    expect(argsOf(exec)).toContain("worker_2");
+  });
+  it("model: validates", async () => {
+    const { exec, a } = setup(ok({}));
+    expect((await a.model(mm, "m")).code).toBe("unsupported");
+    expect((await a.model(mu(), "-bad")).code).toBe("usage");
+    expect((await a.model(mu(), "a b")).code).toBe("usage");
+    expect((await a.model(mu(), "ok", "turbo")).code).toBe("usage");
+    expect(exec).not.toHaveBeenCalled();
+  });
+
+  const base = { workstream: "ws-1", goal: "g", id: "t2", title: "-do it" };
+  it("promote: add --blocks goal, no spawn", async () => {
+    const { exec, a } = setup(ok({}));
+    expect((await a.promote({ ...base, note: "brief" })).code).toBe("ok");
+    expect(exec).toHaveBeenCalledTimes(1);
+    expect(argsOf(exec)).toEqual([
+      "task",
+      "add",
+      "t2",
+      "--title=-do it",
+      "-w",
+      "ws-1",
+      "--blocks",
+      "g",
+      "--note",
+      "-",
+      "--json",
+    ]);
+    expect(inputOf(exec)).toBe("brief");
+  });
+  it.each([
+    [{ kind: "local" as const }, []],
+    [{ kind: "mule" as const, host: "box1" }, ["--mule", "box1"]],
+    [{ kind: "host" as const, host: "h.2" }, ["--host", "h.2"]],
+  ])("promote + spawn placement %j", async (placement, flags) => {
+    const { exec, a } = setup(ok({}));
+    const r = await a.promote({
+      ...base,
+      spawn: { agent: "worker-9", placement, model: "anthropic/x", effort: "low" },
+    });
+    expect(r).toMatchObject({ ok: true, data: { taskKey: "ws-1/t2" } });
+    expect(exec).toHaveBeenCalledTimes(2);
+    expect(argsOf(exec, 1)).toEqual([
+      "agent",
+      "spawn",
+      "worker-9",
+      "-w",
+      "ws-1",
+      "--task",
+      "t2",
+      "--json",
+      ...flags,
+      "--model",
+      "anthropic/x:low",
+    ]);
+  });
+  it("promote: spawn failure reports the created task", async () => {
+    const exec = vi.fn<Exec>(async (_f, args) =>
+      args[0] === "agent" ? errJson(4, "Conflict", "exists") : ok({}),
+    );
+    const r = await createCliActions({ exec, env: {} }).promote({
+      ...base,
+      spawn: { agent: "w", placement: { kind: "local" } },
+    });
+    expect(r).toMatchObject({ ok: false, code: "conflict", data: { taskCreated: true } });
+  });
+  it("promote: no spawn when the add fails; validation never execs", async () => {
+    const { exec, a } = setup(errJson(4, "TaskExists"));
+    expect(
+      (await a.promote({ ...base, spawn: { agent: "w", placement: { kind: "local" } } })).ok,
+    ).toBe(false);
+    expect(exec).toHaveBeenCalledTimes(1);
+    const v = setup(ok({}));
+    for (const bad of [
+      { ...base, id: "-x" },
+      { ...base, title: "a\nb" },
+      { ...base, spawn: { agent: "-a", placement: { kind: "local" as const } } },
+      { ...base, spawn: { agent: "a", placement: { kind: "mule" as const, host: "--x" } } },
+      { ...base, spawn: { agent: "a", placement: { kind: "local" as const }, effort: "low" } },
+      {
+        ...base,
+        spawn: { agent: "a", placement: { kind: "local" as const }, model: "m", effort: "z" },
+      },
+    ])
+      expect((await v.a.promote(bad)).ok).toBe(false);
+    expect(v.exec).not.toHaveBeenCalled();
+  });
+
+  it("split: one atomic add with every task blocking the parent", async () => {
+    const { exec, a } = setup(ok({}));
+    const r = await a.split({
+      workstream: "ws-1",
+      parent: "p",
+      tasks: [
+        { id: "a", title: "A" },
+        { id: "b", title: "B" },
+      ],
+      note: "shared",
+    });
+    expect(r.code).toBe("ok");
+    expect(argsOf(exec)).toEqual([
+      "task",
+      "add",
+      "a",
+      "b",
+      "--title=A",
+      "--title=B",
+      "-w",
+      "ws-1",
+      "--blocks",
+      "p",
+      "--note",
+      "-",
+      "--json",
+    ]);
+    expect(inputOf(exec)).toBe("shared");
+  });
+  it("split: validates", async () => {
+    const { exec, a } = setup(ok({}));
+    const t = (id: string) => ({ id, title: id });
+    expect((await a.split({ workstream: "w", parent: "p", tasks: [t("a")] })).code).toBe("usage");
+    expect((await a.split({ workstream: "w", parent: "p", tasks: [t("a"), t("a")] })).code).toBe(
+      "usage",
+    );
+    expect((await a.split({ workstream: "w", parent: "p", tasks: [t("a"), t("-b")] })).code).toBe(
+      "bad_target",
+    );
+    expect(exec).not.toHaveBeenCalled();
+  });
+
+  it("accept: records an ACCEPT: note on the goal naming source + decision", async () => {
+    const { exec, a } = setup(ok({}));
+    const r = await a.accept({
+      workstream: "ws-1",
+      goal: "g",
+      source: "ws-1/t2",
+      decision: "ship it",
+    });
+    expect(r.code).toBe("ok");
+    expect(argsOf(exec)).toEqual(["task", "note", "g", "-w", "ws-1", "--json", "-"]);
+    expect(inputOf(exec)).toBe("ACCEPT: ws-1/t2 — ship it");
+    expect((await a.accept({ workstream: "w", goal: "g", source: "", decision: "d" })).code).toBe(
+      "usage",
+    );
+    expect((await a.accept({ workstream: "w", goal: "g", source: "s", decision: " " })).code).toBe(
+      "usage",
+    );
+  });
+});

@@ -51,6 +51,7 @@ const goalData = (
   waves: [],
   returns: [],
   forks: [],
+  provenance: [],
   liveOwners: {},
   ...extra,
 });

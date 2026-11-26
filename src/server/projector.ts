@@ -26,7 +26,7 @@ import type {
   TaskDetail,
   WorkGraph,
 } from "../shared/types.js";
-import type { CliActions } from "./actions.js";
+import type { AcceptSpec, CliActions, PromoteSpec, SplitSpec } from "./actions.js";
 import type { MuAdapter, MuOverview } from "./adapters/mu.js";
 import type { MurmurAdapter } from "./adapters/murmur.js";
 import {
@@ -137,6 +137,11 @@ export interface Projector {
   abort(target: ActionTarget): Promise<ActionResult>;
   jump(jumpTarget: string, client?: string): Promise<ActionResult>;
   feedback(target: ActionTarget, comments: InlineComment[], note?: string): Promise<ActionResult>;
+  taskNote(ws: string, id: string, text: string, review?: boolean): Promise<ActionResult>;
+  model(target: ActionTarget, model: string, effort?: string): Promise<ActionResult>;
+  promote(spec: PromoteSpec): Promise<ActionResult>;
+  split(spec: SplitSpec): Promise<ActionResult>;
+  accept(spec: AcceptSpec): Promise<ActionResult>;
   close(): void;
 }
 
@@ -986,7 +991,9 @@ export function createProjector(o: ProjectorOptions): Projector {
       if (!gr.ok) return gr;
       const c = await ensure();
       const ov = (await o.mu.readOverview()).data;
+      const provenance = (await o.mu.readProvenance(ws)).data ?? [];
       const data = buildGoal({
+        provenance,
         graph: gr.data,
         id,
         delegates: ov?.delegates ?? [],
@@ -1243,6 +1250,13 @@ export function createProjector(o: ProjectorOptions): Projector {
     abort: (t) => serial(targetKey(t), () => o.actions.abort(t)),
     feedback: (t, comments, note) =>
       serial(targetKey(t), () => o.actions.feedback(t, comments, { note })),
+    taskNote: (ws, id, text, review) =>
+      serial(`task:${ws}/${id}`, () => o.actions.taskNote(ws, id, text, { review })),
+    model: (t, model, effort) => serial(targetKey(t), () => o.actions.model(t, model, effort)),
+    promote: (spec) =>
+      serial(`task:${spec.workstream}/${spec.goal}`, () => o.actions.promote(spec)),
+    split: (spec) => serial(`task:${spec.workstream}/${spec.parent}`, () => o.actions.split(spec)),
+    accept: (spec) => serial(`task:${spec.workstream}/${spec.goal}`, () => o.actions.accept(spec)),
     jump: (jumpTarget, client) =>
       serial(`jump:${jumpTarget}`, async () => {
         if (client !== undefined) return o.actions.jump(jumpTarget, { client });

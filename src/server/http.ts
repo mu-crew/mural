@@ -6,7 +6,10 @@ import { serve } from "@hono/node-server";
 import { Hono } from "hono";
 import { streamSSE } from "hono/streaming";
 import type { ActionTarget, InlineComment } from "../shared/types.js";
+import type { PromoteSpec } from "./actions.js";
+import { type BeautifyRunner, beautifyTask } from "./beautify.js";
 import { createFiles, type Files } from "./files.js";
+import { createModels, type Models } from "./models.js";
 import type { Outcome, Projector } from "./projector.js";
 import { createSessionStreams, type SessionStreams } from "./session-stream.js";
 import { readWorktreeDiff } from "./worktree-diff.js";
@@ -37,6 +40,10 @@ export interface AppOptions {
   sessionStreams?: SessionStreams;
   /** Test seam for file roots. */
   files?: Files;
+  /** Test seam for `pi --list-models`. */
+  models?: Models;
+  /** Test seam for the `pi --print` beautifier. */
+  beautifyRunner?: BeautifyRunner;
 }
 
 const isString = (v: unknown): v is string => typeof v === "string";
@@ -202,6 +209,20 @@ export function createApp(opts: AppOptions): Hono {
   app.get("/api/tasks/:ws/:id", async (c) =>
     out(c, await projector.task(c.req.param("ws"), c.req.param("id"))),
   );
+  const models = opts.models ?? createModels();
+  app.get("/api/models", async (c) => {
+    try {
+      return c.json(await models.list());
+    } catch (e) {
+      return c.json({ error: e instanceof Error ? e.message : String(e) }, 503);
+    }
+  });
+  app.post("/api/tasks/:ws/:id/beautify", async (c) => {
+    const t = await projector.task(c.req.param("ws"), c.req.param("id"));
+    if (!t.ok) return c.json({ error: t.message }, t.status);
+    const r = await beautifyTask(t.data, opts.beautifyRunner);
+    return r.ok ? c.json(r) : c.json({ error: r.message }, 502);
+  });
   app.get("/api/sessions/:key/events", async (c) => {
     const key = c.req.param("key");
     const known = await projector.session(key);
@@ -354,6 +375,99 @@ export function createApp(opts: AppOptions): Hono {
       return bad(c, "need { target, comments, note? }");
     return c.json(
       await projector.feedback(t, b.comments as InlineComment[], b.note as string | undefined),
+    );
+  });
+
+  const str = (v: unknown): v is string => isString(v) && v.trim() !== "";
+  const opt = (v: unknown) => v === undefined || isString(v);
+
+  app.post("/api/actions/task-note", async (c) => {
+    const b = await body(c);
+    if (
+      !b ||
+      !str(b.workstream) ||
+      !str(b.task) ||
+      !str(b.text) ||
+      !(b.review === undefined || typeof b.review === "boolean")
+    )
+      return bad(c, "need { workstream, task, text, review? }");
+    return c.json(await projector.taskNote(b.workstream, b.task, b.text, b.review === true));
+  });
+  app.post("/api/actions/model", async (c) => {
+    const b = await body(c);
+    const t = parseTarget(b?.target);
+    if (!b || !t || !str(b.model) || !opt(b.effort))
+      return bad(c, "need { target, model, effort? }");
+    return c.json(await projector.model(t, b.model, b.effort as string | undefined));
+  });
+  app.post("/api/actions/promote", async (c) => {
+    const b = await body(c);
+    if (!b || !str(b.workstream) || !str(b.goal) || !str(b.id) || !str(b.title) || !opt(b.note))
+      return bad(c, "need { workstream, goal, id, title, note?, spawn? }");
+    let spawn: PromoteSpec["spawn"];
+    if (b.spawn !== undefined) {
+      const s = b.spawn;
+      const p = isObj(s) ? s.placement : null;
+      const okPlacement =
+        isObj(p) &&
+        (p.kind === "local" || ((p.kind === "mule" || p.kind === "host") && str(p.host)));
+      if (!isObj(s) || !str(s.agent) || !okPlacement || !opt(s.model) || !opt(s.effort))
+        return bad(c, "spawn needs { agent, placement: {kind, host?}, model?, effort? }");
+      const place = p as { kind: "local" | "mule" | "host"; host?: string };
+      spawn = {
+        agent: s.agent,
+        placement:
+          place.kind === "local"
+            ? { kind: "local" }
+            : { kind: place.kind, host: place.host as string },
+        ...(isString(s.model) ? { model: s.model } : {}),
+        ...(isString(s.effort) ? { effort: s.effort } : {}),
+      };
+    }
+    return c.json(
+      await projector.promote({
+        workstream: b.workstream,
+        goal: b.goal,
+        id: b.id,
+        title: b.title,
+        ...(isString(b.note) ? { note: b.note } : {}),
+        ...(spawn ? { spawn } : {}),
+      }),
+    );
+  });
+  app.post("/api/actions/split", async (c) => {
+    const b = await body(c);
+    const ok =
+      b &&
+      str(b.workstream) &&
+      str(b.parent) &&
+      opt(b.note) &&
+      Array.isArray(b.tasks) &&
+      b.tasks.every((t) => isObj(t) && str(t.id) && str(t.title));
+    if (!ok) return bad(c, "need { workstream, parent, tasks: {id, title}[], note? }");
+    return c.json(
+      await projector.split({
+        workstream: b.workstream as string,
+        parent: b.parent as string,
+        tasks: (b.tasks as { id: string; title: string }[]).map((t) => ({
+          id: t.id,
+          title: t.title,
+        })),
+        ...(isString(b.note) ? { note: b.note } : {}),
+      }),
+    );
+  });
+  app.post("/api/actions/accept", async (c) => {
+    const b = await body(c);
+    if (!b || !str(b.workstream) || !str(b.goal) || !str(b.source) || !str(b.decision))
+      return bad(c, "need { workstream, goal, source, decision }");
+    return c.json(
+      await projector.accept({
+        workstream: b.workstream,
+        goal: b.goal,
+        source: b.source,
+        decision: b.decision,
+      }),
     );
   });
 

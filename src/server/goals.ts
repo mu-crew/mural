@@ -8,6 +8,7 @@ import type {
   GoalData,
   GoalFork,
   GoalWave,
+  Provenance,
   Receipt,
   ReturnPort,
   WorkEdge,
@@ -41,6 +42,8 @@ export interface GoalInputs {
   forkOf(sessionKey: string): GoalFork | undefined;
   /** Session key of a delegate task (`ws/task`), when its transcript is on disk. */
   delegateSessionKey?(taskKey: string): string | undefined;
+  /** mu ops with exact session provenance for this workstream. */
+  provenance?: readonly Provenance[];
 }
 
 const PI_SESSION = /^pi:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -285,6 +288,7 @@ export function buildGoal(i: GoalInputs): GoalData | null {
     waves: [...waves.values()].sort((a, b) => a.id.localeCompare(b.id)),
     returns,
     forks,
+    provenance: (i.provenance ?? []).filter((p) => cone.has(p.taskKey)),
     liveOwners,
   };
 }
