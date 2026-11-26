@@ -34,4 +34,4 @@ In `Next` (and anywhere both appear: Agents, Cmd+K, Graph side panels), task ite
 - Do **not** add new dependencies on `store.listHarnessStates()` / `readHarnessStates()` (the `harness_states` table is being deleted in `murmur 3.0`; `crew-osc7501/mural_session_resolve` will migrate `resolve.ts` to `mu ctl sessionFile → OSC 7577 resume_command → cwd+newest .jsonl`).
 
 ### Native Thread Telemetry Strip (v0.3.1)
-- Surface `murmur`'s structured pane telemetry (`model`, `provider`, `effort`, `context_pct`/`context_tokens`/`context_window`, `usage.cache_read`/`cache_write`/`cost_total`) directly on `AgentSummary` and as a clean native status strip in `ThreadView` (no fragile terminal scraping — uses `murmur`'s structured fields directly).
+- Surface structured telemetry directly on `AgentSummary` and as a clean native status strip in `ThreadView`: `cwd` (from `mu` / transcript header / `murmur`), `model`, `provider`, `effort`, `context_pct` / `context_tokens` / `context_window`, `usage.cache_read` / `cache_write` / `cost_total` (no fragile terminal scraping — uses structured fields directly, and strips the redundant cwd + usage footer lines from `AnsiText`).
