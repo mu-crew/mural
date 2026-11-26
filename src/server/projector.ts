@@ -97,6 +97,8 @@ export interface Projector {
     key: string,
     opts?: { refresh?: boolean },
   ): Promise<Outcome<{ tree: ConversationTree; runningTool?: RunningTool; sessionFile?: string }>>;
+  /** Re-ticks, then returns the session's running tool (elapsedMs filled), if any. */
+  getRunningTool(key: string): Promise<RunningTool | undefined>;
   /** Verified cwd of a mu agent (`<ws>`, `<agent>`); null when unknown. */
   agentCwd(ws: string, agent: string): Promise<string | null>;
   blob(key: string, nodeId: string, n: number): Promise<Outcome<{ mime: string; data: Buffer }>>;
@@ -145,8 +147,14 @@ export function jumpTargetOf(p: Pick<PaneView, "host_id" | "server" | "pane">): 
   return `j1:${Buffer.from(body, "utf8").toString("base64url")}`;
 }
 
-const serverName = (s: TmuxServer): string =>
-  s.kind === "default" ? "default" : `${s.kind}:${s.value}`;
+const serverName = (s: TmuxServer | string | null | undefined): string =>
+  !s
+    ? "default"
+    : typeof s === "string"
+      ? s
+      : s.kind === "default"
+        ? "default"
+        : `${s.kind}:${s.value}`;
 
 type MuPane = MuOverview["panes"][string];
 
@@ -320,6 +328,22 @@ function defaultListClients(): Promise<{ name: string; activity: number }[]> {
   });
 }
 
+interface BlobBlock {
+  type?: string;
+  data?: string;
+  mimeType?: string;
+  image_url?: string;
+  source?: { data?: string; media_type?: string };
+}
+interface BlobEntry {
+  type?: string;
+  id?: string;
+  uuid?: string;
+  ordinal?: number;
+  message?: { content?: BlobBlock[] };
+  payload?: { id?: string; type?: string; content?: BlobBlock[] };
+}
+
 // ---- Projector -----------------------------------------------------------
 
 interface Computed {
@@ -362,7 +386,7 @@ export function createProjector(o: ProjectorOptions): Projector {
     const harnessStates = o.murmur.readHarnessStates?.() ?? [];
     const hsByKey = new Map<string, (typeof harnessStates)[number]>();
     for (const hs of harnessStates) {
-      hsByKey.set(`${hs.server ?? "default"}|${hs.pane}`, hs);
+      hsByKey.set(`${serverName(hs.server)}|${hs.pane}`, hs);
       if (!hsByKey.has(hs.pane)) hsByKey.set(hs.pane, hs);
     }
     const ov = muRes.data;
@@ -394,7 +418,7 @@ export function createProjector(o: ProjectorOptions): Projector {
       const server = pane ? serverName(pane.server) : (mu?.paneIdentity ?? "default");
       const sessionId = pane?.pi_session ?? "";
       const sessionKey = encodeSessionKey([pane?.host_id ?? "local", server, paneId, sessionId]);
-      const remote = pane ? !pane.local : false;
+      const remote = Boolean((pane && !pane.local) || mu?.host || pane?.runs_on);
       const hs = !remote ? (hsByKey.get(`${server}|${paneId}`) ?? hsByKey.get(paneId)) : undefined;
       const file = !remote
         ? harness === "pi"
@@ -609,11 +633,13 @@ export function createProjector(o: ProjectorOptions): Projector {
     const roots = [
       ...(o.assetRoots ?? []),
       ...Object.values(ov?.panes ?? {})
+        .filter((p) => p.host === null)
         .map((p) => p.cwd)
         .filter((c): c is string => Boolean(c)),
     ];
     const cwds = new Map<string, string>();
-    for (const [id, p] of Object.entries(ov?.panes ?? {})) if (p.cwd) cwds.set(id, p.cwd);
+    for (const [id, p] of Object.entries(ov?.panes ?? {}))
+      if (p.cwd && p.host === null) cwds.set(id, p.cwd);
     return { snapshot, hash: JSON.stringify(stable), sources, roots, bindings, cwds };
   }
 
@@ -761,33 +787,60 @@ export function createProjector(o: ProjectorOptions): Projector {
       };
     },
 
+    async getRunningTool(key) {
+      await tick();
+      const tool = current?.snapshot.agents.find((a) => a.sessionKey === key)?.runningTool;
+      return tool ? { ...tool, elapsedMs: Math.max(0, now() - tool.since) } : undefined;
+    },
+
     async agentCwd(ws, agent) {
       return (await ensure()).cwds.get(`mu:${ws}/${agent}`) ?? null;
     },
 
     async blob(key, nodeId, n) {
-      const file = (await ensure()).sources.get(key)?.sessionFile;
+      const src = (await ensure()).sources.get(key);
+      const file = src?.sessionFile;
       if (!file || !Number.isInteger(n) || n < 0)
         return { ok: false, status: 404, message: "no blob" };
       try {
-        for (const line of readFileSync(file, "utf8").split("\n")) {
-          if (!line.includes(nodeId)) continue;
-          let e: { id?: string; message?: { content?: unknown } };
+        const lines = readFileSync(file, "utf8").split("\n");
+        let codexId: string | undefined;
+        let idx = -1; // parsed-entry index, matches the codex reader's synthesized ids
+        for (const line of lines) {
+          if (!line.trim()) continue;
+          let e: BlobEntry;
           try {
             e = JSON.parse(line);
           } catch {
             continue;
           }
-          const content = e.message?.content;
-          if (e.id !== nodeId || !Array.isArray(content)) continue;
-          const img = (content as { type?: string; data?: string; mimeType?: string }[])
-            .filter((b) => b?.type === "image" && typeof b.data === "string")
-            .at(n);
+          idx++;
+          if (!e || typeof e !== "object") continue;
+          let img: { mime?: string; data?: string } | undefined;
+          if (e.type === "session_meta") codexId ??= e.payload?.id;
+          if (e.type === "response_item" && e.payload?.type === "message") {
+            if (`${codexId ?? "codex"}:${e.ordinal ?? idx}` !== nodeId) continue;
+            const m = e.payload.content
+              ?.filter((b) => b?.type === "input_image" && typeof b.image_url === "string")
+              .map((b) => /^data:([^;,]+);base64,(.*)$/s.exec(b.image_url as string))
+              .at(n);
+            if (m) img = { mime: m[1], data: m[2] };
+          } else if (e.uuid === nodeId && Array.isArray(e.message?.content)) {
+            const b = e.message.content
+              .filter((x) => x?.type === "image" && typeof x.source?.data === "string")
+              .at(n);
+            if (b) img = { mime: b.source?.media_type, data: b.source?.data };
+          } else if (e.id === nodeId && Array.isArray(e.message?.content)) {
+            const b = e.message.content
+              .filter((x) => x?.type === "image" && typeof x.data === "string")
+              .at(n);
+            if (b) img = { mime: b.mimeType, data: b.data };
+          }
           if (img?.data)
             return {
               ok: true,
               data: {
-                mime: img.mimeType ?? "application/octet-stream",
+                mime: img.mime ?? "application/octet-stream",
                 data: Buffer.from(img.data, "base64"),
               },
             };

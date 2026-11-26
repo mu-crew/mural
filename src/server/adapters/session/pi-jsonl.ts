@@ -28,6 +28,7 @@ interface Cache {
   malformed: number;
   tree?: ConversationTree;
   treeKey?: string;
+  ino: number;
 }
 
 function cap(s: string): { text: string; truncated: boolean } {
@@ -286,8 +287,15 @@ export class PiJsonlReader {
     if (c && c.state.size === st.size && c.state.mtimeMs === st.mtimeMs && c.tree) {
       return this.withBinding(c.tree, binding);
     }
-    if (!c || st.size < c.state.offset) {
+    if (
+      !c ||
+      st.ino !== c.ino ||
+      st.size < c.state.offset ||
+      // atomic equal-size rewrite: content changed but nothing was appended
+      (st.mtimeMs !== c.state.mtimeMs && st.size === c.state.offset)
+    ) {
       c = {
+        ino: st.ino,
         state: { sourceFile, size: 0, mtimeMs: 0, offset: 0, partialTail: "" },
         entries: [],
         malformed: 0,

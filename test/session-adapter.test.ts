@@ -1,4 +1,11 @@
-import { appendFileSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  appendFileSync,
+  mkdtempSync,
+  renameSync,
+  rmSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -97,6 +104,21 @@ describe("PiJsonlReader", () => {
     const t = read();
     expect(Object.keys(t.nodes)).toEqual(["u1"]);
     expect(t.degraded).toContain("malformed_lines");
+  });
+
+  it("resets on inode change and equal-size atomic rewrite", () => {
+    const r = new PiJsonlReader();
+    write(header, user("u1", null, "aaaa"));
+    expect(Object.keys(r.read(binding, file).nodes)).toEqual(["u1"]);
+    // equal-size rewrite in place (same inode, newer mtime)
+    write(header, user("u2", null, "aaaa"));
+    utimesSync(file, new Date(), new Date(Date.now() + 5000));
+    expect(Object.keys(r.read(binding, file).nodes)).toEqual(["u2"]);
+    // atomic replace by rename: new inode, larger file
+    const tmp = `${file}.tmp`;
+    writeFileSync(tmp, [header, user("u3", null, "a"), asst("a3", "u3", [])].map(line).join(""));
+    renameSync(tmp, file);
+    expect(Object.keys(r.read(binding, file).nodes)).toEqual(["u3", "a3"]);
   });
 
   it("tolerates empty-content aborted assistant turns", () => {

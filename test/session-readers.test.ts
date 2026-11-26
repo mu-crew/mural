@@ -218,6 +218,29 @@ describe("CodexJsonlReader", () => {
     expect(t.activeLeafId).toBe(nodes[2]?.id);
   });
 
+  it("emits a final assistant answer after tool calls as its own turn", () => {
+    writeFileSync(
+      file(),
+      jl(
+        ri(1, { type: "message", role: "user", content: [{ type: "input_text", text: "go" }] }),
+        ri(2, { type: "function_call", name: "exec_command", arguments: "{}", call_id: "c1" }),
+        ri(3, { type: "function_call_output", call_id: "c1", output: "ok" }),
+        ri(4, {
+          type: "message",
+          role: "assistant",
+          content: [{ type: "output_text", text: "done" }],
+        }),
+      ),
+    );
+    const t = new CodexJsonlReader().read(b("codex"), file());
+    const [, tool, final] = Object.values(t.nodes);
+    expect(tool?.toolCalls).toHaveLength(1);
+    expect(tool?.text).toBe("");
+    expect(final).toMatchObject({ role: "assistant", text: "done", toolCalls: [] });
+    expect(final?.parentId).toBe(tool?.id);
+    expect(t.activeLeafId).toBe(final?.id);
+  });
+
   it("parseApplyPatch emits unified diffs", () => {
     const [u, a] = parseApplyPatch(patch);
     expect(u?.hunks).toBe("--- a/src/a.ts\n+++ b/src/a.ts\n@@ -1,2 +1,2 @@\n ctx\n-old\n+new\n");

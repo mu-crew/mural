@@ -133,6 +133,8 @@ export function buildCodexTree(
         .map((b) => b.text)
         .join("\n");
       if (p.role === "assistant") {
+        // A final answer after tool calls is its own turn so groupTurns keeps it outside the work run.
+        if (assistant?.toolCalls.length) assistant = undefined;
         const n = ensureAssistant();
         n.text = n.text ? `${n.text}\n\n${text}` : text;
         n.headings = headingsOf(n.text);

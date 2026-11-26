@@ -1,3 +1,6 @@
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   createProjector,
@@ -285,5 +288,142 @@ describe("projector lifecycle + actions", () => {
     const p = createProjector({ ...mkOpts(f), session });
     const g = await p.graph("w");
     expect(g.ok && g.data.nodes[0]?.branchCount).toBe(2);
+  });
+});
+
+describe("projector harness-state keying + remote isolation", () => {
+  const codexHome = () => {
+    const home = mkdtempSync(join(tmpdir(), "mural-cx-"));
+    const d = join(home, "sessions/2026/01/02");
+    mkdirSync(d, { recursive: true });
+    for (const sid of ["sid-a", "sid-b"])
+      writeFileSync(join(d, `rollout-2026-01-02T00-00-00-${sid}.jsonl`), "");
+    return { home, d };
+  };
+  const hsRow = (server: unknown, session_id: string) =>
+    ({ server, pane: "%7", session_id, harness: "codex" }) as never;
+
+  it("keys harness states by real TmuxServer objects, not [object Object]", async () => {
+    const { home, d } = codexHome();
+    const f = fakes({
+      ov: muOverview({
+        agents: [muAgent("worker-1", { harness: "codex" })],
+        panes: { "mu:w/worker-1": { paneId: "%7", host: null, cwd: null } },
+      }),
+      panes: [pane({ pane: "%7", agent_name: "worker-1", server: { kind: "label", value: "s2" } })],
+    });
+    // Same pane id on two servers; the default one comes first and must not win.
+    f.murmur.readHarnessStates = () => [
+      hsRow({ kind: "default" }, "sid-a"),
+      hsRow({ kind: "label", value: "s2" }, "sid-b"),
+    ];
+    const p = createProjector({ ...mkOpts(f), env: { CODEX_HOME: home } });
+    const key = (await p.snapshot()).agents[0]?.sessionKey as string;
+    const live = await p.liveSession(key);
+    expect(live.ok && live.data.sessionFile).toBe(
+      join(d, "rollout-2026-01-02T00-00-00-sid-b.jsonl"),
+    );
+  });
+
+  it("never lets a remote agent pick up local harness state, session file or cwd", async () => {
+    const { home } = codexHome();
+    const f = fakes({
+      ov: muOverview({
+        agents: [muAgent("worker-1", { harness: "codex" })],
+        panes: {
+          "mu:w/worker-1": {
+            paneId: "%7",
+            host: "box",
+            cwd: "/remote/cwd",
+            sessionFile: "/x.jsonl",
+          },
+        },
+      }),
+      panes: [pane({ pane: "%7", agent_name: "worker-1", runs_on: "box" })],
+    });
+    f.murmur.readHarnessStates = () => [hsRow({ kind: "default" }, "sid-a")];
+    const p = createProjector({ ...mkOpts(f), env: { CODEX_HOME: home } });
+    const key = (await p.snapshot()).agents[0]?.sessionKey as string;
+    const live = await p.liveSession(key);
+    expect(live.ok && live.data.sessionFile).toBeUndefined();
+    expect(await p.agentCwd("w", "worker-1")).toBeNull();
+  });
+});
+
+describe("projector blob()", () => {
+  const T = "2026-01-01T00:00:00Z";
+  const jl = (...o: unknown[]) => `${o.map((x) => JSON.stringify(x)).join("\n")}\n`;
+  async function blobOf(harness: string, content: string, nodeId: string, n = 0) {
+    const file = join(mkdtempSync(join(tmpdir(), "mural-blob-")), "s.jsonl");
+    writeFileSync(file, content);
+    const f = fakes({
+      ov: muOverview({
+        agents: [muAgent("worker-1", { harness })],
+        panes: { "mu:w/worker-1": { paneId: "%7", host: null, cwd: null, sessionFile: file } },
+      }),
+      panes: [pane({ pane: "%7", agent_name: "worker-1" })],
+    });
+    const p = mk(f);
+    const key = (await p.snapshot()).agents[0]?.sessionKey as string;
+    return p.blob(key, nodeId, n);
+  }
+
+  it("serves pi image blobs", async () => {
+    const r = await blobOf(
+      "pi",
+      jl({
+        type: "message",
+        id: "a1",
+        message: { content: [{ type: "image", data: "QUJD", mimeType: "image/png" }] },
+      }),
+      "a1",
+    );
+    expect(r.ok && r.data.mime).toBe("image/png");
+    expect(r.ok && r.data.data.toString()).toBe("ABC");
+  });
+
+  it("serves claude image blobs (uuid + source.data)", async () => {
+    const r = await blobOf(
+      "claude",
+      jl({
+        uuid: "u1",
+        timestamp: T,
+        message: {
+          content: [
+            { type: "text", text: "x" },
+            { type: "image", source: { type: "base64", media_type: "image/jpeg", data: "QUJD" } },
+            { type: "image", source: { type: "base64", media_type: "image/gif", data: "REVG" } },
+          ],
+        },
+      }),
+      "u1",
+      1,
+    );
+    expect(r.ok && r.data.mime).toBe("image/gif");
+    expect(r.ok && r.data.data.toString()).toBe("DEF");
+  });
+
+  it("serves codex image blobs (synthesized ordinal id + data URL)", async () => {
+    const r = await blobOf(
+      "codex",
+      jl(
+        { type: "session_meta", ordinal: 0, payload: { id: "cx1" } },
+        {
+          type: "response_item",
+          ordinal: 4,
+          payload: {
+            type: "message",
+            role: "user",
+            content: [{ type: "input_image", image_url: "data:image/png;base64,QUJD" }],
+          },
+        },
+      ),
+      "cx1:4",
+    );
+    expect(r.ok && r.data.mime).toBe("image/png");
+    expect(r.ok && r.data.data.toString()).toBe("ABC");
+    expect(
+      (await blobOf("codex", jl({ type: "session_meta", payload: { id: "cx1" } }), "cx1:9")).ok,
+    ).toBe(false);
   });
 });

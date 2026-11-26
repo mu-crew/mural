@@ -7,7 +7,7 @@ import type { SessionStreamEvent } from "../shared/types.js";
 import type { Projector } from "./projector.js";
 
 export interface SessionStreamOptions {
-  projector: Pick<Projector, "liveSession">;
+  projector: Pick<Projector, "liveSession" | "getRunningTool">;
   debounceMs?: number;
   pollMs?: number;
   glanceMs?: number;
@@ -36,6 +36,8 @@ const sigOf = (e: SessionStreamEvent) =>
     t: e.tree,
     r: e.runningTool && { n: e.runningTool.name, s: e.runningTool.since },
   });
+
+const sigOfTool = (t?: { name: string; since: number }) => (t ? `${t.name}:${t.since}` : "");
 
 export function createSessionStreams(o: SessionStreamOptions): SessionStreams {
   const debounceMs = o.debounceMs ?? 250;
@@ -128,10 +130,16 @@ export function createSessionStreams(o: SessionStreamOptions): SessionStreams {
         // missing file: the stat poll below picks it up
       }
       let statSig = "";
+      let toolSig = sigOfTool(first.data.runningTool);
       const poll = async () => {
         const s = await stat(sessionFile).catch(() => null);
         const sig = s ? `${s.size}:${s.mtimeMs}` : "missing";
-        if (statSig && sig !== statSig) kick();
+        // The running tool changes without the JSONL changing (start/clear are mu state).
+        const tool = await o.projector.getRunningTool(key).catch(() => undefined);
+        const ts = sigOfTool(tool);
+        const toolChanged = ts !== toolSig;
+        toolSig = ts;
+        if ((statSig && sig !== statSig) || toolChanged) kick();
         statSig = sig;
       };
       void poll();

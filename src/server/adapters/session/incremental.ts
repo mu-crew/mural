@@ -51,6 +51,7 @@ interface Cache {
   entries: Json[];
   malformed: number;
   tree?: ConversationTree;
+  ino: number;
 }
 
 /**
@@ -78,8 +79,15 @@ export abstract class IncrementalJsonlReader {
         resolution: binding.resolution,
       };
     }
-    if (!c || st.size < c.state.offset) {
+    if (
+      !c ||
+      st.ino !== c.ino ||
+      st.size < c.state.offset ||
+      // atomic equal-size rewrite: content changed but nothing was appended
+      (st.mtimeMs !== c.state.mtimeMs && st.size === c.state.offset)
+    ) {
       c = {
+        ino: st.ino,
         state: { sourceFile, size: 0, mtimeMs: 0, offset: 0, partialTail: "" },
         entries: [],
         malformed: 0,

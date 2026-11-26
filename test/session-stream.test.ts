@@ -149,6 +149,29 @@ describe("session stream hub", () => {
     expect(hub.resourceCount()).toBe(0);
   });
 
+  it("emits when runningTool starts, changes and clears without the JSONL changing", async () => {
+    const file = join(mkdtempSync(join(tmpdir(), "mural-ss-")), "s.jsonl");
+    writeFileSync(file, "{}\n");
+    const { projector, f } = setup({ file });
+    const hub = createSessionStreams({
+      projector,
+      debounceMs: 10,
+      pollMs: 20,
+      watch: (() => ({ on() {}, close() {} })) as never,
+    });
+    const got: SessionStreamEvent[] = [];
+    const unsub = await hub.subscribe(await keyOf(projector), (e) => got.push(e));
+    expect(got[0]?.runningTool).toBeUndefined();
+    const agent = f.state.ov?.agents[0] as { runningTool?: unknown };
+    agent.runningTool = { name: "bash", since: 1000 };
+    await until(() => got.at(-1)?.runningTool?.name === "bash");
+    agent.runningTool = { name: "bash", since: 2000 };
+    await until(() => got.at(-1)?.runningTool?.since === 2000);
+    agent.runningTool = undefined;
+    await until(() => got.at(-1)?.runningTool === undefined && got.length >= 4);
+    unsub?.();
+  });
+
   it("pane_only: emits glance only when it changes; stops at 0", async () => {
     const { projector, f } = setup();
     let text = "one";
