@@ -1,0 +1,92 @@
+import { describe, expect, it, vi } from "vitest";
+import { COLLECT_FLOOR_MS, createMurmurAdapter, stripAnsi } from "./murmur.js";
+
+class TooNew extends Error {}
+const identity = { host_id: "h" } as never;
+const pane = { pane: "%1" } as never;
+const mk = (o: Record<string, unknown> = {}) => {
+  const store = { close: vi.fn() };
+  let t = 1_000_000;
+  const deps = {
+    openStore: vi.fn(() => store),
+    loadIdentity: vi.fn(() => identity),
+    status: vi.fn(() => ({ counts: {}, panes: [pane], peers: [] })),
+    glance: vi.fn(() => "\u001b[1mhi\u001b[0m"),
+    collect: vi.fn(async () => []),
+    StoreTooNewError: TooNew,
+    now: () => t,
+    ...o,
+  };
+  return { store, deps, tick: (ms: number) => (t += ms), a: createMurmurAdapter(deps as never) };
+};
+
+describe("murmur adapter", () => {
+  it("reads status read-only and opens the store once", () => {
+    const { a, deps } = mk();
+    expect(a.readStatus().health.status).toBe("ok");
+    const r = a.readStatus();
+    expect(r.status?.panes).toHaveLength(1);
+    expect(deps.openStore).toHaveBeenCalledTimes(1);
+    expect(deps.openStore).toHaveBeenCalledWith({ readonly: true });
+  });
+
+  it("null identity -> not_initialized", () => {
+    const { a } = mk({ loadIdentity: () => null });
+    expect(a.readStatus()).toMatchObject({ health: { status: "not_initialized" }, status: null });
+  });
+
+  it("missing store -> not_initialized", () => {
+    const { a } = mk({
+      openStore: () => {
+        throw Object.assign(new Error("nope"), { code: "ENOENT" });
+      },
+    });
+    expect(a.readStatus().health.status).toBe("not_initialized");
+  });
+
+  it("StoreTooNewError -> version_mismatch", () => {
+    const { a } = mk({
+      openStore: () => {
+        throw new TooNew("too new");
+      },
+    });
+    expect(a.readStatus().health).toEqual({ status: "version_mismatch", message: "too new" });
+  });
+
+  it("other errors -> io_error", () => {
+    const { a } = mk({
+      status: () => {
+        throw new Error("boom");
+      },
+    });
+    expect(a.readStatus().health).toEqual({ status: "io_error", message: "boom" });
+  });
+
+  it("glance strips ANSI and returns null for unknown pane", () => {
+    const { a } = mk();
+    expect(a.readGlance("%1")).toBe("hi");
+    expect(a.readGlance("%9")).toBeNull();
+    expect(stripAnsi("\u001b[38;2;1;2;3mx\u001b[0m")).toBe("x");
+  });
+
+  it("collect is floored at 15s and only when active", async () => {
+    const { a, deps, tick } = mk();
+    a.readStatus();
+    expect(await a.maybeCollect(false)).toBeNull();
+    expect(deps.collect).not.toHaveBeenCalled();
+    await a.maybeCollect(true);
+    tick(COLLECT_FLOOR_MS - 1);
+    expect(await a.maybeCollect(true)).toBeNull();
+    expect(deps.collect).toHaveBeenCalledTimes(1);
+    tick(1);
+    await a.maybeCollect(true);
+    expect(deps.collect).toHaveBeenCalledTimes(2);
+  });
+
+  it("close closes the store", () => {
+    const { a, store } = mk();
+    a.readStatus();
+    a.close();
+    expect(store.close).toHaveBeenCalled();
+  });
+});
