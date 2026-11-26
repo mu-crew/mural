@@ -24,6 +24,8 @@ interface Props {
   canForward?: boolean;
   onBack?: () => void;
   onForward?: () => void;
+  uiScale?: number;
+  onUiScale?: (delta: number) => void;
 }
 
 export function TopBar({
@@ -39,6 +41,8 @@ export function TopBar({
   canForward = false,
   onBack,
   onForward,
+  uiScale = 110,
+  onUiScale,
 }: Props) {
   const arrow = (label: string, glyph: string, title: string, on: boolean, fn?: () => void) => (
     <button
@@ -85,6 +89,29 @@ export function TopBar({
             className="rounded-full bg-orange-400/20 px-2 py-0.5 text-xs text-orange-300"
           >
             Reconnecting…
+          </span>
+        )}
+        {onUiScale && (
+          <span className="flex items-center gap-0.5 text-xs text-zinc-400">
+            <button
+              type="button"
+              aria-label="Zoom out UI"
+              title="Smaller UI text"
+              onClick={() => onUiScale(-10)}
+              className="rounded border border-zinc-700 px-1.5 py-0.5 hover:bg-zinc-800 hover:text-zinc-200"
+            >
+              A−
+            </button>
+            <span className="w-9 text-center font-mono text-[11px]">{uiScale}%</span>
+            <button
+              type="button"
+              aria-label="Zoom in UI"
+              title="Larger UI text"
+              onClick={() => onUiScale(10)}
+              className="rounded border border-zinc-700 px-1.5 py-0.5 hover:bg-zinc-800 hover:text-zinc-200"
+            >
+              A+
+            </button>
           </span>
         )}
         <button

@@ -233,8 +233,10 @@ export interface StripLayout {
   hidden: number;
 }
 
-const SW = 96;
-const SH = 28;
+const SW = 168;
+const SH = 38;
+const SW_EXPANDED = 220;
+const SH_EXPANDED = 50;
 
 const stub = (key: string): WorkNode => ({
   key,
@@ -347,12 +349,20 @@ export function buildStrip(
   const q = quotient(kept);
 
   const keys = [...kept, ...q.bundles.keys()].sort(cmp);
+  const cardW = expanded ? SW_EXPANDED : SW;
+  const cardH = expanded ? SH_EXPANDED : SH;
   const lay = layoutGraph(
     {
       nodes: keys.map(stub),
       edges: q.edges.map((e) => ({ from: e.from, to: e.to, kind: "blocks" as const })),
     },
-    { cardW: SW, cardH: SH, nodesep: 14, ranksep: 26, umbrellaFan: Number.POSITIVE_INFINITY },
+    {
+      cardW,
+      cardH,
+      nodesep: expanded ? 24 : 18,
+      ranksep: expanded ? 44 : 34,
+      umbrellaFan: Number.POSITIVE_INFINITY,
+    },
   );
   const onPath = new Set(path);
   const conv = new Set(convergence);
@@ -366,11 +376,13 @@ export function buildStrip(
         ? `+${members.length} blocking ${(k.split("bundle:")[1] ?? "").split("/").pop()}`
         : (task?.id ?? k),
       kind: members ? ("bundle" as const) : ("task" as const),
-      ...(task ? { status: task.status } : {}),
+      ...(task
+        ? { status: task.substate && task.substate !== task.status ? task.substate : task.status }
+        : {}),
       x: p.x,
       y: p.y,
-      w: SW,
-      h: SH,
+      w: cardW,
+      h: cardH,
       selected: k === sel,
       onPath: onPath.has(k),
       convergence: conv.has(k),

@@ -29,8 +29,8 @@ import { isTypingTarget } from "../lib/nav";
 import { useJson } from "../lib/useJson";
 import { ThreadView } from "./ThreadView";
 
-export const ROW_H = 28;
-const VIEW_H = 360;
+export const ROW_H = 38;
+const VIEW_H = 460;
 const OVERSCAN = 6;
 export const ROSTER_PAGE = 25;
 const BUCKETS = Object.keys(BUCKET_LABEL) as RosterBucket[];

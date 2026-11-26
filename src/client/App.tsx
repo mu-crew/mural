@@ -302,6 +302,31 @@ export function App() {
   }, []);
   const [palette, setPalette] = useState(false);
   const [help, setHelp] = useState(false);
+  const [uiScale, setUiScale] = useState<number>(() => {
+    try {
+      const saved = Number(globalThis.localStorage?.getItem("mural:ui-scale"));
+      if (Number.isFinite(saved) && saved >= 90 && saved <= 150) return saved;
+    } catch {
+      // ignore storage errors
+    }
+    return 110;
+  });
+
+  useEffect(() => {
+    if (typeof document !== "undefined") {
+      document.documentElement.style.fontSize = `${uiScale}%`;
+    }
+    try {
+      globalThis.localStorage?.setItem("mural:ui-scale", String(uiScale));
+    } catch {
+      // ignore storage errors
+    }
+  }, [uiScale]);
+
+  const adjustUiScale = useCallback(
+    (delta: number) => setUiScale((s) => Math.max(90, Math.min(150, s + delta))),
+    [],
+  );
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -592,6 +617,8 @@ export function App() {
         canForward={canForward(nav.current)}
         onBack={goBack}
         onForward={goForward}
+        uiScale={uiScale}
+        onUiScale={adjustUiScale}
       />
       {goal && (view !== "goal" || detail) && (
         <FocusBar
