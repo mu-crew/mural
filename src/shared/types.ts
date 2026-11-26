@@ -1,0 +1,275 @@
+// Shared API / domain types. Source of truth: docs/specs/2026-11-26-mural.md §5.
+
+export type Resolution = "ctl" | "hook_session_id" | "route_facts" | "heuristic" | "remote";
+
+// ---- Actions -------------------------------------------------------------
+
+export type ActionTarget =
+  | { kind: "mu"; workstream: string; agent: string; harness: string }
+  | { kind: "murmur"; jumpTarget: string };
+
+export type ActionCode =
+  | "ok"
+  | "undelivered"
+  | "already_idle"
+  | "unconfirmed"
+  | "usage"
+  | "unsupported"
+  | "not_found"
+  | "conflict"
+  | "substrate"
+  | "failed"
+  | "timeout"
+  | "binary_missing"
+  | "no_client"
+  | "pane_gone"
+  | "not_initialised"
+  | "bad_target"
+  | "remote_unsupported_v1";
+
+export interface ActionResult {
+  ok: boolean;
+  code: ActionCode;
+  message?: string;
+  hint?: string;
+  client?: string;
+  data?: unknown;
+}
+
+// ---- Snapshot ------------------------------------------------------------
+
+export interface AdapterHealth {
+  status: "ok" | "not_initialized" | "version_mismatch" | "io_error";
+  message?: string;
+}
+
+export interface AgentPlacement {
+  placement: "local" | "remote_workspace" | "remote_loop";
+  transport?: "none" | "mule" | "session" | "lease" | "plugin_job";
+  hostKind?: "local" | "your_host" | "provisioned_host";
+  hostName?: string;
+}
+
+export interface SessionBinding {
+  sessionKey: string;
+  harness: string;
+  host: string;
+  placement?: AgentPlacement;
+  resolution: Resolution;
+  paneId?: string;
+  taskKey: string | null;
+  role: "worker" | "delegate" | "standalone";
+  branchHeadId?: string;
+  active: boolean;
+}
+
+export type NextKind =
+  | "blocked"
+  | "done"
+  | "error"
+  | "crashed"
+  | "stalled"
+  | "dead"
+  | "permission"
+  | "input"
+  | "human_needed"
+  | "refused_delegate";
+
+export interface NextItem {
+  id: string;
+  source: "murmur" | "mu" | "both";
+  kind: NextKind;
+  urgency: number;
+  title: string;
+  summary: string;
+  host?: string;
+  workstream?: string;
+  taskKey?: string;
+  sessionKey?: string;
+  jumpTarget?: string;
+  placement?: AgentPlacement;
+  actions: ("reply" | "answer" | "abort" | "jump" | "open_task")[];
+  updatedAt: string;
+}
+
+export interface AgentSummary {
+  id: string;
+  name: string;
+  source: "murmur" | "mu" | "both";
+  harness: string;
+  state: string;
+  host?: string;
+  workstream?: string;
+  taskKey?: string;
+  jumpTarget?: string;
+  placement?: AgentPlacement;
+  target?: ActionTarget;
+  updatedAt: string;
+}
+
+export interface WorkstreamSummary {
+  name: string;
+  latestSeq: number;
+  openTasks: number;
+  closedTasks: number;
+}
+
+export interface MuralSnapshot {
+  generatedAt: string;
+  health: { mu: AdapterHealth; murmur: AdapterHealth };
+  next: NextItem[];
+  agents: AgentSummary[];
+  workstreams: WorkstreamSummary[];
+}
+
+// ---- Graph ---------------------------------------------------------------
+
+export interface WorkNode {
+  key: string;
+  id: string;
+  title: string;
+  kind: "task" | "delegate";
+  status: string;
+  substate: string;
+  owner: string | null;
+  model: string | null;
+  unblocksCount: number;
+  checksTally?: { confirmed: number; refuted: number; pending: number; refused: number };
+  sessionBindings: SessionBinding[];
+  branchCount: number;
+}
+
+export interface WorkEdge {
+  from: string;
+  to: string;
+  kind: "blocks" | "judges" | "spawned";
+}
+
+export interface WorkGraph {
+  workstream: string;
+  latestSeq: number;
+  nodes: WorkNode[];
+  edges: WorkEdge[];
+  collapsedClosed?: number;
+}
+
+export interface TaskDetail {
+  key: string;
+  workstream: string;
+  id: string;
+  title: string;
+  status: string;
+  substate: string;
+  owner: string | null;
+  notes: { seq: number; author: string; at: string; kind: string; text: string }[];
+  verdicts: { delegate: string; verdict: string; summary: string }[];
+  delegates: { callId: string; agent?: string; status: string }[];
+  hints: string[];
+}
+
+// ---- Conversation --------------------------------------------------------
+
+export interface BranchPoint {
+  nodeId: string;
+  label?: string;
+  leafIds: string[];
+}
+
+export interface ToolCallDiff {
+  path: string;
+  language?: string;
+  format: "unified";
+  hunks: string;
+}
+
+export interface ToolCall {
+  id?: string;
+  name: string;
+  status?: string;
+  isError?: boolean;
+  durationMs?: number;
+  summary?: string;
+  input?: string;
+  output?: string;
+  truncated?: boolean;
+  diffs?: ToolCallDiff[];
+}
+
+export interface TurnNode {
+  id: string;
+  parentId: string | null;
+  role: "user" | "assistant" | "system" | "summary";
+  kind?: "compaction" | "branch_summary" | "retracted";
+  retracted?: boolean;
+  text: string;
+  images?: { src?: string; blobId?: string; bytes?: number; mimeType?: string; alt?: string }[];
+  htmlArtifacts?: { title?: string; html: string }[];
+  headings: string[];
+  toolCalls: ToolCall[];
+  settledDelegate?: { callId: string; taskKey?: string; verdict?: string; summary: string };
+  timestamp: string;
+}
+
+export interface ConversationTree {
+  sessionKey: string;
+  sessionId?: string;
+  sourceFile?: string;
+  harness: string;
+  capability: "tree" | "linear" | "pane_only";
+  resolution: Resolution;
+  degraded?: string[];
+  forkedFrom?: { sessionKey?: string; sessionRef: string; nodeId?: string };
+  rootIds: string[];
+  activeLeafId: string | null;
+  nodes: Record<string, TurnNode>;
+  branchPoints: BranchPoint[];
+  fallbackGlance?: string;
+}
+
+// ---- Inline review (Milestone 2) ----------------------------------------
+
+export type CommentAnchor =
+  | {
+      type: "prose";
+      turnId: string;
+      blockIndex: number;
+      range?: { startLine: number; endLine: number };
+    }
+  | {
+      type: "code";
+      turnId: string;
+      blockIndex: number;
+      lang?: string;
+      range?: { startLine: number; endLine: number };
+    }
+  | {
+      type: "diff";
+      turnId: string;
+      toolCallIndex?: number;
+      path: string;
+      side: "old" | "new";
+      lines: { start: number; end: number };
+      hunk?: { header: string };
+    }
+  | {
+      type: "artifact";
+      turnId: string;
+      kind: "image" | "html";
+      index: number;
+      title?: string;
+      src?: string;
+    }
+  | { type: "turn"; turnId: string };
+
+export interface InlineComment {
+  id: string;
+  sessionKey: string;
+  branchHeadId?: string;
+  anchor: CommentAnchor;
+  quote: string;
+  body: string;
+  kind: "issue" | "suggestion" | "question" | "nit" | null;
+  createdAt: string;
+  state: "draft" | "sent";
+  sentAt?: string;
+}
