@@ -201,7 +201,7 @@ describe("BranchSwitcher", () => {
     );
     expect(html).toContain('data-branch-point="a1"');
     expect(html).not.toContain('data-branch-point="u1"');
-    expect(html).toContain("active");
+    expect(html).toContain("live");
   });
   it("renders nothing without branch points", () => {
     expect(
