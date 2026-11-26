@@ -79,6 +79,7 @@ Recommendation: ship **A + B** in `v0.3.0`, **C as a focus mode** (one task or o
 
 ## Interaction rules
 
+- **User inputs are the fork points.** Each user prompt in a thread is an anchor (a marker on a scroll rail, t3code style) and a potential fork location: pi `/tree` branches by re-asking from an earlier user message, and Claude/Codex `/fork` start from a turn. In the thread graph, branch points therefore sit on user-prompt nodes, and `Fork from here` (v0.4.0+) attaches there.
 - **Focus track.** The human pins a goal (task or session). The graphs then default to that goal's neighbourhood: ancestors, descendants, the sessions that touched them, and their forks and delegates. Everything else is dimmed or hidden, with one key to widen back out.
 
 - **One selection model** across Graph, Thread and the thread graph. A selected entity (task, session, turn) is highlighted wherever it appears; `Alt+[` / `Alt+]` history includes selections.
