@@ -43,7 +43,7 @@ export function subscribeSession(
 
 export const sessionEventsUrl = (key: string) => `/api/sessions/${encodeURIComponent(key)}/events`;
 
-/** Live `ConversationTree` + running tool for one session; closes the stream on unmount. */
+/** Live `ConversationTree` + running tool for one session; closes the stream on unmount or when tab is hidden. */
 export function useLiveSession(sessionKey: string, enabled = true): LiveSession {
   const [state, setState] = useState<LiveSession>({
     tree: null,
@@ -54,17 +54,35 @@ export function useLiveSession(sessionKey: string, enabled = true): LiveSession 
   useEffect(() => {
     setState({ tree: null, runningTool: undefined, connected: false, receivedAt: 0 });
     if (!enabled || typeof EventSource === "undefined") return;
-    return subscribeSession(
-      new EventSource(sessionEventsUrl(sessionKey)),
-      (ev) =>
-        setState((s) => ({
-          ...s,
-          tree: ev.tree,
-          runningTool: ev.runningTool,
-          receivedAt: Date.now(),
-        })),
-      (connected) => setState((s) => (s.connected === connected ? s : { ...s, connected })),
-    );
+    let dispose: (() => void) | null = null;
+    const connect = () => {
+      if (dispose) return;
+      dispose = subscribeSession(
+        new EventSource(sessionEventsUrl(sessionKey)),
+        (ev) =>
+          setState((s) => ({
+            ...s,
+            tree: ev.tree,
+            runningTool: ev.runningTool,
+            receivedAt: Date.now(),
+          })),
+        (connected) => setState((s) => (s.connected === connected ? s : { ...s, connected })),
+      );
+    };
+    const disconnect = () => {
+      dispose?.();
+      dispose = null;
+    };
+    const sync = () => {
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") disconnect();
+      else connect();
+    };
+    sync();
+    if (typeof document !== "undefined") document.addEventListener("visibilitychange", sync);
+    return () => {
+      if (typeof document !== "undefined") document.removeEventListener("visibilitychange", sync);
+      disconnect();
+    };
   }, [sessionKey, enabled]);
   return state;
 }

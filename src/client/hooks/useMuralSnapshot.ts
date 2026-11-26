@@ -49,12 +49,33 @@ export function subscribeSnapshots(
   };
 }
 
-/** Subscribes to /api/events (SSE). EventSource auto-reconnects; we only surface the pill. */
+/** Subscribes to /api/events (SSE). Releases the connection while the tab is hidden so background tabs cannot exhaust HTTP/1.1's 6-connection per-origin pool. */
 export function useMuralSnapshot(url = "/api/events"): SnapshotState {
   const [snapshot, setSnapshot] = useState<MuralSnapshot | null>(null);
   const [reconnecting, setReconnecting] = useState(false);
 
-  useEffect(() => subscribeSnapshots(new EventSource(url), setSnapshot, setReconnecting), [url]);
+  useEffect(() => {
+    if (typeof EventSource === "undefined") return;
+    let dispose: (() => void) | null = null;
+    const connect = () => {
+      if (dispose) return;
+      dispose = subscribeSnapshots(new EventSource(url), setSnapshot, setReconnecting);
+    };
+    const disconnect = () => {
+      dispose?.();
+      dispose = null;
+    };
+    const sync = () => {
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") disconnect();
+      else connect();
+    };
+    sync();
+    if (typeof document !== "undefined") document.addEventListener("visibilitychange", sync);
+    return () => {
+      if (typeof document !== "undefined") document.removeEventListener("visibilitychange", sync);
+      disconnect();
+    };
+  }, [url]);
 
   return { snapshot, reconnecting };
 }
