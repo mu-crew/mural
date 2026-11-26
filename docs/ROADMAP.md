@@ -4,3 +4,8 @@
 - Discussion / Fork graph (pi /tree + /fork, Claude /fork, Codex forked_from_id, mu_delegate fan-outs) correlated with the mu task DAG.
 - Clipboard: copy any text block, code block, diff hunk, image, artifact, or turn (as Markdown / raw / image) with one key; paste images and text into the composer and comments.
 - Commenting everywhere (see below), with a decision on where task comments are delivered.
+
+### Commenting decisions (user-approved 2026-11-26)
+1. **Task comments go to both places:** always recorded as a `mu` task note (the durable record), and also sent to the task's owning agent when it is live.
+2. **Storage:** drafts stay in `localStorage`; **sent batches persist in `mu`** as a note on the bound task, marked as a review. `mu task note` has no `--kind review` today (only plain notes and `--report`), so add a `review` note kind upstream in `mu` (non-papering rule) and expose it via the SDK for mural to read back.
+3. **One shared review tray** across threads, tasks and artifacts; on send, comments are grouped by destination (agent and/or task) and each group goes out as one `# Review feedback` message.
