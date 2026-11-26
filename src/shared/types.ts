@@ -319,6 +319,28 @@ export interface WorktreeDiff {
   generatedAt: string;
 }
 
+/** `GET /api/files` — a previewable file under an allowed root. */
+export interface FileInfo {
+  /** Resolved absolute path. */
+  path: string;
+  kind: "markdown" | "html" | "code" | "image" | "binary";
+  lang?: string;
+  size: number;
+  mime: string;
+  /** Present for markdown/html/code, up to 1 MB. */
+  text?: string;
+  truncated: boolean;
+  /** `/artifact/<rootId>/<relpath>`: raw bytes under CSP `sandbox allow-scripts`. */
+  rawUrl: string;
+}
+
+export interface ArtifactRef {
+  path: string;
+  kind: FileInfo["kind"];
+  source: "write" | "edit" | "read" | "link" | "html_block";
+  turnId: string;
+}
+
 /** Payload of the per-session SSE `event: session`. */
 export interface SessionStreamEvent {
   tree: ConversationTree;

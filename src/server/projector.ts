@@ -101,6 +101,8 @@ export interface Projector {
   getRunningTool(key: string): Promise<RunningTool | undefined>;
   /** Verified cwd of a mu agent (`<ws>`, `<agent>`); null when unknown. */
   agentCwd(ws: string, agent: string): Promise<string | null>;
+  /** Verified local cwd of a session; null when unknown or remote. */
+  sessionCwd(key: string): Promise<string | null>;
   blob(key: string, nodeId: string, n: number): Promise<Outcome<{ mime: string; data: Buffer }>>;
   asset(path: string): Promise<Outcome<{ mime: string; data: Buffer }>>;
   search(q: string, scope?: string, target?: string): Promise<SearchResponse>;
@@ -353,6 +355,7 @@ interface Computed {
   roots: string[];
   bindings: SessionBinding[];
   cwds: Map<string, string>;
+  sessionCwds: Map<string, string>;
 }
 
 export function createProjector(o: ProjectorOptions): Projector {
@@ -393,6 +396,7 @@ export function createProjector(o: ProjectorOptions): Projector {
     const panes = mm.status?.panes ?? [];
     const generatedAt = new Date(now()).toISOString();
     const sources = new Map<string, SessionSource>();
+    const sessionCwds = new Map<string, string>();
     const bindings: SessionBinding[] = [];
     const sessionOfAgent = new Map<string, string>();
     const usedPanes = new Set<PaneView>();
@@ -460,6 +464,7 @@ export function createProjector(o: ProjectorOptions): Projector {
         });
       }
       sources.set(sessionKey, src);
+      if (!remote && mu?.cwd) sessionCwds.set(sessionKey, mu.cwd);
       sessionOfAgent.set(agentId, sessionKey);
     };
 
@@ -640,7 +645,7 @@ export function createProjector(o: ProjectorOptions): Projector {
     const cwds = new Map<string, string>();
     for (const [id, p] of Object.entries(ov?.panes ?? {}))
       if (p.cwd && p.host === null) cwds.set(id, p.cwd);
-    return { snapshot, hash: JSON.stringify(stable), sources, roots, bindings, cwds };
+    return { snapshot, hash: JSON.stringify(stable), sources, roots, bindings, cwds, sessionCwds };
   }
 
   async function tick(): Promise<MuralSnapshot> {
@@ -795,6 +800,10 @@ export function createProjector(o: ProjectorOptions): Projector {
 
     async agentCwd(ws, agent) {
       return (await ensure()).cwds.get(`mu:${ws}/${agent}`) ?? null;
+    },
+
+    async sessionCwd(key) {
+      return (await ensure()).sessionCwds.get(key) ?? null;
     },
 
     async blob(key, nodeId, n) {
