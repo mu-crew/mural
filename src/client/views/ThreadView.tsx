@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type {
   ActionTarget,
   CommentAnchor,
@@ -10,12 +10,21 @@ import type {
   WorkGraph,
 } from "../../shared/types";
 import { AnsiText } from "../components/AnsiText";
+import { ArtifactPreview } from "../components/ArtifactPreview";
 import { BranchSwitcher } from "../components/BranchSwitcher";
 import { BreadcrumbBar, type Crumbs, DagContextStrip } from "../components/Breadcrumb";
 import { CommentBox, Composer } from "../components/Composer";
 import { DiffViewer } from "../components/DiffViewer";
 import { HtmlArtifactFrame } from "../components/HtmlArtifactFrame";
-import { CodeBlock, MarkdownBody, type TaskLinks, TaskLinksContext } from "../components/Markdown";
+import {
+  CodeBlock,
+  FileLinkButton,
+  type FileLinks,
+  FileLinksContext,
+  MarkdownBody,
+  type TaskLinks,
+  TaskLinksContext,
+} from "../components/Markdown";
 import {
   type ActiveTab,
   type DrawerTab,
@@ -27,6 +36,13 @@ import {
 import { RunningToolPill, WorkRunCard } from "../components/WorkRunCard";
 import { useWorktreeSummary, WorktreeDiffPanel } from "../components/WorktreeDiffPanel";
 import { useLiveSession } from "../hooks/useLiveSession";
+import {
+  type ArtifactRef,
+  collectArtifacts,
+  type PreviewTarget,
+  resolveHtmlBlock,
+  toolPath,
+} from "../lib/artifacts";
 import { useComments } from "../lib/comments";
 import { buildDagContext, buildTaskRefMap, splitKey } from "../lib/dag-context";
 import { isTypingTarget } from "../lib/nav";
@@ -101,6 +117,7 @@ function TurnImages({ node, tree }: { node: TurnNode; tree: ConversationTree }) 
 }
 
 function TurnHtml({ node, startComment }: { node: TurnNode; startComment: StartComment }) {
+  const files = useContext(FileLinksContext);
   return (
     <>
       {node.htmlArtifacts?.map((a, i) => (
@@ -109,6 +126,7 @@ function TurnHtml({ node, startComment }: { node: TurnNode; startComment: StartC
           <HtmlArtifactFrame
             html={a.html}
             title={a.title}
+            onOpenFull={files ? () => files.openHtml(a.html, a.title) : undefined}
             onComment={() =>
               startComment({
                 anchor: {
@@ -191,6 +209,7 @@ function TurnCard({
   };
   const mine =
     pending && "turnId" in pending.anchor && pending.anchor.turnId === node.id ? pending : null;
+  const files = useContext(FileLinksContext);
   const title =
     node.kind === "compaction"
       ? "Compaction summary"
@@ -224,37 +243,45 @@ function TurnCard({
 
       <TurnHtml node={node} startComment={startComment} />
 
-      {node.toolCalls.map((tc, ti) => (
-        <details
-          key={tc.id ?? ti}
-          data-tool-call={tc.name}
-          open={!!tc.diffs?.length}
-          className="my-2 rounded border border-zinc-700"
-        >
-          <summary
-            className={`cursor-pointer px-2 py-1 text-xs ${tc.isError ? "text-red-400" : "text-zinc-300"}`}
+      {node.toolCalls.map((tc, ti) => {
+        const tp = files ? toolPath(tc) : null;
+        return (
+          <details
+            key={tc.id ?? ti}
+            data-tool-call={tc.name}
+            open={!!tc.diffs?.length}
+            className="my-2 rounded border border-zinc-700"
           >
-            {tc.name}
-            {tc.summary ? ` — ${tc.summary}` : ""}
-            {tc.durationMs !== undefined ? ` (${tc.durationMs} ms)` : ""}
-          </summary>
-          <div className="space-y-2 p-2">
-            {tc.diffs?.map((d, di) => (
-              <ToolDiff
-                // biome-ignore lint/suspicious/noArrayIndexKey: stable positional index
-                key={`${d.path}-${di}`}
-                turnId={node.id}
-                toolCallIndex={ti}
-                diff={d}
-                startComment={startComment}
-              />
-            ))}
-            {tc.input && !tc.diffs?.length && <CodeBlock code={tc.input} lang="json" />}
-            {tc.output && <CodeBlock code={tc.output} />}
-            {tc.truncated && <p className="text-xs text-zinc-500">output truncated</p>}
-          </div>
-        </details>
-      ))}
+            <summary
+              className={`cursor-pointer px-2 py-1 text-xs ${tc.isError ? "text-red-400" : "text-zinc-300"}`}
+            >
+              {tc.name}
+              {tc.summary ? ` — ${tc.summary}` : ""}
+              {tc.durationMs !== undefined ? ` (${tc.durationMs} ms)` : ""}
+            </summary>
+            {tp && files && (
+              <div className="px-2 pt-1 text-xs">
+                <FileLinkButton fileRef={{ path: tp.path }} files={files} />
+              </div>
+            )}
+            <div className="space-y-2 p-2">
+              {tc.diffs?.map((d, di) => (
+                <ToolDiff
+                  // biome-ignore lint/suspicious/noArrayIndexKey: stable positional index
+                  key={`${d.path}-${di}`}
+                  turnId={node.id}
+                  toolCallIndex={ti}
+                  diff={d}
+                  startComment={startComment}
+                />
+              ))}
+              {tc.input && !tc.diffs?.length && <CodeBlock code={tc.input} lang="json" />}
+              {tc.output && <CodeBlock code={tc.output} />}
+              {tc.truncated && <p className="text-xs text-zinc-500">output truncated</p>}
+            </div>
+          </details>
+        );
+      })}
 
       {node.settledDelegate && (
         <p
@@ -343,6 +370,7 @@ function ThreadBody({
   const [allRuns, setAllRuns] = useState<boolean | null>(null);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [tab, setTab] = useState<ActiveTab>(loadDrawerTab);
+  const [preview, setPreview] = useState<PreviewTarget | null>(null);
   const search = useRef<HTMLInputElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
   const stuck = useRef(true);
@@ -372,6 +400,20 @@ function ThreadBody({
     [graph, onOpenSession, onOpenTask],
   );
 
+  const fileLinks = useMemo<FileLinks>(
+    () => ({
+      openFile: (r) => setPreview({ type: "file", ...r }),
+      openHtml: (html, title) => setPreview({ type: "html", html, title }),
+    }),
+    [],
+  );
+  const artifacts = useMemo(() => collectArtifacts(tree), [tree]);
+  const openArtifact = (a: ArtifactRef) => {
+    const block = resolveHtmlBlock(tree, a.path);
+    if (block) fileLinks.openHtml(block.html, block.title);
+    else if (a.source !== "html_block") fileLinks.openFile({ path: a.path });
+  };
+
   // New session: reset per-session view state.
   // biome-ignore lint/correctness/useExhaustiveDependencies: reset only when the session changes
   useEffect(() => {
@@ -380,6 +422,7 @@ function ThreadBody({
     setToggled({});
     setAllRuns(null);
     setUnseen(0);
+    setPreview(null);
     prevCount.current = 0;
   }, [sessionKey]);
 
@@ -512,6 +555,7 @@ function ThreadBody({
       } else if (e.key === "1") toggleTab("outline");
       else if (e.key === "2" && taskKey) toggleTab("task");
       else if (e.key === "3" && taskKey) toggleTab("lineage");
+      else if (e.key === "4") toggleTab("artifacts");
       else if (e.key === "d" && diffAvailable) openTab("diff");
       else if (e.key === "O") {
         const runs = items.filter((i): i is WorkRun => i.kind === "work_run");
@@ -615,242 +659,254 @@ function ThreadBody({
 
   return (
     <TaskLinksContext.Provider value={taskLinks.refs.tokens.size ? taskLinks : null}>
-      <section
-        data-thread-view
-        className="flex h-full min-h-0 w-full flex-col bg-zinc-950 text-zinc-200"
-      >
-        <BreadcrumbBar
-          crumbs={crumbs}
-          placement={binding?.placement}
-          onOpenTask={onOpenTask}
-          onOpenGraph={onOpenGraph}
+      <FileLinksContext.Provider value={fileLinks}>
+        <section
+          data-thread-view
+          className="flex h-full min-h-0 w-full flex-col bg-zinc-950 text-zinc-200"
         >
-          {onBack && (
-            <button
-              type="button"
-              onClick={onBack}
-              className="rounded border border-zinc-700 px-1.5 py-0.5 text-xs text-zinc-300 hover:bg-zinc-800"
-            >
-              ← Back
-            </button>
-          )}
-          <BranchSwitcher
-            tree={tree}
-            viewLeafId={viewLeaf}
-            onSelect={(id) => setPicked(id === defaultLeaf(tree) ? null : id)}
-            {...(initialBranchOpen ? { defaultOpen: true } : {})}
-          />
-          <label className="flex items-center gap-1">
-            <span className="sr-only">Search thread</span>
-            <input
-              ref={search}
-              type="search"
-              aria-label="Search thread"
-              placeholder="/ search"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Escape") {
-                  setQuery("");
-                  e.currentTarget.blur();
-                }
-              }}
-              className="w-40 rounded border border-zinc-700 bg-zinc-950 px-2 py-0.5 text-xs"
-            />
-          </label>
-          {query && (
-            <span data-search-count>
-              {visible.length}/{path.length}
-            </span>
-          )}
-          <button
-            type="button"
-            data-action="toggle-drawer"
-            aria-label="Toggle drawer"
-            aria-pressed={drawerOpen}
-            title="Outline / Task / Lineage (\)"
-            onClick={toggleDrawer}
-            className="rounded border border-zinc-700 px-1.5 py-0.5 text-xs text-zinc-300 hover:bg-zinc-800"
-          >
-            ☰
-          </button>
-          {actionContext(threadAnchor, { kind: "thread", id: sessionKey })}
-        </BreadcrumbBar>
-
-        {taskKey && (
-          <DagContextStrip
-            ctx={dag}
-            onOpenGraph={onOpenGraph}
+          <BreadcrumbBar
+            crumbs={crumbs}
+            placement={binding?.placement}
             onOpenTask={onOpenTask}
-            onOpenSession={onOpenSession}
-            onOpenTaskDrawer={() => openTab("task")}
-          />
-        )}
-
-        {tree.degraded?.map((d) => (
-          <div
-            key={d}
-            role="note"
-            data-banner="degraded"
-            className="border-b border-yellow-500/30 bg-yellow-500/10 px-3 py-1 text-xs text-yellow-300"
+            onOpenGraph={onOpenGraph}
           >
-            {d}
-          </div>
-        ))}
-        {tree.forkedFrom && (
-          <div
-            data-forked-from
-            className="border-b border-zinc-700 px-3 py-1 text-xs text-zinc-400"
-          >
-            Forked from{" "}
-            {tree.forkedFrom.sessionKey ? (
+            {onBack && (
               <button
                 type="button"
-                className="text-blue-300 underline"
-                onClick={() => onOpenSession?.(tree.forkedFrom?.sessionKey as string)}
+                onClick={onBack}
+                className="rounded border border-zinc-700 px-1.5 py-0.5 text-xs text-zinc-300 hover:bg-zinc-800"
               >
-                {tree.forkedFrom.sessionKey}
+                ← Back
               </button>
-            ) : (
-              tree.forkedFrom.sessionRef
             )}
-          </div>
-        )}
-
-        <div className="flex min-h-0 flex-1">
-          <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-            <div className="relative min-h-0 flex-1">
-              <div
-                ref={scroller}
-                onScroll={(e) => {
-                  const el = e.currentTarget;
-                  const near = el.scrollHeight - el.scrollTop - el.clientHeight < STICK_PX;
-                  stuck.current = near;
-                  setAtBottom(near);
-                  if (near) setUnseen(0);
+            <BranchSwitcher
+              tree={tree}
+              viewLeafId={viewLeaf}
+              onSelect={(id) => setPicked(id === defaultLeaf(tree) ? null : id)}
+              {...(initialBranchOpen ? { defaultOpen: true } : {})}
+            />
+            <label className="flex items-center gap-1">
+              <span className="sr-only">Search thread</span>
+              <input
+                ref={search}
+                type="search"
+                aria-label="Search thread"
+                placeholder="/ search"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Escape") {
+                    setQuery("");
+                    e.currentTarget.blur();
+                  }
                 }}
-                className="h-full space-y-3 overflow-y-auto overflow-x-hidden p-3"
-              >
-                {tree.capability === "pane_only" ? (
-                  <AnsiText text={tree.fallbackGlance ?? "No transcript available."} />
-                ) : (
-                  <>
-                    {hiddenCount > 0 && (
-                      <div
-                        data-load-earlier
-                        className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-zinc-800 bg-zinc-900/80 px-3 py-2 text-xs text-zinc-400"
-                      >
-                        <span>
-                          Showing latest {rendered.length} of {items.length} items ({hiddenCount}{" "}
-                          older hidden)
-                        </span>
-                        <div className="flex items-center gap-2">
-                          <button
-                            type="button"
-                            onClick={() => loadOlder(visibleCount + LOAD_MORE_STEP)}
-                            className="rounded border border-zinc-700 bg-zinc-800 px-2 py-0.5 text-zinc-200 hover:bg-zinc-700"
-                          >
-                            Load +{Math.min(LOAD_MORE_STEP, hiddenCount)}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => loadOlder(items.length)}
-                            className="rounded border border-zinc-700 px-2 py-0.5 text-zinc-300 hover:bg-zinc-800"
-                          >
-                            Show all
-                          </button>
-                        </div>
-                      </div>
-                    )}
-                    {retractedCount > 0 && (
-                      <button
-                        type="button"
-                        className="text-xs text-zinc-500 underline"
-                        onClick={() => setShowRetracted((s) => !s)}
-                      >
-                        {showRetracted ? "Hide" : "Show"} {retractedCount} retracted turn
-                        {retractedCount === 1 ? "" : "s"}
-                      </button>
-                    )}
-                    {rendered.map((it) => (
-                      <div key={it.id} data-item-id={it.id} className="rounded">
-                        {renderItem(it)}
-                      </div>
-                    ))}
-                    {visible.length === 0 && (
-                      <p data-empty className="text-sm text-zinc-500">
-                        {query ? "No turns match." : "No turns yet."}
-                      </p>
-                    )}
-                  </>
-                )}
-              </div>
-              {!atBottom && (
+                className="w-40 rounded border border-zinc-700 bg-zinc-950 px-2 py-0.5 text-xs"
+              />
+            </label>
+            {query && (
+              <span data-search-count>
+                {visible.length}/{path.length}
+              </span>
+            )}
+            <button
+              type="button"
+              data-action="toggle-drawer"
+              aria-label="Toggle drawer"
+              aria-pressed={drawerOpen}
+              title="Outline / Task / Lineage (\)"
+              onClick={toggleDrawer}
+              className="rounded border border-zinc-700 px-1.5 py-0.5 text-xs text-zinc-300 hover:bg-zinc-800"
+            >
+              ☰
+            </button>
+            {actionContext(threadAnchor, { kind: "thread", id: sessionKey })}
+          </BreadcrumbBar>
+
+          {taskKey && (
+            <DagContextStrip
+              ctx={dag}
+              onOpenGraph={onOpenGraph}
+              onOpenTask={onOpenTask}
+              onOpenSession={onOpenSession}
+              onOpenTaskDrawer={() => openTab("task")}
+            />
+          )}
+
+          {tree.degraded?.map((d) => (
+            <div
+              key={d}
+              role="note"
+              data-banner="degraded"
+              className="border-b border-yellow-500/30 bg-yellow-500/10 px-3 py-1 text-xs text-yellow-300"
+            >
+              {d}
+            </div>
+          ))}
+          {tree.forkedFrom && (
+            <div
+              data-forked-from
+              className="border-b border-zinc-700 px-3 py-1 text-xs text-zinc-400"
+            >
+              Forked from{" "}
+              {tree.forkedFrom.sessionKey ? (
                 <button
                   type="button"
-                  data-new-output={unseen}
-                  aria-live="polite"
-                  onClick={() => scrollToBottom("smooth")}
-                  className="absolute right-5 bottom-3 rounded-full border border-zinc-700 bg-zinc-900/95 px-3 py-1 text-xs text-zinc-200 shadow-lg hover:bg-zinc-800"
+                  className="text-blue-300 underline"
+                  onClick={() => onOpenSession?.(tree.forkedFrom?.sessionKey as string)}
                 >
-                  {unseen > 0 ? `↓ New output · ${unseen} (G)` : "↓ Latest (G)"}
+                  {tree.forkedFrom.sessionKey}
                 </button>
+              ) : (
+                tree.forkedFrom.sessionRef
               )}
             </div>
+          )}
 
-            {runningTool && !historical && (
-              <div
-                data-running-bar
-                className="flex items-center gap-2 border-t border-zinc-800 bg-zinc-900 px-3 py-1 text-xs text-zinc-400"
-              >
-                <RunningToolPill
-                  tool={{
-                    ...runningTool,
-                    elapsedMs:
-                      (runningTool.elapsedMs ?? 0) + Math.max(0, now - (receivedAt || now)),
+          <div className="flex min-h-0 flex-1">
+            <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+              <div className="relative min-h-0 flex-1">
+                <div
+                  ref={scroller}
+                  onScroll={(e) => {
+                    const el = e.currentTarget;
+                    const near = el.scrollHeight - el.scrollTop - el.clientHeight < STICK_PX;
+                    stuck.current = near;
+                    setAtBottom(near);
+                    if (near) setUnseen(0);
                   }}
-                />
+                  className="h-full space-y-3 overflow-y-auto overflow-x-hidden p-3"
+                >
+                  {tree.capability === "pane_only" ? (
+                    <AnsiText text={tree.fallbackGlance ?? "No transcript available."} />
+                  ) : (
+                    <>
+                      {hiddenCount > 0 && (
+                        <div
+                          data-load-earlier
+                          className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-zinc-800 bg-zinc-900/80 px-3 py-2 text-xs text-zinc-400"
+                        >
+                          <span>
+                            Showing latest {rendered.length} of {items.length} items ({hiddenCount}{" "}
+                            older hidden)
+                          </span>
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => loadOlder(visibleCount + LOAD_MORE_STEP)}
+                              className="rounded border border-zinc-700 bg-zinc-800 px-2 py-0.5 text-zinc-200 hover:bg-zinc-700"
+                            >
+                              Load +{Math.min(LOAD_MORE_STEP, hiddenCount)}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => loadOlder(items.length)}
+                              className="rounded border border-zinc-700 px-2 py-0.5 text-zinc-300 hover:bg-zinc-800"
+                            >
+                              Show all
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                      {retractedCount > 0 && (
+                        <button
+                          type="button"
+                          className="text-xs text-zinc-500 underline"
+                          onClick={() => setShowRetracted((s) => !s)}
+                        >
+                          {showRetracted ? "Hide" : "Show"} {retractedCount} retracted turn
+                          {retractedCount === 1 ? "" : "s"}
+                        </button>
+                      )}
+                      {rendered.map((it) => (
+                        <div key={it.id} data-item-id={it.id} className="rounded">
+                          {renderItem(it)}
+                        </div>
+                      ))}
+                      {visible.length === 0 && (
+                        <p data-empty className="text-sm text-zinc-500">
+                          {query ? "No turns match." : "No turns yet."}
+                        </p>
+                      )}
+                    </>
+                  )}
+                </div>
+                {!atBottom && (
+                  <button
+                    type="button"
+                    data-new-output={unseen}
+                    aria-live="polite"
+                    onClick={() => scrollToBottom("smooth")}
+                    className="absolute right-5 bottom-3 rounded-full border border-zinc-700 bg-zinc-900/95 px-3 py-1 text-xs text-zinc-200 shadow-lg hover:bg-zinc-800"
+                  >
+                    {unseen > 0 ? `↓ New output · ${unseen} (G)` : "↓ Latest (G)"}
+                  </button>
+                )}
               </div>
-            )}
 
-            <Composer
-              target={target}
-              jumpTarget={jumpTarget}
-              blocked={blocked ?? false}
-              historical={historical}
-              comments={comments}
-              turnOrder={path.map((n) => n.id)}
-              onRemoveComment={remove}
-              onMarkSent={markSent}
-              diffPill={pill ?? undefined}
-              onOpenDiff={() => openTab("diff")}
+              {runningTool && !historical && (
+                <div
+                  data-running-bar
+                  className="flex items-center gap-2 border-t border-zinc-800 bg-zinc-900 px-3 py-1 text-xs text-zinc-400"
+                >
+                  <RunningToolPill
+                    tool={{
+                      ...runningTool,
+                      elapsedMs:
+                        (runningTool.elapsedMs ?? 0) + Math.max(0, now - (receivedAt || now)),
+                    }}
+                  />
+                </div>
+              )}
+
+              <Composer
+                target={target}
+                jumpTarget={jumpTarget}
+                blocked={blocked ?? false}
+                historical={historical}
+                comments={comments}
+                turnOrder={path.map((n) => n.id)}
+                onRemoveComment={remove}
+                onMarkSent={markSent}
+                diffPill={pill ?? undefined}
+                onOpenDiff={() => openTab("diff")}
+              />
+            </div>
+            {preview && (
+              <ArtifactPreview
+                target={preview}
+                sessionKey={sessionKey}
+                onClose={() => setPreview(null)}
+                onAddComment={add}
+              />
+            )}
+            <ThreadDrawer
+              open={drawerOpen && !preview}
+              tab={tab}
+              onTab={openTab}
+              onClose={() => setDrawerOpen(false)}
+              outline={outline}
+              onJump={jumpTo}
+              taskKey={taskKey}
+              graph={graph}
+              branchCount={tree.branchPoints.length}
+              onOpenTask={onOpenTask}
+              onOpenSession={onOpenSession}
+              artifacts={artifacts}
+              onOpenArtifact={openArtifact}
+              diff={
+                worktreeTarget && (
+                  <WorktreeDiffPanel
+                    workstream={worktreeTarget.workstream}
+                    agent={worktreeTarget.agent}
+                    comments={comments}
+                    onAddComment={add}
+                  />
+                )
+              }
             />
           </div>
-          <ThreadDrawer
-            open={drawerOpen}
-            tab={tab}
-            onTab={openTab}
-            onClose={() => setDrawerOpen(false)}
-            outline={outline}
-            onJump={jumpTo}
-            taskKey={taskKey}
-            graph={graph}
-            branchCount={tree.branchPoints.length}
-            onOpenTask={onOpenTask}
-            onOpenSession={onOpenSession}
-            diff={
-              worktreeTarget && (
-                <WorktreeDiffPanel
-                  workstream={worktreeTarget.workstream}
-                  agent={worktreeTarget.agent}
-                  comments={comments}
-                  onAddComment={add}
-                />
-              )
-            }
-          />
-        </div>
-      </section>
+        </section>
+      </FileLinksContext.Provider>
     </TaskLinksContext.Provider>
   );
 }

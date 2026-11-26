@@ -1,12 +1,13 @@
 import { type ReactNode, useEffect, useState } from "react";
 import type { TaskDetail, WorkGraph } from "../../shared/types";
+import type { ArtifactRef } from "../lib/artifacts";
 import { buildLineage, type LineageNode, splitKey } from "../lib/dag-context";
 import { THREAD_ACTIONS, type ThreadActionContext } from "../lib/thread-actions";
 import { useJson } from "../lib/useJson";
 import type { OutlineEntry } from "../lib/work-runs";
 import { MarkdownBody } from "./Markdown";
 
-export type DrawerTab = "outline" | "task" | "lineage";
+export type DrawerTab = "outline" | "task" | "lineage" | "artifacts";
 /** `diff` is the ephemeral 4th tab opened by the `± N files` pill. */
 export type ActiveTab = DrawerTab | "diff";
 
@@ -14,14 +15,56 @@ export const DRAWER_TABS: { id: DrawerTab; label: string; key: string }[] = [
   { id: "outline", label: "Outline", key: "1" },
   { id: "task", label: "Task & Verdicts", key: "2" },
   { id: "lineage", label: "Lineage", key: "3" },
+  { id: "artifacts", label: "Artifacts", key: "4" },
 ];
+
+export const KIND_ICON: Record<ArtifactRef["kind"], string> = {
+  markdown: "📝",
+  html: "🌐",
+  code: "📄",
+  image: "🖼",
+  binary: "📦",
+};
+
+export function ArtifactsPanel({
+  artifacts,
+  onOpen,
+}: {
+  artifacts: ArtifactRef[];
+  onOpen?: ((a: ArtifactRef) => void) | undefined;
+}) {
+  if (artifacts.length === 0)
+    return <p className="text-xs text-zinc-500">No files written or linked yet.</p>;
+  return (
+    <ul data-artifacts className="space-y-0.5 text-xs">
+      {artifacts.map((a) => (
+        <li key={a.path}>
+          <button
+            type="button"
+            data-artifact-ref={a.path}
+            data-artifact-kind={a.kind}
+            title={a.path}
+            onClick={() => onOpen?.(a)}
+            className="flex w-full gap-1 rounded px-1 py-0.5 text-left hover:bg-zinc-800"
+          >
+            <span aria-hidden>{KIND_ICON[a.kind]}</span>
+            <span className="min-w-0 flex-1 truncate text-zinc-200">
+              {a.source === "html_block" ? "HTML block" : a.path}
+            </span>
+            <span className="shrink-0 text-zinc-500">{a.source}</span>
+          </button>
+        </li>
+      ))}
+    </ul>
+  );
+}
 
 const DRAWER_STORE = "mural.thread.drawer";
 /** Only the tab persists; the drawer always starts closed. */
 export function loadDrawerTab(): DrawerTab {
   try {
     const t = JSON.parse(globalThis.localStorage?.getItem(DRAWER_STORE) ?? "{}").tab;
-    return t === "task" || t === "lineage" ? t : "outline";
+    return t === "task" || t === "lineage" || t === "artifacts" ? t : "outline";
   } catch {
     return "outline";
   }
@@ -271,6 +314,8 @@ export function ThreadDrawer({
   diff,
   onOpenTask,
   onOpenSession,
+  artifacts,
+  onOpenArtifact,
 }: {
   open: boolean;
   tab: ActiveTab;
@@ -286,6 +331,8 @@ export function ThreadDrawer({
   diff?: ReactNode;
   onOpenTask?: ((k: string) => void) | undefined;
   onOpenSession?: ((k: string) => void) | undefined;
+  artifacts?: ArtifactRef[];
+  onOpenArtifact?: ((a: ArtifactRef) => void) | undefined;
 }) {
   if (!open) return null;
   const wide = tab === "diff";
@@ -313,7 +360,7 @@ export function ThreadDrawer({
           </>
         ) : (
           DRAWER_TABS.map((t) => {
-            const disabled = t.id !== "outline" && !taskKey;
+            const disabled = (t.id === "task" || t.id === "lineage") && !taskKey;
             return (
               <button
                 type="button"
@@ -352,6 +399,9 @@ export function ThreadDrawer({
             onOpenTask={onOpenTask}
             onOpenSession={onOpenSession}
           />
+        )}
+        {tab === "artifacts" && (
+          <ArtifactsPanel artifacts={artifacts ?? []} onOpen={onOpenArtifact} />
         )}
         {tab === "diff" && diff}
       </div>
