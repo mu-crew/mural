@@ -27,6 +27,7 @@ import type { CliActions } from "./actions.js";
 import type { MuAdapter, MuOverview } from "./adapters/mu.js";
 import type { MurmurAdapter } from "./adapters/murmur.js";
 import type { SessionSource, SessionTreeReader } from "./adapters/session/index.js";
+import { resolveHarnessSessionFile } from "./adapters/session/resolve.js";
 
 // ---- Public types --------------------------------------------------------
 
@@ -358,6 +359,12 @@ export function createProjector(o: ProjectorOptions): Projector {
   async function compute(): Promise<Computed> {
     const muRes = await o.mu.readOverview();
     const mm = o.murmur.readStatus();
+    const harnessStates = o.murmur.readHarnessStates?.() ?? [];
+    const hsByKey = new Map<string, (typeof harnessStates)[number]>();
+    for (const hs of harnessStates) {
+      hsByKey.set(`${hs.server ?? "default"}|${hs.pane}`, hs);
+      if (!hsByKey.has(hs.pane)) hsByKey.set(hs.pane, hs);
+    }
     const ov = muRes.data;
     const panes = mm.status?.panes ?? [];
     const generatedAt = new Date(now()).toISOString();
@@ -388,16 +395,32 @@ export function createProjector(o: ProjectorOptions): Projector {
       const sessionId = pane?.pi_session ?? "";
       const sessionKey = encodeSessionKey([pane?.host_id ?? "local", server, paneId, sessionId]);
       const remote = pane ? !pane.local : false;
-      const file =
-        harness === "pi" && !remote
+      const hs = !remote ? (hsByKey.get(`${server}|${paneId}`) ?? hsByKey.get(paneId)) : undefined;
+      const file = !remote
+        ? harness === "pi"
           ? (mu?.sessionFile ?? (sessionId ? resolveFile(sessionId) : undefined))
-          : undefined;
+          : resolveHarnessSessionFile({
+              harness,
+              sessionFile: mu?.sessionFile ?? null,
+              sessionId: hs?.session_id ?? null,
+              cwd: mu?.cwd ?? null,
+              env,
+            })
+        : undefined;
       const b: SessionBinding = {
         sessionKey,
         harness,
         host: pane?.host ?? "local",
         placement: placementOf(pane, mu?.host ?? null),
-        resolution: remote ? "remote" : file ? "route_facts" : "heuristic",
+        resolution: remote
+          ? "remote"
+          : mu?.sessionFile
+            ? "ctl"
+            : hs?.session_id && file
+              ? "hook_session_id"
+              : file
+                ? "route_facts"
+                : "heuristic",
         paneId,
         taskKey,
         role,
