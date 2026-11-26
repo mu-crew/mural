@@ -201,7 +201,11 @@ export function createMuAdapter(options: MuAdapterOptions = {}): MuAdapter {
           state: a.state ?? "unknown",
           host: a.host ?? undefined,
           workstream: a.workstream,
-          taskKey: a.task ? `${a.workstream}/${a.task}` : undefined,
+          taskKey: a.task
+            ? a.task.includes("/")
+              ? a.task
+              : `${a.workstream}/${a.task}`
+            : undefined,
           target: {
             kind: "mu",
             workstream: a.workstream,
