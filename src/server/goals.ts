@@ -199,7 +199,7 @@ export function buildGoal(i: GoalInputs): GoalData | null {
     else if (c.state === "failed" || c.state === "cancelled") continue;
     else if (c.state === "done" && c.verdict === "CONFIRMED") w.tally.confirmed++;
     else if (c.state === "done" && c.verdict === "REFUTED") w.tally.refuted++;
-    else w.tally.pending++;
+    else if (c.state !== "done") w.tally.pending++; // done + UNVERIFIED/none: verdict kept, not pending
   }
   for (const caller of callers) {
     for (const l of linksFor(caller).values()) {
@@ -252,7 +252,8 @@ export function buildGoal(i: GoalInputs): GoalData | null {
 
   // ---- forks among the sessions that touch the goal.
   const forks: GoalFork[] = [];
-  const sessions = new Set<string>(callers);
+  const sessions = new Set<string>(rows.map((c) => c.caller));
+  for (const w of waves.values()) if (w.callerSessionKey) sessions.add(w.callerSessionKey);
   for (const n of nodes) for (const b of n.sessionBindings) sessions.add(b.sessionKey);
   for (const a of i.agents)
     if (a.taskKey && cone.has(a.taskKey) && a.sessionKey) sessions.add(a.sessionKey);

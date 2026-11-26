@@ -137,17 +137,25 @@ export function extractCallLinks(entries: Json[]): SessionLinks {
         if (own) {
           l.callerTurnId = own.turn;
           const a = own.args;
-          if (typeof a.workstream === "string") l.workstream = a.workstream;
+          l.workstream =
+            typeof a.workstream === "string"
+              ? a.workstream
+              : typeof m.details?.workstream === "string"
+                ? m.details.workstream
+                : "scratch";
           if (typeof a.wave === "string") l.wave = a.wave;
           if (typeof a.label === "string") l.label = a.label;
-          if (typeof a.record?.task === "string")
-            l.record = {
-              workstream:
-                typeof a.record.workstream === "string"
-                  ? a.record.workstream
-                  : (l.workstream ?? ""),
-              task: a.record.task,
-            };
+          if (typeof a.record?.task === "string") {
+            const t: string = a.record.task;
+            const slash = t.indexOf("/");
+            if (typeof a.record.workstream === "string" || slash < 0)
+              l.record = {
+                workstream:
+                  typeof a.record.workstream === "string" ? a.record.workstream : l.workstream,
+                task: t,
+              };
+            else l.record = { workstream: t.slice(0, slash), task: t.slice(slash + 1) };
+          }
         }
         if (typeof m.details?.task === "string") l.delegateTask = m.details.task;
       }
@@ -156,6 +164,15 @@ export function extractCallLinks(entries: Json[]): SessionLinks {
       const shown = Array.isArray(e.details?.calls) ? (e.details.calls as unknown[]) : [];
       for (const id of shown)
         if (typeof id === "string") deliver(id, e, "delegate_settle", content);
+    } else if (e.type === "custom_message" && e.customType === "mu-keep-driving") {
+      // Settle deliveries ride the keep-driving nudge: only lines that report an answer
+      // (`Delegate answer: call <id>` or a `done` call) count; running/pending lines do not.
+      const content = typeof e.content === "string" ? e.content : "";
+      for (const line of content.split("\n")) {
+        if (!/Delegate answer|\bdone\b/i.test(line)) continue;
+        for (const id of new Set<string>(line.match(CALL_ID_RE) ?? []))
+          deliver(id, e, "delegate_settle", line);
+      }
     } else if (e.type === "branch_summary" && typeof e.summary === "string") {
       for (const id of new Set<string>(e.summary.match(CALL_ID_RE) ?? []))
         deliver(id, e, "branch_summary", e.summary);
