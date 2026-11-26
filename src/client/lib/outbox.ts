@@ -229,7 +229,52 @@ export function groupOutbox(items: OutboxItem[], agents: AgentSummary[]): Outbox
 export const redirectTargets = (agents: AgentSummary[]) =>
   agents.filter((a) => isLiveAgent(a) && a.target && a.sessionKey);
 
+const wsOfKey = (k?: string) => (k && k.indexOf("/") > 0 ? k.slice(0, k.indexOf("/")) : undefined);
+
+/**
+ * Scope items to a Workstream Filter. Destination workstream = task key, else the bound agent's.
+ * Items whose workstream is unknowable stay visible: they can't be shown to be out of scope.
+ */
+export function scopeOutbox(
+  items: OutboxItem[],
+  agents: AgentSummary[],
+  ws: string | null,
+): OutboxItem[] {
+  if (!ws) return items;
+  return items.filter((i) => {
+    const of =
+      wsOfKey(i.taskKey) ??
+      agents.find((a) => a.sessionKey === i.sessionKey)?.workstream ??
+      wsOfKey(i.sessionKey.startsWith("task:") ? i.sessionKey.slice(5) : undefined);
+    return of === undefined || of === ws;
+  });
+}
+
 export const pendingCount = (items: OutboxItem[]) => items.filter(isPending).length;
+
+/** A comment on a task (or one of its notes), destined for the global outbox. */
+export function taskComment(
+  t: { key: string },
+  c: {
+    body: string;
+    kind: InlineComment["kind"];
+    /** Session to deliver to; absent for a sessionless task (file as note only). */
+    sessionKey?: string | undefined;
+    note?: { seq: number; text: string } | undefined;
+  },
+): OutboxItem {
+  return {
+    id: `t${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`,
+    sessionKey: c.sessionKey ?? `task:${t.key}`,
+    taskKey: t.key,
+    anchor: { type: "turn", turnId: c.note ? `note-${c.note.seq}` : "task" },
+    quote: c.note ? c.note.text.slice(0, 200) : "",
+    body: c.body,
+    kind: c.kind,
+    createdAt: new Date().toISOString(),
+    state: "draft",
+  };
+}
 
 // ---- rendering + delivery -------------------------------------------------
 
@@ -291,9 +336,11 @@ export async function fileAsNote(
   if (sendable.length === 0) return null;
   set(begun);
   const post = opts.post ?? postAction;
+  const slash = taskKey.indexOf("/");
+  const workstream = slash > 0 ? taskKey.slice(0, slash) : opts.workstream;
   const r = await post("task-note", {
-    taskKey,
-    ...(opts.workstream ? { workstream: opts.workstream } : {}),
+    ...(workstream ? { workstream } : {}),
+    task: slash > 0 ? taskKey.slice(slash + 1) : taskKey,
     text: renderFeedback(sendable.map(toInline), { taskKey }),
     review: true,
   }).catch(

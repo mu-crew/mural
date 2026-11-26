@@ -1,4 +1,5 @@
 import type { StripLayout, StripNode } from "../lib/goal-layout";
+import { BAND_COLORS, type TaskBand, threadHref } from "../lib/provenance";
 
 interface Props {
   strip: StripLayout;
@@ -7,6 +8,10 @@ interface Props {
   /** Open a bundle: drill into its outline rows. */
   onOpenBundle?: (members: string[], name: string) => void;
   onToggleExpand?: () => void;
+  /** Thread bands: sessions that ran mu verbs on each task (exact provenance). */
+  bands?: Map<string, TaskBand[]>;
+  /** Open a band's session (and the turn that ran the verb). */
+  onOpenThread?: (sessionKey: string, turn?: string) => void;
 }
 
 interface NodePalette {
@@ -83,7 +88,14 @@ function nodePalette(n: StripNode): NodePalette {
 }
 
 /** Stateless, comparison-scoped Topology Strip: no pan/zoom, layout comes in via props. */
-export function TopologyStrip({ strip, onBrush, onOpenBundle, onToggleExpand }: Props) {
+export function TopologyStrip({
+  strip,
+  onBrush,
+  onOpenBundle,
+  onToggleExpand,
+  bands,
+  onOpenThread,
+}: Props) {
   const pos = new Map(strip.nodes.map((n) => [n.key, n]));
   const pad = 10;
   const maxChars = strip.expanded ? 24 : 18;
@@ -218,6 +230,32 @@ export function TopologyStrip({ strip, onBrush, onOpenBundle, onToggleExpand }: 
                 </g>
               );
             })}
+            {strip.nodes.flatMap((n) =>
+              (bands?.get(n.key) ?? []).slice(0, 6).map((b, i) => (
+                <a
+                  key={`${n.key}:${b.sessionKey}`}
+                  href={threadHref(b.sessionKey, b.turnId)}
+                  data-strip-band={b.sessionKey}
+                  data-task={n.key}
+                  onClick={(e) => {
+                    if (!onOpenThread) return;
+                    e.preventDefault();
+                    onOpenThread(b.sessionKey, b.turnId);
+                  }}
+                >
+                  <title>{`${b.sessionKey}: ${b.verbs.join(", ")}`}</title>
+                  <rect
+                    x={n.x + 4 + i * 14}
+                    y={n.y + n.h + 2}
+                    width={12}
+                    height={5}
+                    rx={2}
+                    fill={BAND_COLORS[b.color]}
+                    className="cursor-pointer"
+                  />
+                </a>
+              )),
+            )}
           </g>
         </svg>
       </div>

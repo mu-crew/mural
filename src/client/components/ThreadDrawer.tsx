@@ -1,14 +1,15 @@
 import { type ReactNode, useEffect, useState } from "react";
-import type { TaskDetail, WorkGraph } from "../../shared/types";
+import type { ActionResult, TaskDetail, WorkGraph } from "../../shared/types";
 import type { ArtifactRef } from "../lib/artifacts";
 import { buildLineage, type LineageNode, splitKey } from "../lib/dag-context";
 import { modalOpen } from "../lib/keys";
-import { THREAD_ACTIONS, type ThreadActionContext } from "../lib/thread-actions";
+import { THREAD_ACTIONS, type ThreadActionContext, writeContext } from "../lib/thread-actions";
 import { useJson } from "../lib/useJson";
 import type { OutlineEntry } from "../lib/work-runs";
 import { CopyButton } from "./CopyButton";
 import { MarkdownBody } from "./Markdown";
 import { ResizablePanel } from "./ResizablePanel";
+import { type WriteKind, WriteModal } from "./WriteModals";
 
 export type DrawerTab = "outline" | "task" | "lineage" | "artifacts";
 /** `diff` is the ephemeral 4th tab opened by the `± N files` pill. */
@@ -412,14 +413,17 @@ export function ThreadActionsMenu({
   onComment,
   copyText,
   defaultOpen = false,
+  post,
 }: {
   context: ThreadActionContext;
+  post?: (path: string, body: unknown) => Promise<ActionResult>;
   onComment?: (() => void) | undefined;
   /** Markdown for the "Copy turn" item. */
   copyText?: string | undefined;
   defaultOpen?: boolean;
 }) {
   const [open, setOpen] = useState(defaultOpen);
+  const [write, setWrite] = useState<WriteKind | null>(null);
   // Capture phase: Esc closes only the menu, before ThreadView/App handlers see it.
   useEffect(() => {
     if (!open) return;
@@ -482,7 +486,8 @@ export function ThreadActionsMenu({
                 disabled={!en.ok}
                 title={en.ok ? undefined : en.reason}
                 onClick={() => {
-                  void a.run?.(context);
+                  if (a.write) setWrite(a.write);
+                  else void a.run?.(context);
                   setOpen(false);
                 }}
                 className="block w-full rounded px-2 py-1 text-left hover:bg-zinc-800 disabled:opacity-40"
@@ -492,6 +497,14 @@ export function ThreadActionsMenu({
             );
           })}
         </div>
+      )}
+      {write && (
+        <WriteModal
+          kind={write}
+          context={writeContext(context)}
+          onClose={() => setWrite(null)}
+          {...(post ? { post } : {})}
+        />
       )}
     </div>
   );

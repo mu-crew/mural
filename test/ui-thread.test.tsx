@@ -868,7 +868,7 @@ describe("ThreadDrawer", () => {
     const m = buildLineage(graph, "w/t1");
     expect(m.children.find((c) => c.key === "w/grand")?.depth).toBe(2);
   });
-  it("lists thread actions with fork/split disabled until v0.4.0", () => {
+  it("lists thread actions with fork disabled and write actions gated on a workstream", () => {
     const html = renderToStaticMarkup(
       <ThreadActionsMenu
         defaultOpen
@@ -883,7 +883,7 @@ describe("ThreadDrawer", () => {
     );
     expect(html).toContain('data-action-id="copy_link"');
     expect(html).toMatch(/data-action-id="fork_branch"[^>]*disabled/);
-    expect(html).toContain("Fork/Split arrive in v0.4.0");
+    expect(html).toContain("Fork arrives in a later release");
   });
 });
 

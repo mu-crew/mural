@@ -2,8 +2,10 @@ import { useState } from "react";
 import type { SessionBinding, TaskDetail } from "../../shared/types";
 import { PlacementBadge } from "../components/Badges";
 import { BreadcrumbBar, type Crumbs } from "../components/Breadcrumb";
+import { CommentBox } from "../components/Composer";
 import { HumanizedNote, ModeToggle, type NoteMode } from "../components/HumanizedNote";
 import { MarkdownBody } from "../components/Markdown";
+import { type OutboxItem, taskComment } from "../lib/outbox";
 import { useJson } from "../lib/useJson";
 
 export interface TaskDetailViewProps {
@@ -16,6 +18,8 @@ export interface TaskDetailViewProps {
   crumbs?: Crumbs;
   onOpenSession?: (sessionKey: string) => void;
   onOpenGraph?: (workstream: string) => void;
+  /** Add a review comment to the global Review Outbox; absent hides the comment buttons. */
+  onComment?: (item: OutboxItem) => void;
 }
 
 export function TaskDetailView(props: TaskDetailViewProps) {
@@ -42,8 +46,35 @@ function Body({
   crumbs,
   onOpenSession,
   onOpenGraph,
+  onComment,
 }: TaskDetailViewProps & { detail: TaskDetail }) {
   const beautify = useBeautify(detail);
+  // Which comment box is open: the whole task, or a note by seq.
+  const [commenting, setCommenting] = useState<number | "task" | null>(null);
+  const [added, setAdded] = useState(0);
+  const sessionKey = (bindings.find((b) => b.active) ?? bindings[0])?.sessionKey;
+  const save = (body: string, kind: Parameters<typeof taskComment>[1]["kind"]) => {
+    const note =
+      typeof commenting === "number" ? detail.notes.find((n) => n.seq === commenting) : undefined;
+    onComment?.(taskComment(detail, { body, kind, sessionKey, note }));
+    setCommenting(null);
+    setAdded((n) => n + 1);
+  };
+  const commentBtn = (target: number | "task", label: string) =>
+    onComment && (
+      <button
+        type="button"
+        data-action="comment-task"
+        onClick={() => setCommenting(target)}
+        className="rounded border border-amber-500/50 bg-amber-500/10 px-1.5 py-0.5 text-[11px] text-amber-200 hover:bg-amber-500/20"
+      >
+        💬 {label}
+      </button>
+    );
+  const box = (target: number | "task", label: string) =>
+    commenting === target && (
+      <CommentBox label={label} onSave={save} onCancel={() => setCommenting(null)} />
+    );
   return (
     <section
       data-task-detail
@@ -60,6 +91,15 @@ function Body({
             {detail.key} · {detail.status}/{detail.substate}
             {detail.owner ? ` · owner ${detail.owner}` : ""}
           </p>
+          <div className="mt-1 flex items-center gap-2">
+            {commentBtn("task", "Comment on task")}
+            {added > 0 && (
+              <span role="status" data-comment-added className="text-[11px] text-amber-300">
+                {added} in review outbox
+              </span>
+            )}
+          </div>
+          {box("task", `Comment on ${detail.key}`)}
         </header>
 
         {bindings.length === 0 ? (
@@ -125,9 +165,13 @@ function Body({
           <ol data-notes className="space-y-2">
             {detail.notes.map((n) => (
               <li key={n.seq} className="rounded border border-zinc-700 p-2">
-                <div className="mb-1 text-[11px] text-zinc-500">
-                  #{n.seq} · {n.kind} · {n.author} · {n.at}
+                <div className="mb-1 flex items-center gap-2 text-[11px] text-zinc-500">
+                  <span>
+                    #{n.seq} · {n.kind} · {n.author} · {n.at}
+                  </span>
+                  <span className="ml-auto">{commentBtn(n.seq, "Comment")}</span>
                 </div>
+                {box(n.seq, `Comment on note #${n.seq}`)}
                 {beautify.mode === "beautified" && beautify.markdown !== null ? null : (
                   <HumanizedNote
                     text={n.text}

@@ -1,5 +1,6 @@
-// Thread Actions registry (Spike 0.2-A §6). v0.2.0 has no write paths: fork/split are disabled with a reason.
+// Thread Actions registry (Spike 0.2-A §6). Write actions open a WriteModal; fork stays disabled.
 import type { ConversationTree } from "../../shared/types";
+import type { WriteKind } from "../components/WriteModals";
 import { copyText } from "./clipboard";
 import { formatRoute } from "./history";
 import type { ThreadAnchor } from "./work-runs";
@@ -10,16 +11,39 @@ export interface ThreadActionContext extends ThreadAnchor {
   harness: string;
 }
 
-export type ThreadActionId = "copy_link" | "copy_session_key" | "fork_branch" | "split_to_task";
+export type ThreadActionId =
+  | "copy_link"
+  | "copy_session_key"
+  | "fork_branch"
+  | "promote_to_task"
+  | "split_to_task"
+  | "accept_join";
 
 export interface ThreadAction {
   id: ThreadActionId;
   label: string;
   enabled: (c: ThreadActionContext) => { ok: true } | { ok: false; reason: string };
   run?: (c: ThreadActionContext) => void | Promise<void>;
+  /** Opens this write modal instead of running. */
+  write?: WriteKind;
 }
 
-const FUTURE = { ok: false, reason: "Fork/Split arrive in v0.4.0" } as const;
+const FUTURE = { ok: false, reason: "Fork arrives in a later release" } as const;
+
+const needsWorkstream: ThreadAction["enabled"] = (c) =>
+  c.workstream ? { ok: true } : { ok: false, reason: "This thread is not bound to a workstream" };
+
+/** What a write modal is told about the thread item it was opened from. */
+export function writeContext(c: ThreadActionContext, title?: string) {
+  const turn = c.item.kind === "thread" ? "" : ` @ ${c.item.id}`;
+  return {
+    workstream: c.workstream ?? undefined,
+    goal: c.taskKey?.split("/").pop(),
+    parent: c.taskKey?.split("/").pop(),
+    source: `${c.sessionKey}${turn}`,
+    title,
+  };
+}
 
 export const THREAD_ACTIONS: ThreadAction[] = [
   {
@@ -44,5 +68,12 @@ export const THREAD_ACTIONS: ThreadAction[] = [
     },
   },
   { id: "fork_branch", label: "Fork branch from here", enabled: () => FUTURE },
-  { id: "split_to_task", label: "Split to task…", enabled: () => FUTURE },
+  {
+    id: "promote_to_task",
+    label: "Promote branch → task…",
+    enabled: needsWorkstream,
+    write: "promote",
+  },
+  { id: "split_to_task", label: "Split to tasks…", enabled: needsWorkstream, write: "split" },
+  { id: "accept_join", label: "Accept / Join…", enabled: needsWorkstream, write: "accept" },
 ];

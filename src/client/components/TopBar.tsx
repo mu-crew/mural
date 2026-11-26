@@ -29,6 +29,11 @@ interface Props {
   workstreams?: string[];
   wsFilter?: string | null;
   onWsFilter?: (ws: string | null) => void;
+  /** Undelivered review comments (already scoped by the workstream filter). */
+  outboxCount?: number;
+  /** Present: shows the `💬 N` Review Outbox badge. */
+  onOutbox?: () => void;
+  outboxOpen?: boolean;
 }
 
 export function TopBar({
@@ -49,6 +54,9 @@ export function TopBar({
   workstreams = [],
   wsFilter = null,
   onWsFilter,
+  outboxCount = 0,
+  onOutbox,
+  outboxOpen = false,
 }: Props) {
   const arrow = (label: string, glyph: string, title: string, on: boolean, fn?: () => void) => (
     <button
@@ -128,6 +136,23 @@ export function TopBar({
               </button>
             )}
           </span>
+        )}
+        {onOutbox && (
+          <button
+            type="button"
+            data-outbox-badge
+            aria-label={`Review outbox (${outboxCount})`}
+            aria-expanded={outboxOpen}
+            title="Review outbox"
+            onClick={onOutbox}
+            className={`rounded-full border px-2 py-0.5 text-xs ${
+              outboxCount > 0
+                ? "border-amber-500/60 bg-amber-500/15 text-amber-200 hover:bg-amber-500/25"
+                : "border-zinc-700 text-zinc-500 hover:bg-zinc-800"
+            }`}
+          >
+            <span aria-hidden="true">💬</span> {outboxCount}
+          </button>
         )}
         {reconnecting && (
           <span

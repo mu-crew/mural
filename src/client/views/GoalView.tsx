@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { AgentSummary, GoalData, ReturnPort, WorkNode } from "../../shared/types";
 import { FocusBar, type GoalPick } from "../components/FocusBar";
 import { GutterSvg } from "../components/GutterSvg";
+import { ProvenanceBands } from "../components/ProvenanceBands";
 import { ResizablePanel } from "../components/ResizablePanel";
 import { TopologyStrip } from "../components/TopologyStrip";
 import {
@@ -15,6 +16,7 @@ import {
   TaskMark,
   WaveMark,
 } from "../components/Vocab";
+import { WRITE_LABEL, type WriteKind, WriteModal } from "../components/WriteModals";
 import {
   BUCKET_LABEL,
   buildOutline,
@@ -27,7 +29,9 @@ import {
   rosterRows,
   waveSummary,
 } from "../lib/goal-layout";
+import { modalOpen } from "../lib/keys";
 import { isTypingTarget } from "../lib/nav";
+import { bandsByTask, buildBands } from "../lib/provenance";
 import { useJson } from "../lib/useJson";
 import { ThreadView } from "./ThreadView";
 
@@ -175,6 +179,9 @@ export function GoalBody({
     () => buildStrip(goalKey, data.nodes, data.edges, brushed, expanded),
     [goalKey, data.nodes, data.edges, brushed, expanded],
   );
+  const bands = useMemo(() => buildBands(data.provenance), [data.provenance]);
+  const taskBands = useMemo(() => bandsByTask(bands), [bands]);
+  const [write, setWrite] = useState<WriteKind | null>(null);
   const nodeByKey = useMemo(() => new Map(data.nodes.map((n) => [n.key, n])), [data.nodes]);
   const waveCount = useMemo(() => {
     const m = new Map<string, number>();
@@ -231,7 +238,7 @@ export function GoalBody({
   useEffect(() => {
     if (!keysEnabled) return;
     const onKey = (e: KeyboardEvent) => {
-      if (isTypingTarget(e.target) || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (isTypingTarget(e.target) || e.metaKey || e.ctrlKey || e.altKey || modalOpen()) return;
       // Keys pressed inside the docked Peek pane belong to it (Escape still closes it).
       const inPeek = e.target instanceof Element && !!e.target.closest("[data-peek]");
       if (inPeek && e.key !== "Escape") return;
@@ -359,7 +366,26 @@ export function GoalBody({
             onBrush={brush}
             onOpenBundle={(members, name) => setBundle({ name, members: new Set(members) })}
             onToggleExpand={() => setExpanded((x) => !x)}
+            bands={taskBands}
+            onOpenThread={onOpenSession}
           />
+          <ProvenanceBands bands={bands} forks={data.forks} onOpenThread={onOpenSession} />
+          <div
+            data-write-actions
+            className="flex flex-wrap items-center gap-2 border-b border-zinc-800 px-3 py-1.5"
+          >
+            {(["promote", "split", "accept"] as const).map((k) => (
+              <button
+                key={k}
+                type="button"
+                data-write={k}
+                onClick={() => setWrite(k)}
+                className="rounded border border-zinc-700 px-2 py-0.5 text-xs text-zinc-300 hover:bg-zinc-800"
+              >
+                {WRITE_LABEL[k]}
+              </button>
+            ))}
+          </div>
           {liveOwnerList.length > 0 && (
             <section
               aria-label="Active agents"
@@ -694,6 +720,18 @@ export function GoalBody({
             </ul>
           </section>
         </div>
+        {write && (
+          <WriteModal
+            kind={write}
+            onClose={() => setWrite(null)}
+            context={{
+              workstream,
+              goal: id,
+              parent: nodeByKey.get(brushed)?.id ?? id,
+              source: brushed === goalKey ? goalKey : brushed,
+            }}
+          />
+        )}
         {peek && (
           <div data-peek className="contents">
             <ResizablePanel

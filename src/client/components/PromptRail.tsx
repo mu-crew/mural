@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import type { ConversationTree } from "../../shared/types";
 import { modalOpen } from "../lib/keys";
 import { useEscapeCapture } from "../lib/useEscapeCapture";
+import { WRITE_LABEL, type WriteKind, WriteModal } from "./WriteModals";
 
 export interface BranchChoice {
   leafId: string;
@@ -106,13 +107,28 @@ interface Props {
   currentTurnId?: string | null;
   onJump: (turnId: string) => void;
   onSelectBranch?: (leafId: string) => void;
+  /** Identity for the write loop (Promote / Split / Accept from a prompt). */
+  sessionKey?: string;
+  workstream?: string | null;
+  /** Task id this thread works on; defaults the goal/parent fields. */
+  taskId?: string | null;
 }
 
 const typing = (t: EventTarget | null) =>
   t instanceof HTMLElement && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName));
 
 /** Slim scrollback rail: one marker per user prompt; `[` / `]` step prev/next prompt; clicking `⎇ n` switches branches. */
-export function PromptRail({ tree, viewLeafId, currentTurnId, onJump, onSelectBranch }: Props) {
+export function PromptRail({
+  tree,
+  viewLeafId,
+  currentTurnId,
+  onJump,
+  onSelectBranch,
+  sessionKey = tree.sessionKey,
+  workstream,
+  taskId,
+}: Props) {
+  const [write, setWrite] = useState<{ kind: WriteKind; marker: PromptMarker } | null>(null);
   const markers = promptMarkers(tree, viewLeafId);
   const [menu, setMenu] = useState<string | null>(null);
   const [forkOpen, setForkOpen] = useState<string | null>(null);
@@ -263,11 +279,28 @@ export function PromptRail({ tree, viewLeafId, currentTurnId, onJump, onSelectBr
                 type="button"
                 role="menuitem"
                 disabled
-                title="Arrives in v0.4.0"
+                title="Fork arrives in a later release"
                 className="w-full cursor-not-allowed rounded px-2 py-1 text-left text-zinc-500"
               >
-                Fork from here (v0.4.0)
+                Fork from here
               </button>
+              {(["promote", "split", "accept"] as const).map((k) => (
+                <button
+                  key={k}
+                  type="button"
+                  role="menuitem"
+                  data-write={k}
+                  disabled={!workstream}
+                  title={workstream ? undefined : "This thread is not bound to a workstream"}
+                  onClick={() => {
+                    setWrite({ kind: k, marker: m });
+                    setMenu(null);
+                  }}
+                  className="block w-full rounded px-2 py-1 text-left hover:bg-zinc-800 disabled:opacity-40"
+                >
+                  {WRITE_LABEL[k]}
+                </button>
+              ))}
             </div>
           )}
           <div className="pointer-events-none absolute right-full top-0 z-10 mr-1 hidden w-64 rounded border border-zinc-700 bg-zinc-900 p-2 text-xs text-zinc-300 group-hover:block">
@@ -275,6 +308,19 @@ export function PromptRail({ tree, viewLeafId, currentTurnId, onJump, onSelectBr
           </div>
         </div>
       ))}
+      {write && (
+        <WriteModal
+          kind={write.kind}
+          onClose={() => setWrite(null)}
+          context={{
+            workstream: workstream ?? undefined,
+            goal: taskId ?? undefined,
+            parent: taskId ?? undefined,
+            source: `${sessionKey} @ ${write.marker.id}`,
+            title: write.kind === "promote" ? write.marker.preview.slice(0, 80) : undefined,
+          }}
+        />
+      )}
     </nav>
   );
 }

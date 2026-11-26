@@ -1,7 +1,15 @@
 import { useState } from "react";
-import type { ActionResult, ActionTarget, CommentAnchor, InlineComment } from "../../shared/types";
+import type {
+  ActionResult,
+  ActionTarget,
+  AgentTelemetry,
+  CommentAnchor,
+  InlineComment,
+  ModelsResponse,
+} from "../../shared/types";
 import { describeResult, postAction, type Tone } from "../lib/api";
 import type { PastedImage } from "../lib/clipboard";
+import { ModelSelector } from "./ModelSelector";
 import { PastedImagePills, usePastedImages, withImageRefs } from "./PastedImages";
 
 export const HISTORICAL_BANNER =
@@ -121,6 +129,10 @@ interface Props {
   diffPill?: { files: number; additions: number; deletions: number } | undefined;
   onOpenDiff?: () => void;
   post?: (path: string, body: unknown) => Promise<ActionResult>;
+  /** Live agent telemetry: the current model/effort shown in the selector. */
+  telemetry?: AgentTelemetry | undefined;
+  /** Test seam for `GET /api/models`. */
+  models?: ModelsResponse | undefined;
   /** Test/initial-state hooks. */
   initialConfirmAbort?: boolean;
   /** Test seam: start as if this prompt was just sent. */
@@ -154,6 +166,8 @@ export function Composer({
   initialLastSent,
   initialTrayOpen = false,
   agentState,
+  telemetry,
+  models,
 }: Props) {
   const [text, setText] = useState("");
   /** The prompt just sent; enables one-click "Abort & edit" (no confirm) until the next send. */
@@ -366,6 +380,7 @@ export function Composer({
                 ± {diffPill.files} file{diffPill.files === 1 ? "" : "s"}
               </button>
             )}
+            <ModelSelector target={target} telemetry={telemetry} models={models} post={post} />
             <span className="ml-auto flex items-center gap-1.5">
               <button
                 type="button"

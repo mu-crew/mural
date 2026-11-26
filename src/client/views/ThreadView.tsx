@@ -1186,6 +1186,7 @@ function ThreadBody({
                 onMarkSent={markSent}
                 diffPill={pill ?? undefined}
                 onOpenDiff={() => openTab("diff")}
+                telemetry={telemetry}
               />
             </div>
             {tree.capability !== "pane_only" && (
@@ -1195,6 +1196,9 @@ function ThreadBody({
                 currentTurnId={turn}
                 onJump={pickTurn}
                 onSelectBranch={(leaf) => setPicked(leaf === defaultLeaf(tree) ? null : leaf)}
+                sessionKey={sessionKey}
+                workstream={workstream}
+                taskId={taskKey?.split("/").pop() ?? null}
               />
             )}
             {preview && (

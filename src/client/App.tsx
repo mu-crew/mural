@@ -10,6 +10,7 @@ import type {
 } from "../shared/types";
 import { CommandPalette, type PaletteItem } from "./components/CommandPalette";
 import { FocusBar, type GoalPick } from "./components/FocusBar";
+import { ReviewOutbox } from "./components/ReviewOutbox";
 import { ShortcutHelp } from "./components/ShortcutHelp";
 import { TopBar, type View } from "./components/TopBar";
 import { useMuralSnapshot } from "./hooks/useMuralSnapshot";
@@ -28,6 +29,14 @@ import {
 } from "./lib/history";
 import { CHORD_MS, chordStep, IDLE_CHORD } from "./lib/keys";
 import { isTypingTarget } from "./lib/nav";
+import {
+  addDraft,
+  migrateLegacy,
+  type OutboxItem,
+  pendingCount,
+  scopeOutbox,
+  useOutbox,
+} from "./lib/outbox";
 import { useJson } from "./lib/useJson";
 import {
   filterAgentsByWs,
@@ -293,6 +302,9 @@ export function App() {
     if (ws) setActiveWorkstream(ws);
   }, []);
 
+  const outbox = useOutbox();
+  const [outboxOpen, setOutboxOpen] = useState(false);
+
   const [goal, setGoal] = useState<GoalPin | null>(() => initial.goal ?? loadGoal());
   const route = formatRoute(stateToRoute(view, activeWorkstream, detail, goal));
   const goalPicks = useJson<GoalPick[]>("/api/goals");
@@ -379,6 +391,10 @@ export function App() {
   const allAgents = snapshot?.agents ?? [];
   const next = useMemo(() => filterNextByWs(allNext, wsFilter), [allNext, wsFilter]);
   const agents = useMemo(() => filterAgentsByWs(allAgents, wsFilter), [allAgents, wsFilter]);
+  const scopedOutbox = useMemo(
+    () => scopeOutbox(outbox.items, allAgents, wsFilter),
+    [outbox.items, allAgents, wsFilter],
+  );
   const workstreams = snapshot?.workstreams ?? [];
   const graphCount = workstreams.length;
 
@@ -387,6 +403,21 @@ export function App() {
     if (!snapshot) return;
     setDetail((d) => (d?.kind === "thread" ? enrichThread(d, snapshot.agents, snapshot.next) : d));
   }, [snapshot]);
+
+  // Per-thread drafts move into the global outbox once their thread is no longer on screen.
+  const threadOpen = detail?.kind === "thread";
+  const { get: getOutbox, set: setOutbox } = outbox;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: re-check when leaving a thread or opening the outbox
+  useEffect(() => {
+    if (threadOpen) return;
+    const before = getOutbox();
+    const after = migrateLegacy(before);
+    if (after !== before) setOutbox(after);
+  }, [threadOpen, outboxOpen, getOutbox, setOutbox]);
+  const addTaskComment = useCallback(
+    (item: OutboxItem) => setOutbox(addDraft(getOutbox(), item)),
+    [getOutbox, setOutbox],
+  );
 
   const findAgent = useCallback((idOrKey?: string) => lookupAgent(allAgents, idOrKey), [allAgents]);
 
@@ -703,6 +734,9 @@ export function App() {
         workstreams={workstreams.map((w) => w.name)}
         wsFilter={wsFilter}
         onWsFilter={setWsFilter}
+        outboxCount={pendingCount(scopedOutbox)}
+        outboxOpen={outboxOpen}
+        onOutbox={() => setOutboxOpen((o) => !o)}
       />
       {goal && (view !== "goal" || detail) && (
         <FocusBar
@@ -714,92 +748,106 @@ export function App() {
           onReturn={returnToGoal}
         />
       )}
-      <main
-        className={`flex-1 min-h-0 ${detail?.kind === "thread" || view === "graph" || view === "goal" ? "overflow-hidden" : "overflow-y-auto overflow-x-hidden"}`}
-      >
-        {detail?.kind === "thread" ? (
-          <ThreadView
-            key={detail.sessionKey}
-            sessionKey={detail.sessionKey}
-            binding={detail.binding}
-            target={detail.target}
-            jumpTarget={detail.jumpTarget}
-            blocked={detail.blocked ?? false}
-            telemetry={findAgent(detail.sessionKey)?.telemetry}
-            agentState={findAgent(detail.sessionKey)?.state}
-            crumbs={
-              detail.workstream && detail.current
-                ? {
-                    workstream: detail.workstream,
-                    current: detail.current,
-                    ...(detail.unblocks !== undefined ? { unblocks: detail.unblocks } : {}),
-                  }
-                : undefined
-            }
-            onOpenTask={openTask}
-            onOpenGraph={onOpenGraph}
-            onOpenSession={openSession}
-            turn={detail.turn}
-            {...(detail.branch ? { initialLeafId: detail.branch } : {})}
-            onTurnChange={(turn) => setDetail((d) => (d?.kind === "thread" ? { ...d, turn } : d))}
-            onBack={() => (canBack(nav.current) ? goBack() : setDetail(null))}
-          />
-        ) : detail?.kind === "task" ? (
-          <TaskDetailView
-            workstream={detail.workstream}
-            id={detail.id}
-            {...(detail.bindings ? { bindings: detail.bindings } : {})}
-            onOpenSession={openSession}
-            onOpenGraph={onOpenGraph}
-          />
-        ) : view === "goal" ? (
-          goal ? (
-            <GoalView
-              key={`${goal.workstream}/${goal.id}`}
-              workstream={goal.workstream}
-              id={goal.id}
-              selected={goal.selected}
-              candidates={allCandidates}
-              agents={allAgents}
-              keysEnabled={keysEnabled}
-              onSelect={(selected) => setGoal((g) => (g ? { ...g, selected } : g))}
-              onPick={openGoal}
-              onOpenTask={openTask}
-              onOpenSession={(sessionKey, turn) =>
-                openSession(sessionKey, undefined, turn ? { turn } : undefined)
+      <div className="flex min-h-0 flex-1">
+        <main
+          className={`min-w-0 flex-1 ${detail?.kind === "thread" || view === "graph" || view === "goal" ? "overflow-hidden" : "overflow-y-auto overflow-x-hidden"}`}
+        >
+          {detail?.kind === "thread" ? (
+            <ThreadView
+              key={detail.sessionKey}
+              sessionKey={detail.sessionKey}
+              binding={detail.binding}
+              target={detail.target}
+              jumpTarget={detail.jumpTarget}
+              blocked={detail.blocked ?? false}
+              telemetry={findAgent(detail.sessionKey)?.telemetry}
+              agentState={findAgent(detail.sessionKey)?.state}
+              crumbs={
+                detail.workstream && detail.current
+                  ? {
+                      workstream: detail.workstream,
+                      current: detail.current,
+                      ...(detail.unblocks !== undefined ? { unblocks: detail.unblocks } : {}),
+                    }
+                  : undefined
               }
+              onOpenTask={openTask}
+              onOpenGraph={onOpenGraph}
+              onOpenSession={openSession}
+              turn={detail.turn}
+              {...(detail.branch ? { initialLeafId: detail.branch } : {})}
+              onTurnChange={(turn) => setDetail((d) => (d?.kind === "thread" ? { ...d, turn } : d))}
+              onBack={() => (canBack(nav.current) ? goBack() : setDetail(null))}
+            />
+          ) : detail?.kind === "task" ? (
+            <TaskDetailView
+              workstream={detail.workstream}
+              id={detail.id}
+              {...(detail.bindings ? { bindings: detail.bindings } : {})}
+              onOpenSession={openSession}
+              onOpenGraph={onOpenGraph}
+              onComment={addTaskComment}
+            />
+          ) : view === "goal" ? (
+            goal ? (
+              <GoalView
+                key={`${goal.workstream}/${goal.id}`}
+                workstream={goal.workstream}
+                id={goal.id}
+                selected={goal.selected}
+                candidates={allCandidates}
+                agents={allAgents}
+                keysEnabled={keysEnabled}
+                onSelect={(selected) => setGoal((g) => (g ? { ...g, selected } : g))}
+                onPick={openGoal}
+                onOpenTask={openTask}
+                onOpenSession={(sessionKey, turn) =>
+                  openSession(sessionKey, undefined, turn ? { turn } : undefined)
+                }
+              />
+            ) : (
+              <GoalPicker candidates={candidates} onPick={openGoal} />
+            )
+          ) : view === "next" ? (
+            <NextView
+              items={next}
+              onOpen={onOpenNext}
+              onAction={onNextAction}
+              keysEnabled={keysEnabled}
+            />
+          ) : view === "agents" ? (
+            <AgentsView
+              agents={agents}
+              onOpen={(a) => openSession(a.sessionKey ?? a.id)}
+              keysEnabled={keysEnabled}
             />
           ) : (
-            <GoalPicker candidates={candidates} onPick={openGoal} />
-          )
-        ) : view === "next" ? (
-          <NextView
-            items={next}
-            onOpen={onOpenNext}
-            onAction={onNextAction}
-            keysEnabled={keysEnabled}
-          />
-        ) : view === "agents" ? (
-          <AgentsView
-            agents={agents}
-            onOpen={(a) => openSession(a.sessionKey ?? a.id)}
-            keysEnabled={keysEnabled}
-          />
-        ) : (
-          <GraphView
-            workstreams={workstreams}
-            agents={agents}
-            {...(wsFilter || activeWorkstream ? { workstream: wsFilter ?? activeWorkstream } : {})}
-            onWorkstreamChange={(ws) => {
-              setActiveWorkstream(ws);
-              if (wsFilter) setWsFilter(ws);
-            }}
-            onOpen={onOpenNode}
-            onBranch={onOpenNode}
-            keysEnabled={keysEnabled}
+            <GraphView
+              workstreams={workstreams}
+              agents={agents}
+              {...(wsFilter || activeWorkstream
+                ? { workstream: wsFilter ?? activeWorkstream }
+                : {})}
+              onWorkstreamChange={(ws) => {
+                setActiveWorkstream(ws);
+                if (wsFilter) setWsFilter(ws);
+              }}
+              onOpen={onOpenNode}
+              onBranch={onOpenNode}
+              keysEnabled={keysEnabled}
+            />
+          )}
+        </main>
+        {outboxOpen && (
+          <ReviewOutbox
+            items={scopedOutbox}
+            agents={allAgents}
+            get={outbox.get}
+            set={outbox.set}
+            onClose={() => setOutboxOpen(false)}
           />
         )}
-      </main>
+      </div>
       <CommandPalette open={palette} items={items} onClose={() => setDialog(null)} />
       <ShortcutHelp open={help} onClose={() => setDialog(null)} />
     </div>

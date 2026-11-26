@@ -213,7 +213,7 @@ describe("delivery", () => {
     await fileAsNote(h.get, h.set, ["a"], "T1", { post, workstream: "ws" });
     const [path, body] = post.mock.calls[0] as [string, Record<string, unknown>];
     expect(path).toBe("task-note");
-    expect(body).toMatchObject({ taskKey: "T1", workstream: "ws", review: true });
+    expect(body).toMatchObject({ task: "T1", workstream: "ws", review: true });
     expect(String(body.text)).toContain("# Review feedback");
     expect(h.get()[0]).toMatchObject({ state: "sent", via: "note" });
   });
