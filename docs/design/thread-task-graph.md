@@ -111,3 +111,33 @@ All three must emit the same `Correlation` / `ThreadEdge` records the read side 
 - **Identity drift:** `--fresh` sends, compaction, `/resume` and remote re-attach can split or merge what a user thinks of as "one conversation". Session keys must stay stable across these, or the graph will show ghosts.
 - **Clutter:** C fails at real scale; B depends on brushing being fast (pre-index correlations per task and per session).
 - **Heuristic creep:** time-window matching of ops to tool calls is tempting and fragile. Keep it behind `confidence: "inferred"` and remove it once upstream provenance lands.
+
+## Review findings and revised plan (fresh-context critique, 2026-11-26)
+
+The critique (`delegate_thread-graph-critiqu_c7ac7dd8`) corrected several facts above. They're kept here instead of rewriting the doc, so the reasoning stays visible.
+
+### Corrections
+1. **Bash ops lack the session for a different reason than stated.** pi already sets `PI_SESSION_ID` / `PI_SESSION_FILE` in every bash tool call. `mu`'s `resolveActorIdentity()` (`mu/src/tasks/claim.ts:458`) just ignores them and falls back to `$MU_AGENT_NAME → $USER`. Some verbs (`mu human-needed`, via `spawnerFromEnv`) already stamp `pi:<session>` from bash.
+2. **Many ops have no actor at all.** ~5.7k ops have `actor = NULL`, including every `task.block` / `unblock` / `reparent` / `update`. `withOpContext` is called without an actor in `mu/src/tasks/edges.ts` and `edit.ts`.
+3. **pi ctl does not expose the tool-call id**, and an unmanaged orchestrator has no ctl socket. Turn anchors should come from env + the session file instead (see below).
+4. **Fork lineage is thinner than claimed.** pi's `parentSession` is a file path with no turn. Codex has no turn either. Only Claude gives a fork turn. `loadDashboard` doesn't expose `spawner`, and closed agents lose it.
+5. **`mu` already has an ops reader**, `listLogs` (`mu/src/logs.ts`). It needs `key`, `actorSession` and `actorAnchor` fields, not a new API.
+
+### Design flaws found
+1. **mural's `sessionKey` is a pane key** (`host/server/pane/pi_session`). `--fresh` in one pane merges sessions, renaming a session splits it, and closed sessions disappear from the API. **Thread identity must become `<harness>:<sessionId>`**, with closed local sessions resolved from disk on demand. Pane keys stay only for `pane_only` remotes.
+2. **Delegates cross workstreams.** Delegate tasks live in `scratch` but judge tasks in other workstreams, and `mural`'s `mu-adapter` currently drops them (`src/server/adapters/mu.ts`, filters by the delegate's own workstream). This is a bug to fix now.
+3. **Remote sessions get no correlation** until provenance syncs and remote session ids reach `SessionBinding`.
+4. **Scale.** 85k ops and 4.2k session files exist locally. No JSONL fleet scans, and no op×turn timestamp joins.
+5. **Actor types are more varied than "the human".** Several OS usernames across synced machines, plus daemons (`reaper`, `mu delegates prune`, `system`). The lane model must classify actor types, not assume one human.
+6. **Parallel tool calls** defeat both timestamp heuristics and "last running tool" anchors.
+
+### Reality check on topology
+Only **1 of 4,220** local pi sessions has a `parentSession`. Today's real shape is a **shallow fan-out**: one orchestrator session → tasks → worker/delegate sessions. Deep fork trees mostly don't exist yet. That changes, though, once `mural` makes forking cheap (the guiding idea), so the model must allow them without being built around them.
+
+### Revised v0.3.0 plan
+1. **Upstream `mu` provenance first (exact, no heuristics):** a new `src/provenance.ts` derives `actorSession` (`pi:$PI_SESSION_ID`, extensible to other harnesses) and `actorAnchor` (the latest assistant entry id read from `$PI_SESSION_FILE`, plus the tool-call id when unique). Stamp them in `withOpContext` and `appendLog` so every verb records them. Add nullable `actor_session` / `actor_anchor` columns, expose them on `listLogs`, and have `mu_delegate` pass the exact `toolCallId` and leaf. Local-only first; sync format bump (segment v2→v3, reader before writer) as a later step.
+2. **mural: session identity `<harness>:<sessionId>`**, with closed sessions resolvable.
+3. **mural: fix cross-workstream delegates** on the task graph and task detail.
+4. **Option A first:** "Touched by" chips on task cards plus a provenance list in `TaskDetailView` (`session @ turn`, grouped by verb). Each item deep-links into the thread at that turn, using exact data only.
+5. **Then the linked thread graph (B)**, starting as the shallow fan-out view (orchestrator → tasks → workers/delegates), with fork branches drawn where they exist, and a **focus track** around the pinned goal.
+6. Defer: overlay canvas (C) to focus mode only, timeline (D) to later, inferred links (dropped).
