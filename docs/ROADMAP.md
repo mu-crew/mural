@@ -20,3 +20,10 @@ The current layout nests tool calls inside work-run cards inside turn cards. It 
 - **Bug (fix soon):** delegates in `scratch` that judge tasks in another workstream are dropped from that workstream's graph (`src/server/adapters/mu.ts`).
 - **Thread identity:** switch `sessionKey` from pane-based to `<harness>:<sessionId>`; resolve closed sessions from disk.
 - **Upstream `mu` provenance:** `actor_session` / `actor_anchor` on every op (see `docs/design/thread-task-graph.md`, "Revised v0.3.0 plan").
+
+### Visual distinction: tasks vs agent threads (v0.3.0)
+In `Next` (and anywhere both appear: Agents, Cmd+K, Graph side panels), task items and agent-thread items look the same. Give each its own consistent visual language, used everywhere:
+- **Tasks:** square-cornered card, left status bar in the task-status colour, a task glyph (☐ / ◆), `ws/id` in mono, verbs like *needs a human*, *blocked*, *refused*.
+- **Agent threads:** rounded "chat" card, harness avatar (pi / claude / codex …) with a live state dot (busy pulsing, needs input, idle), the last line of output as a preview, and placement badge.
+- **Combined items** (a live agent bound to a task): thread card with a small linked task chip, so it reads as "this agent, on this task".
+- Same shapes and glyphs in Graph cards, the thread-graph view and the command palette, so the eye learns one vocabulary.
