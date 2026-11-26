@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { AgentSummary, GoalData, ReturnPort, WorkNode } from "../../shared/types";
 import { FocusBar, type GoalPick } from "../components/FocusBar";
+import { GutterSvg } from "../components/GutterSvg";
 import { TopologyStrip } from "../components/TopologyStrip";
 import {
   CheckChip,
@@ -399,25 +400,34 @@ export function GoalBody({
                         aria-current={k === brushed ? "true" : undefined}
                         onClick={() => select(k)}
                         onDoubleClick={() => openRow(k)}
-                        className={`flex h-full w-full items-center gap-2 px-3 text-left text-xs ${
+                        className={`flex h-full w-full items-center gap-2 px-3 text-left text-sm ${
                           k === brushed
-                            ? "bg-sky-500/10 outline outline-1 outline-sky-500/50"
+                            ? "bg-sky-500/15 outline outline-1 outline-sky-500/60"
                             : "hover:bg-zinc-900"
                         }`}
                       >
-                        <span data-gutter className="whitespace-pre font-mono text-zinc-500">
-                          {r.gutter}
+                        <span data-gutter className="flex shrink-0 items-center">
+                          <GutterSvg
+                            geom={r.gutterGeom}
+                            status={r.node.status}
+                            height={ROW_H}
+                            selected={k === brushed}
+                          />
                         </span>
-                        <span data-rail className="w-16 shrink-0 font-mono text-zinc-600">
-                          {r.rail}
+                        <span
+                          data-rail
+                          className="w-8 shrink-0 rounded bg-zinc-900 px-1 text-center font-mono text-[11px] text-zinc-500"
+                          title={`Depth ${r.depth}`}
+                        >
+                          d{r.depth}
                         </span>
                         <TaskMark />
-                        <span className="font-mono text-zinc-200">{r.node.id}</span>
-                        <span className="min-w-0 flex-1 truncate text-zinc-400">
+                        <span className="font-mono text-zinc-100">{r.node.id}</span>
+                        <span className="min-w-0 flex-1 truncate text-zinc-300">
                           {r.node.title}
                         </span>
                         <span
-                          className={`rounded border px-1 text-[10px] ${stateTone(r.node.status)}`}
+                          className={`rounded border px-1.5 py-0.5 text-[11px] font-medium ${stateTone(r.node.status)}`}
                         >
                           {r.node.status}
                         </span>

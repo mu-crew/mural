@@ -93,6 +93,16 @@ export function depthRail(depth: number): string {
   return depth <= 5 ? "·".repeat(depth) : `·····+${depth - 5}`;
 }
 
+export interface GutterGeom {
+  col: number;
+  pass: number[];
+  merged: number[];
+  spawned: number[];
+  incoming: boolean;
+  outgoing: boolean;
+  overflow: boolean;
+}
+
 export interface OutlineRow {
   key: string;
   node: WorkNode;
@@ -101,6 +111,8 @@ export interface OutlineRow {
   rail: string;
   /** Fixed-width Git-log lane gutter (`GUTTER_LANES * 2` chars). */
   gutter: string;
+  /** Vector lane geometry for crisp SVG Git-graph rendering. */
+  gutterGeom: GutterGeom;
   /** Shortest hops to the goal. */
   hops: number;
   /** Direct reduced blockers / dependants. */
@@ -186,6 +198,19 @@ export function buildOutline(
       gutter += c + (i >= col && i < reach ? "─" : " ");
     }
     if (lanes.length > GUTTER_LANES) gutter = `${gutter.slice(0, -2)}… `;
+    const pass: number[] = [];
+    for (let i = 0; i < Math.min(lanes.length, GUTTER_LANES); i++) {
+      if (i !== col && before[i] && !merged.has(i)) pass.push(i);
+    }
+    const gutterGeom: GutterGeom = {
+      col: Math.min(col, GUTTER_LANES - 1),
+      pass,
+      merged: [...merged].filter((i) => i < GUTTER_LANES),
+      spawned: [...spawned].filter((i) => i < GUTTER_LANES),
+      incoming: Boolean(before[col]),
+      outgoing: lanes[col] !== null,
+      overflow: lanes.length > GUTTER_LANES,
+    };
     const node = tasks.get(key) as WorkNode;
     const d = depth.get(key) ?? 0;
     rows.push({
@@ -194,6 +219,7 @@ export function buildOutline(
       depth: d,
       rail: depthRail(d),
       gutter,
+      gutterGeom,
       hops: hops.get(key) ?? 0,
       blockers: (blockers.get(key) ?? []).length,
       dependants: (dependents.get(key) ?? []).length,
