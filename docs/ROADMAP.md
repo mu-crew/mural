@@ -57,6 +57,9 @@ In `Next` (and anywhere both appear: Agents, Cmd+K, Graph side panels), task ite
 - **Harness / Model / Effort selector in Composer & Spawn/Fork modals**:
   - **Mid-stream (Composer footer bar)**: read-only harness badge + interactive **model & effort selector** (populated from cached harness model list, e.g. `pi --list-models`, switching live via `pi` ctl / harness command where supported; read-only where a harness doesn't support mid-session switching).
   - **New agent / Fork / Split modals**: full **harness + model + effort + 3-axis placement** (`local` / `remote workspace` / `remote loop`) selector.
+- **Global / Optional Workstream Filter across views**:
+  - Do *not* force a TUI-style "pick a workstream first" gate (default stays `All workstreams` so global `Next` triage and cross-machine fleet visibility remain instant).
+  - Add a lightweight, persistent **Workstream Filter** pill/selector (reachable via `TopBar` + `Cmd+K`) that optionally scopes `Next`, `Agents`, `Graph`, `Goal` picker, and the **Review Outbox** to one workstream while you're heads-down on a project — and clears back to `All` in one click/key.
 
 ### Resizable & Expandable Sidepanel (v0.3.1)
 - Every right-hand sidepanel (`ArtifactPreview`, `ThreadDrawer`, `WorktreeDiffPanel`, and Goal's docked Split Peek) gets:
