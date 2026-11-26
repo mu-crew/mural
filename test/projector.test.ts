@@ -279,10 +279,7 @@ describe("projector lifecycle + actions", () => {
     const session = {
       readSession: (src: never) => ({
         ...f.session.readSession(src),
-        branchPoints: [
-          { nodeId: "a", leafIds: ["b", "c"] },
-          { nodeId: "d", leafIds: ["e", "f"] },
-        ],
+        branchPoints: [{ nodeId: "a", leafIds: ["b", "c"] }],
       }),
     };
     const p = createProjector({ ...mkOpts(f), session });

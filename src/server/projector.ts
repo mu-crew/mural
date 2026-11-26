@@ -594,7 +594,14 @@ export function createProjector(o: ProjectorOptions): Projector {
               const src = b.active ? c.sources.get(b.sessionKey) : undefined;
               if (!src) continue;
               try {
-                branchCount += o.session.readSession(src).branchPoints.length;
+                const bps = o.session.readSession(src).branchPoints;
+                if (bps.length > 0) {
+                  const leaves = new Set<string>();
+                  for (const bp of bps) {
+                    for (const leaf of bp.leafIds) leaves.add(leaf);
+                  }
+                  branchCount += leaves.size;
+                }
               } catch {
                 // unreadable session: no branches to count
               }
