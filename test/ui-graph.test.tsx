@@ -2,7 +2,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import { WorkNodeCardBody } from "../src/client/components/WorkNodeCard";
 import { CARD_H, CARD_W, layoutGraph, searchNodes } from "../src/client/lib/graph-layout";
-import { buildFlow, selectNodeByKey } from "../src/client/views/GraphView";
+import { buildFlow, overlayRunningTools, selectNodeByKey } from "../src/client/views/GraphView";
 import type { WorkEdge, WorkGraph, WorkNode } from "../src/shared/types";
 
 const node = (id: string, o: Partial<WorkNode> = {}): WorkNode => ({
@@ -174,5 +174,61 @@ describe("resolveWorkstream / status case", () => {
     );
     expect(closed).toContain("border-emerald-700/50");
     expect(closed).toContain("opacity-75");
+  });
+});
+
+describe("overlayRunningTools", () => {
+  const bound: WorkGraph = {
+    workstream: "ws",
+    latestSeq: 1,
+    nodes: [
+      {
+        key: "ws/a",
+        id: "a",
+        title: "A",
+        kind: "task",
+        status: "OPEN",
+        substate: "",
+        owner: null,
+        model: null,
+        unblocksCount: 0,
+        sessionBindings: [
+          {
+            sessionKey: "pi:s1",
+            harness: "pi",
+            host: "h",
+            resolution: "ctl",
+            taskKey: "ws/a",
+            role: "worker",
+            active: true,
+          },
+        ],
+        branchCount: 0,
+      },
+    ],
+    edges: [],
+  };
+  const agent = (runningTool?: { name: string; since: string }) =>
+    ({
+      id: "x",
+      sessionKey: "pi:s1",
+      name: "a",
+      source: "mu",
+      harness: "pi",
+      state: "working",
+      updatedAt: "t",
+      ...(runningTool ? { runningTool } : {}),
+    }) as never;
+  it("puts the live agent tool on the bound node and clears it when it stops", () => {
+    const tool = { name: "bash", since: "2026-01-01T00:00:00Z" };
+    const withTool = overlayRunningTools(bound, [agent(tool)]);
+    expect(withTool.nodes[0]?.runningTool).toEqual(tool);
+    expect(buildFlow(withTool, "", null).nodes[0]?.data.node).toMatchObject({ runningTool: tool });
+    expect(overlayRunningTools(withTool, [agent()]).nodes[0]?.runningTool).toBeUndefined();
+  });
+  it("is a no-op for unbound agents", () => {
+    expect(
+      overlayRunningTools(bound, [{ ...(agent() as object), sessionKey: "other" } as never]),
+    ).toBe(bound);
   });
 });

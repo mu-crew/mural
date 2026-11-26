@@ -107,6 +107,50 @@ function bindingFromAgent(agent: AgentSummary, sessionKey: string): SessionBindi
   };
 }
 
+type ThreadDetail = Extract<DetailTarget, { kind: "thread" }>;
+
+/**
+ * Fill a thread detail (e.g. from a `#/thread/<key>` deep link) from the live snapshot: binding,
+ * action target, jump target, blocked state and task crumbs. Returns the same object when
+ * nothing changes.
+ */
+export function enrichThread(
+  d: ThreadDetail,
+  agents: AgentSummary[],
+  next: NextItem[],
+): ThreadDetail {
+  const agent = lookupAgent(agents, d.sessionKey);
+  const item = next.find((i) => i.sessionKey === d.sessionKey);
+  if (!agent && !item) return d;
+  const binding = d.binding ?? (agent ? bindingFromAgent(agent, d.sessionKey) : undefined);
+  const target =
+    d.target ??
+    (agent ? actionTargetForAgent(agent) : undefined) ??
+    (item?.jumpTarget ? { kind: "murmur" as const, jumpTarget: item.jumpTarget } : undefined);
+  const jumpTarget = d.jumpTarget ?? agent?.jumpTarget ?? item?.jumpTarget;
+  const blocked = agent
+    ? agent.state === "blocked" || agent.state === "permission" || agent.state === "input"
+    : item
+      ? item.kind === "permission" || item.kind === "input" || item.kind === "blocked"
+      : d.blocked;
+  const parsed = splitTaskKey(binding?.taskKey ?? item?.taskKey ?? agent?.taskKey);
+  const workstream = d.workstream ?? parsed?.workstream;
+  const current = d.current ?? parsed?.id;
+  const out: ThreadDetail = {
+    ...d,
+    ...(binding ? { binding } : {}),
+    ...(target ? { target } : {}),
+    ...(jumpTarget ? { jumpTarget } : {}),
+    ...(blocked !== undefined ? { blocked } : {}),
+    ...(workstream ? { workstream } : {}),
+    ...(current ? { current } : {}),
+  };
+  const same = (Object.keys(out) as (keyof ThreadDetail)[]).every(
+    (k) => JSON.stringify(out[k]) === JSON.stringify(d[k]),
+  );
+  return same ? d : out;
+}
+
 function splitTaskKey(taskKey?: string): { workstream: string; id: string } | null {
   if (!taskKey) return null;
   const idx = taskKey.indexOf("/");
@@ -191,6 +235,12 @@ export function App() {
   const agents = snapshot?.agents ?? [];
   const workstreams = snapshot?.workstreams ?? [];
   const graphCount = workstreams.length;
+
+  // Deep links / reloads: bind the thread as soon as (and while) the snapshot knows its agent.
+  useEffect(() => {
+    if (!snapshot) return;
+    setDetail((d) => (d?.kind === "thread" ? enrichThread(d, snapshot.agents, snapshot.next) : d));
+  }, [snapshot]);
 
   const findAgent = useCallback((idOrKey?: string) => lookupAgent(agents, idOrKey), [agents]);
 
@@ -458,7 +508,9 @@ export function App() {
         ) : (
           <GraphView
             workstreams={workstreams}
+            agents={agents}
             {...(activeWorkstream ? { workstream: activeWorkstream } : {})}
+            onWorkstreamChange={setActiveWorkstream}
             onOpen={onOpenNode}
             onBranch={onOpenNode}
             keysEnabled={keysEnabled}

@@ -47,6 +47,17 @@ export function splitKey(taskKey: string | null | undefined) {
     : null;
 }
 
+const VERDICTS = ["confirmed", "refuted", "refused"] as const;
+
+/** Verdict of a delegate node: its settled substate/status, else pending while it is still running. */
+function delegateVerdict(n: WorkNode): DagLink["verdict"] | undefined {
+  for (const raw of [n.substate, n.status]) {
+    const v = VERDICTS.find((x) => x === raw?.toLowerCase());
+    if (v) return v;
+  }
+  return n.status.toLowerCase() === "closed" ? undefined : "pending";
+}
+
 export function buildDagContext(
   graph: WorkGraph | undefined,
   binding: SessionBinding | undefined,
@@ -86,18 +97,12 @@ export function buildDagContext(
     if (!other) continue;
     if (e.kind === "blocks" && e.to === node.key) out.blockedBy.push(link(other, "task"));
     else if (e.kind === "blocks" && e.from === node.key) out.unblocks.push(link(other, "task"));
-    else if ((e.kind === "judges" || e.kind === "spawned") && e.from === node.key) {
+    else if (
+      (e.kind === "judges" && e.to === node.key) ||
+      (e.kind === "spawned" && e.from === node.key)
+    ) {
       const l = link(other, "delegate");
-      const tally = other.checksTally;
-      const verdict = tally
-        ? tally.refuted
-          ? "refuted"
-          : tally.refused
-            ? "refused"
-            : tally.pending
-              ? "pending"
-              : "confirmed"
-        : undefined;
+      const verdict = delegateVerdict(other);
       out.delegates.push(verdict ? { ...l, verdict } : l);
     }
   }

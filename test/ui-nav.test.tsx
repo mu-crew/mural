@@ -1,6 +1,6 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it } from "vitest";
-import { routeToState, stateToRoute } from "../src/client/App";
+import { enrichThread, routeToState, stateToRoute } from "../src/client/App";
 import { TopBar } from "../src/client/components/TopBar";
 import {
   formatElapsed,
@@ -145,5 +145,35 @@ describe("runningTool pill", () => {
   it("formats elapsed", () => {
     expect(formatElapsed(900)).toBe("0s");
     expect(formatElapsed(14_000)).toBe("14s");
+  });
+});
+
+describe("deep-linked thread enrichment", () => {
+  const agent = {
+    id: "mu:ws/w1",
+    sessionKey: "pi:s1",
+    name: "w1",
+    source: "mu",
+    harness: "pi",
+    state: "permission",
+    workstream: "ws",
+    taskKey: "ws/t1",
+    jumpTarget: "jt",
+    updatedAt: "t",
+  } as never;
+  it("binds a bare #/thread route from the snapshot and is stable afterwards", () => {
+    const bare = routeToState(parseRoute("#/thread/pi%3As1")).detail;
+    if (bare?.kind !== "thread") throw new Error("expected thread");
+    expect(enrichThread(bare, [], [])).toBe(bare);
+    const d = enrichThread(bare, [agent], []);
+    expect(d).toMatchObject({
+      binding: { sessionKey: "pi:s1", taskKey: "ws/t1", active: true },
+      target: { kind: "mu", workstream: "ws", agent: "w1" },
+      jumpTarget: "jt",
+      blocked: true,
+      workstream: "ws",
+      current: "t1",
+    });
+    expect(enrichThread(d, [agent], [])).toBe(d);
   });
 });

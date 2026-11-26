@@ -62,3 +62,14 @@ export function assetSrc(src: string | undefined): string | undefined {
   if (/^[a-z][a-z0-9+.-]*:/i.test(src) && !/^file:/i.test(src)) return undefined; // javascript:, etc.
   return `/api/assets?path=${encodeURIComponent(src.replace(/^file:\/\//i, ""))}`;
 }
+
+/** Which overlay a bare Escape closes inside a thread (innermost first); null = let App handle it. */
+export function escapeOverlay(o: {
+  menuOpen: boolean;
+  drawerOpen: boolean;
+  tab: string;
+}): "menu" | "diff" | "drawer" | null {
+  if (o.menuOpen) return "menu";
+  if (o.drawerOpen) return o.tab === "diff" ? "diff" : "drawer";
+  return null;
+}

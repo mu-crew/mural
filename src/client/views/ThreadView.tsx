@@ -30,7 +30,7 @@ import { useLiveSession } from "../hooks/useLiveSession";
 import { useComments } from "../lib/comments";
 import { buildDagContext, buildTaskRefMap, splitKey } from "../lib/dag-context";
 import { isTypingTarget } from "../lib/nav";
-import { defaultLeaf, imageSrc, pathTo, turnMatches } from "../lib/thread";
+import { defaultLeaf, escapeOverlay, imageSrc, pathTo, turnMatches } from "../lib/thread";
 import type { ThreadActionContext } from "../lib/thread-actions";
 import { useJson } from "../lib/useJson";
 import {
@@ -355,7 +355,7 @@ function ThreadBody({
   const workstream = parsedTask?.workstream ?? crumbs?.workstream ?? null;
 
   const graphRes = useJson<WorkGraph>(
-    parsedTask ? `/api/graphs/${encodeURIComponent(parsedTask.workstream)}` : null,
+    parsedTask ? `/api/graphs/${encodeURIComponent(parsedTask.workstream)}?closed=1` : null,
   );
   const graph = graphRes.state === "ok" ? graphRes.data : undefined;
   const dag = useMemo(() => buildDagContext(graph, binding), [graph, binding]);
@@ -485,15 +485,18 @@ function ThreadBody({
   };
 
   const diffAvailable = !!pill && pill.files > 0;
-  // Re-registered each render so the handler sees current state. Child effects run before
-  // App's, so Esc closes the drawer before App would close the thread.
+  // Re-registered each render so the handler sees current state. Capture phase, so Esc
+  // closes only the open overlay before App's (bubble) handler can close the thread.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (isTypingTarget(e.target) || e.metaKey || e.ctrlKey || e.altKey) return;
-      if (e.key === "Escape" && drawerOpen) {
-        e.stopImmediatePropagation();
-        if (tab === "diff") setTab(loadDrawerTab());
-        else setDrawerOpen(false);
+      if (e.key === "Escape") {
+        // The actions menu closes itself (its own capture listener); never also close the drawer.
+        const menuOpen = !!document.querySelector("[data-thread-actions] [role=menu]");
+        const which = escapeOverlay({ menuOpen, drawerOpen, tab });
+        if (which === "diff") setTab(loadDrawerTab());
+        else if (which === "drawer") setDrawerOpen(false);
+        if (which && which !== "menu") e.stopImmediatePropagation();
       } else if (e.key === "/") {
         e.preventDefault();
         search.current?.focus();
@@ -517,8 +520,8 @@ function ThreadBody({
         setAllRuns(!anyOpen);
       }
     };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
   });
 
   const actionContext = (a: ThreadAnchor, item: ThreadActionContext["item"]) => (
