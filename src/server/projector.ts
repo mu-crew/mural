@@ -181,7 +181,9 @@ const serverName = (s: TmuxServer | string | null | undefined): string =>
       ? s
       : s.kind === "default"
         ? "default"
-        : `${s.kind}:${s.value}`;
+        : s.kind === "rex"
+          ? "rex"
+          : `${s.kind}:${s.value}`;
 
 type MuPane = MuOverview["panes"][string];
 
@@ -220,25 +222,45 @@ function placementOf(pane: PaneView | undefined, muHost: string | null): AgentPl
   return { placement: "local", transport: "none", hostKind: "local" };
 }
 
+type PaneTelemetryExt = {
+  cwd?: string | null;
+  resume_cwd?: string | null;
+  model?: string | null;
+  provider?: string | null;
+  effort?: string | null;
+  context_pct?: number | null;
+  context_tokens?: number | null;
+  context_window?: number | null;
+  usage?: {
+    cache_read?: number;
+    cache_write?: number;
+    cost_total?: number;
+  } | null;
+};
+
+const paneTitleOf = (p: PaneView | undefined): string | null =>
+  p?.pane_title ?? (p as { pi_session?: string | null } | undefined)?.pi_session ?? null;
+
 /** Telemetry straight from a murmur pane (no extra reads); undefined when nothing is known. */
 export function telemetryOf(
   pane: PaneView | undefined,
   cwd: string | null | undefined,
 ): AgentTelemetry | undefined {
   const t: AgentTelemetry = {};
-  const c = cwd ?? (pane as { cwd?: string | null } | undefined)?.cwd;
+  const ext = pane as (PaneView & PaneTelemetryExt) | undefined;
+  const c = cwd ?? ext?.cwd ?? ext?.resume_cwd;
   if (c) t.cwd = c;
-  if (pane) {
-    if (pane.model) t.model = pane.model;
-    if (pane.provider) t.provider = pane.provider;
-    if (pane.effort) t.effort = pane.effort;
-    if (pane.context_pct != null) t.contextPct = pane.context_pct;
-    if (pane.context_tokens != null) t.contextTokens = pane.context_tokens;
-    if (pane.context_window != null) t.contextWindow = pane.context_window;
-    if (pane.usage) {
-      t.cacheRead = pane.usage.cache_read;
-      t.cacheWrite = pane.usage.cache_write;
-      t.costTotal = pane.usage.cost_total;
+  if (ext) {
+    if (ext.model) t.model = ext.model;
+    if (ext.provider) t.provider = ext.provider;
+    if (ext.effort) t.effort = ext.effort;
+    if (ext.context_pct != null) t.contextPct = ext.context_pct;
+    if (ext.context_tokens != null) t.contextTokens = ext.context_tokens;
+    if (ext.context_window != null) t.contextWindow = ext.context_window;
+    if (ext.usage) {
+      if (ext.usage.cache_read != null) t.cacheRead = ext.usage.cache_read;
+      if (ext.usage.cache_write != null) t.cacheWrite = ext.usage.cache_write;
+      if (ext.usage.cost_total != null) t.costTotal = ext.usage.cost_total;
     }
   }
   return Object.keys(t).length ? t : undefined;
@@ -437,7 +459,7 @@ export function createProjector(o: ProjectorOptions): Projector {
 
   async function compute(): Promise<Computed> {
     const muRes = await o.mu.readOverview();
-    const mm = o.murmur.readStatus();
+    const mm = await o.murmur.readStatus();
     const ov = muRes.data;
     const panes = mm.status?.panes ?? [];
     const generatedAt = new Date(now()).toISOString();
@@ -467,7 +489,7 @@ export function createProjector(o: ProjectorOptions): Projector {
       const paneId = pane?.pane ?? mu?.paneId;
       if (!paneId) return;
       const server = pane ? serverName(pane.server) : (mu?.paneIdentity ?? "default");
-      const sessionId = pane?.pi_session ?? "";
+      const sessionId = paneTitleOf(pane) ?? "";
       const hostId = pane?.host_id ?? "local";
       const remote = Boolean((pane && !pane.local) || mu?.host || pane?.runs_on);
       // Optional OSC 7577 fields on the murmur pane (absent on older murmur).
@@ -570,7 +592,7 @@ export function createProjector(o: ProjectorOptions): Projector {
       const tel = telemetryOf(p, null);
       const a: AgentSummary = {
         id: `murmur:${jt}`,
-        name: p.agent_name ?? p.pi_session ?? p.window_name ?? p.pane,
+        name: p.agent_name ?? paneTitleOf(p) ?? p.window_name ?? p.pane,
         source: "murmur",
         harness,
         state: rs === "running" ? "working" : rs,

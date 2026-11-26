@@ -10,7 +10,7 @@ const mk = (o: Record<string, unknown> = {}) => {
   const deps = {
     openStore: vi.fn(() => store),
     loadIdentity: vi.fn(() => identity),
-    status: vi.fn(() => ({ counts: {}, panes: [pane], peers: [] })),
+    localStatus: vi.fn(async () => ({ counts: {}, panes: [pane], peers: [] })),
     glance: vi.fn(() => "\u001b[1mhi\u001b[0m"),
     runCollect: vi.fn(async () => {}),
     StoreTooNewError: TooNew,
@@ -21,49 +21,56 @@ const mk = (o: Record<string, unknown> = {}) => {
 };
 
 describe("murmur adapter", () => {
-  it("reads status read-only and opens the store once", () => {
+  it("reads status read-only and opens the store once", async () => {
     const { a, deps } = mk();
-    expect(a.readStatus().health.status).toBe("ok");
-    const r = a.readStatus();
+    expect((await a.readStatus()).health.status).toBe("ok");
+    const r = await a.readStatus();
     expect(r.status?.panes).toHaveLength(1);
     expect(deps.openStore).toHaveBeenCalledTimes(1);
     expect(deps.openStore).toHaveBeenCalledWith({ readonly: true });
   });
 
-  it("null identity -> not_initialized", () => {
+  it("null identity -> not_initialized", async () => {
     const { a } = mk({ loadIdentity: () => null });
-    expect(a.readStatus()).toMatchObject({ health: { status: "not_initialized" }, status: null });
+    expect(await a.readStatus()).toMatchObject({
+      health: { status: "not_initialized" },
+      status: null,
+    });
   });
 
-  it("missing store -> not_initialized", () => {
+  it("missing store -> not_initialized", async () => {
     const { a } = mk({
       openStore: () => {
         throw Object.assign(new Error("nope"), { code: "ENOENT" });
       },
     });
-    expect(a.readStatus().health.status).toBe("not_initialized");
+    expect((await a.readStatus()).health.status).toBe("not_initialized");
   });
 
-  it("StoreTooNewError -> version_mismatch", () => {
+  it("StoreTooNewError -> version_mismatch", async () => {
     const { a } = mk({
       openStore: () => {
         throw new TooNew("too new");
       },
     });
-    expect(a.readStatus().health).toEqual({ status: "version_mismatch", message: "too new" });
+    expect((await a.readStatus()).health).toEqual({
+      status: "version_mismatch",
+      message: "too new",
+    });
   });
 
-  it("other errors -> io_error", () => {
+  it("other errors -> io_error", async () => {
     const { a } = mk({
-      status: () => {
+      localStatus: async () => {
         throw new Error("boom");
       },
     });
-    expect(a.readStatus().health).toEqual({ status: "io_error", message: "boom" });
+    expect((await a.readStatus()).health).toEqual({ status: "io_error", message: "boom" });
   });
 
-  it("glance preserves SGR color codes and returns null for unknown pane", () => {
+  it("glance preserves SGR color codes and returns null for unknown pane", async () => {
     const { a } = mk();
+    await a.readStatus();
     expect(a.readGlance("%1")).toBe("\u001b[1mhi\u001b[0m");
     expect(a.readGlance("%9")).toBeNull();
     expect(stripAnsi("\u001b[38;2;1;2;3mx\u001b[0m")).toBe("x");
@@ -71,7 +78,7 @@ describe("murmur adapter", () => {
 
   it("collect is floored at 15s and only when active", async () => {
     const { a, deps, tick } = mk();
-    a.readStatus();
+    await a.readStatus();
     expect(await a.maybeCollect(false)).toBeNull();
     expect(deps.runCollect).not.toHaveBeenCalled();
     await a.maybeCollect(true);
@@ -89,14 +96,14 @@ describe("murmur adapter", () => {
         throw new Error("boom");
       }),
     });
-    a.readStatus();
+    await a.readStatus();
     expect(await a.maybeCollect(true)).toBeNull();
     expect(a.health()).toMatchObject({ status: "io_error", message: "boom" });
   });
 
-  it("close closes the store", () => {
+  it("close closes the store", async () => {
     const { a, store } = mk();
-    a.readStatus();
+    await a.readStatus();
     a.close();
     expect(store.close).toHaveBeenCalled();
   });

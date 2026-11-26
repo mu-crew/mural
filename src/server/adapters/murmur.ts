@@ -12,7 +12,7 @@ type Store = ReturnType<typeof sdk.openStore>;
 export interface MurmurDeps {
   openStore: (options: { readonly: boolean }) => Store;
   loadIdentity: typeof sdk.loadIdentity;
-  status: typeof sdk.status;
+  localStatus: typeof sdk.localStatus;
   glance: typeof sdk.glance;
   /** Runs one collection pass out of process; default `murmur collect --quiet --floored`. */
   runCollect: () => Promise<void>;
@@ -21,7 +21,9 @@ export interface MurmurDeps {
 }
 
 export interface MurmurAdapter {
-  readStatus(): { health: AdapterHealth; status: sdk.Status | null };
+  readStatus():
+    | Promise<{ health: AdapterHealth; status: sdk.Status | null }>
+    | { health: AdapterHealth; status: sdk.Status | null };
   readGlance(target: string, lines?: number): string | null;
   /** Resolves true when a collect ran, null when skipped (inactive, floored, or in flight). */
   maybeCollect(active?: boolean): Promise<true | null>;
@@ -32,7 +34,7 @@ export interface MurmurAdapter {
 const defaults: MurmurDeps = {
   openStore: (o) => sdk.openStore(o),
   loadIdentity: sdk.loadIdentity,
-  status: sdk.status,
+  localStatus: sdk.localStatus,
   glance: sdk.glance,
   runCollect: () =>
     new Promise<void>((resolve, reject) => {
@@ -51,6 +53,7 @@ export const stripAnsi = (s: string): string => s.replace(ANSI_SGR, "");
 export function createMurmurAdapter(overrides: Partial<MurmurDeps> = {}): MurmurAdapter {
   const d: MurmurDeps = { ...defaults, ...overrides };
   let store: Store | null = null;
+  let lastStatus: sdk.Status | null = null;
   let lastHealth: AdapterHealth = { status: "ok" };
   let lastCollectAt = Number.NEGATIVE_INFINITY;
   let collecting: Promise<void> | null = null;
@@ -79,7 +82,7 @@ export function createMurmurAdapter(overrides: Partial<MurmurDeps> = {}): Murmur
     }
   }
 
-  function readStatus() {
+  async function readStatus() {
     try {
       const identity = d.loadIdentity();
       if (!identity) {
@@ -87,11 +90,16 @@ export function createMurmurAdapter(overrides: Partial<MurmurDeps> = {}): Murmur
           status: "not_initialized",
           message: "no murmur identity; run `murmur init`",
         };
+        lastStatus = null;
         return { health: lastHealth, status: null };
       }
       const s = ensureStore();
-      if (!s) return { health: lastHealth, status: null };
-      const status = d.status(s, identity, d.now());
+      if (!s) {
+        lastStatus = null;
+        return { health: lastHealth, status: null };
+      }
+      const status = await d.localStatus(s, identity, d.now());
+      lastStatus = status;
       lastHealth = { status: "ok" };
       return { health: lastHealth, status };
     } catch (e) {
@@ -103,7 +111,7 @@ export function createMurmurAdapter(overrides: Partial<MurmurDeps> = {}): Murmur
   return {
     readStatus,
     readGlance(target, lines) {
-      const { status } = readStatus();
+      const status = lastStatus;
       const s = store;
       if (!status || !s) return null;
       const pane = status.panes.find((p) => p.pane === target);
