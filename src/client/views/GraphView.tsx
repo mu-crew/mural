@@ -8,7 +8,7 @@ import {
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { WorkGraph, WorkNode, WorkstreamSummary } from "../../shared/types";
+import type { AgentSummary, WorkGraph, WorkNode, WorkstreamSummary } from "../../shared/types";
 import { WorkNodeCard, type WorkNodeData } from "../components/WorkNodeCard";
 import { cardCenter, layoutGraph, searchNodes } from "../lib/graph-layout";
 import { graphState } from "../lib/history";
@@ -16,6 +16,10 @@ import { isTypingTarget } from "../lib/nav";
 
 export interface GraphViewProps {
   workstreams: WorkstreamSummary[];
+  /** Live agents; their `runningTool` is overlaid on bound nodes between graph refetches. */
+  agents?: AgentSummary[];
+  /** Fired when the user picks another workstream in the selector. */
+  onWorkstreamChange?: (workstream: string) => void;
   /** Initial workstream; defaults to the first. */
   workstream?: string;
   onSelect?: (node: WorkNode) => void;
@@ -32,6 +36,23 @@ async function defaultFetch(ws: string, closed: boolean): Promise<WorkGraph> {
   const r = await fetch(`/api/graphs/${encodeURIComponent(ws)}?closed=${closed ? "1" : "0"}`);
   if (!r.ok) throw new Error(`graph ${r.status}`);
   return r.json();
+}
+
+/** Overlay each live agent's `runningTool` onto the node its session is bound to. */
+export function overlayRunningTools(graph: WorkGraph, agents: AgentSummary[]): WorkGraph {
+  if (!agents.length) return graph;
+  const live = new Map(agents.map((a) => [a.sessionKey ?? a.id, a]));
+  let changed = false;
+  const nodes = graph.nodes.map((n) => {
+    const b = n.sessionBindings.find((x) => x.active);
+    const agent = b && live.get(b.sessionKey);
+    if (!agent) return n;
+    if (JSON.stringify(agent.runningTool) === JSON.stringify(n.runningTool)) return n;
+    changed = true;
+    const { runningTool: _drop, ...rest } = n;
+    return agent.runningTool ? { ...rest, runningTool: agent.runningTool } : rest;
+  });
+  return changed ? { ...graph, nodes } : graph;
 }
 
 /** Pure projection of a graph + selection + search into React Flow nodes/edges. */
@@ -98,7 +119,7 @@ export function resolveWorkstream(current: string, workstreams: WorkstreamSummar
 }
 
 function Canvas(props: GraphViewProps) {
-  const { workstreams, onSelect, onOpen, onBranch, keysEnabled = true } = props;
+  const { workstreams, agents, onSelect, onOpen, onBranch, keysEnabled = true } = props;
   const fetchRef = useRef(props.fetchGraph ?? defaultFetch);
   fetchRef.current = props.fetchGraph ?? defaultFetch;
   const [ws, setWs] = useState(props.workstream ?? workstreams[0]?.name ?? "");
@@ -156,8 +177,9 @@ function Canvas(props: GraphViewProps) {
   }, [ws, showClosed, latestSeq]);
 
   const flow = useMemo(
-    () => (graph ? buildFlow(graph, query, selected, onBranch) : null),
-    [graph, query, selected, onBranch],
+    () =>
+      graph ? buildFlow(overlayRunningTools(graph, agents ?? []), query, selected, onBranch) : null,
+    [graph, agents, query, selected, onBranch],
   );
   const matches = flow?.matches ?? null;
 
@@ -223,7 +245,10 @@ function Canvas(props: GraphViewProps) {
         <select
           aria-label="Workstream"
           value={ws}
-          onChange={(e) => setWs(e.target.value)}
+          onChange={(e) => {
+            setWs(e.target.value);
+            props.onWorkstreamChange?.(e.target.value);
+          }}
           className="rounded border border-zinc-700 bg-zinc-900 px-1.5 py-0.5"
         >
           {workstreams.map((w) => (

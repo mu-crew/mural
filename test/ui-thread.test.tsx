@@ -12,6 +12,7 @@ import {
   TaskPanelBody,
   ThreadActionsMenu,
   ThreadDrawer,
+  verdictGlyph,
 } from "../src/client/components/ThreadDrawer";
 import { WorkRunCard } from "../src/client/components/WorkRunCard";
 import { WorktreeDiffBody } from "../src/client/components/WorktreeDiffPanel";
@@ -25,7 +26,7 @@ import {
 } from "../src/client/lib/dag-context";
 import { collapseContext, parseUnified, segments, toSplit, wordDiff } from "../src/client/lib/diff";
 import { highlight } from "../src/client/lib/highlight";
-import { assetSrc, imageSrc, pathTo, turnMatches } from "../src/client/lib/thread";
+import { assetSrc, escapeOverlay, imageSrc, pathTo, turnMatches } from "../src/client/lib/thread";
 import {
   bucketOf,
   buildOutline,
@@ -562,10 +563,7 @@ const graph: WorkGraph = {
     wnode("down4"),
     wnode("grand"),
     wnode("sib"),
-    wnode("chk", {
-      kind: "delegate",
-      checksTally: { confirmed: 0, refuted: 1, pending: 0, refused: 0 },
-    }),
+    wnode("chk", { kind: "delegate", status: "CLOSED", substate: "Refuted" }),
   ],
   edges: [
     { from: "w/up", to: "w/t1", kind: "blocks" },
@@ -575,7 +573,7 @@ const graph: WorkGraph = {
     { from: "w/t1", to: "w/down3", kind: "blocks" },
     { from: "w/t1", to: "w/down4", kind: "blocks" },
     { from: "w/down1", to: "w/grand", kind: "blocks" },
-    { from: "w/t1", to: "w/chk", kind: "judges" },
+    { from: "w/chk", to: "w/t1", kind: "judges" },
   ],
 };
 const taskBinding = bindingFor("pi:s1");
@@ -588,6 +586,38 @@ describe("DAG context strip", () => {
     expect(ctx.unblocks.map((l) => l.label)).toEqual(["down1", "down2", "down3", "down4"]);
     expect(ctx.delegates[0]).toMatchObject({ label: "chk", verdict: "refuted" });
     expect(ctx.attempts.map((l) => l.sessionKey)).toEqual(["pi:old"]);
+  });
+  it("ignores judges edges where the focused task is the delegate, and spawned edges into it", () => {
+    const g: WorkGraph = {
+      ...graph,
+      edges: [
+        { from: "w/t1", to: "w/chk", kind: "judges" },
+        { from: "w/chk", to: "w/t1", kind: "spawned" },
+      ],
+    };
+    expect(buildDagContext(g, taskBinding).delegates).toEqual([]);
+    const spawned = buildDagContext(
+      { ...graph, edges: [{ from: "w/t1", to: "w/chk", kind: "spawned" }] },
+      taskBinding,
+    );
+    expect(spawned.delegates[0]).toMatchObject({ label: "chk", verdict: "refuted" });
+  });
+  it("shows a running delegate as pending", () => {
+    const g: WorkGraph = {
+      ...graph,
+      nodes: graph.nodes.map((n) => (n.id === "chk" ? { ...n, status: "OPEN", substate: "" } : n)),
+    };
+    expect(buildDagContext(g, taskBinding).delegates[0]?.verdict).toBe("pending");
+  });
+  it("normalizes verdict case for the glyph and picks Esc overlays innermost-first", () => {
+    expect(verdictGlyph("Refuted")).toBe("✗");
+    expect(verdictGlyph("CONFIRMED")).toBe("✓");
+    expect(verdictGlyph("Refused")).toBe("∅");
+    expect(verdictGlyph("weird")).toBe("…");
+    expect(escapeOverlay({ menuOpen: true, drawerOpen: true, tab: "outline" })).toBe("menu");
+    expect(escapeOverlay({ menuOpen: false, drawerOpen: true, tab: "diff" })).toBe("diff");
+    expect(escapeOverlay({ menuOpen: false, drawerOpen: true, tab: "task" })).toBe("drawer");
+    expect(escapeOverlay({ menuOpen: false, drawerOpen: false, tab: "task" })).toBeNull();
   });
   it("degrades to just the task pill without a graph and renders nothing without a task", () => {
     const ctx = buildDagContext(undefined, taskBinding);

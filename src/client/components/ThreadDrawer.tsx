@@ -1,4 +1,4 @@
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import type { TaskDetail, WorkGraph } from "../../shared/types";
 import { buildLineage, type LineageNode, splitKey } from "../lib/dag-context";
 import { THREAD_ACTIONS, type ThreadActionContext } from "../lib/thread-actions";
@@ -74,6 +74,8 @@ export function OutlinePanel({
 
 const VERDICT = { confirmed: "✓", refuted: "✗", refused: "∅" } as Record<string, string>;
 
+export const verdictGlyph = (verdict: string): string => VERDICT[verdict.toLowerCase()] ?? "…";
+
 export function TaskPanelBody({
   detail,
   onOpenTask,
@@ -108,7 +110,7 @@ export function TaskPanelBody({
           {detail.verdicts.map((v) => (
             <li key={`${v.delegate}-${v.summary}`}>
               <span className="font-medium">
-                {VERDICT[v.verdict] ?? "…"} {v.delegate}
+                {verdictGlyph(v.verdict)} {v.delegate}
               </span>{" "}
               <span className="line-clamp-4 text-zinc-400">{v.summary}</span>
             </li>
@@ -366,6 +368,17 @@ export function ThreadActionsMenu({
   defaultOpen?: boolean;
 }) {
   const [open, setOpen] = useState(defaultOpen);
+  // Capture phase: Esc closes only the menu, before ThreadView/App handlers see it.
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      e.stopImmediatePropagation();
+      setOpen(false);
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [open]);
   return (
     <div className="relative" data-thread-actions>
       <button
