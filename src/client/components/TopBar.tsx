@@ -1,6 +1,6 @@
 import type { AdapterHealth } from "../../shared/types";
 
-export type View = "next" | "agents" | "graph";
+export type View = "next" | "agents" | "graph" | "goal";
 
 export function healthTone(mu: AdapterHealth, murmur: AdapterHealth | undefined): string {
   const all = [mu, murmur].filter((h): h is AdapterHealth => !!h);
@@ -52,14 +52,15 @@ export function TopBar({
       {glyph}
     </button>
   );
-  const tab = (v: View, label: string, n: number) => (
+  const tab = (v: View, label: string, n?: number) => (
     <button
       type="button"
       onClick={() => onView(v)}
       aria-current={view === v ? "page" : undefined}
       className={`px-3 py-1 text-sm ${view === v ? "border-b-2 border-blue-400 text-white" : "text-zinc-400"}`}
     >
-      {label} ({n})
+      {label}
+      {n !== undefined && ` (${n})`}
     </button>
   );
   const detail = health
@@ -75,6 +76,7 @@ export function TopBar({
         {tab("next", "Next", nextCount)}
         {tab("agents", "Agents", agentsCount)}
         {tab("graph", "Graph", graphCount)}
+        {tab("goal", "Goal")}
       </nav>
       <div className="ml-auto flex items-center gap-3">
         {reconnecting && (

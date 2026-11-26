@@ -4,6 +4,8 @@ import { fuzzyScore } from "./fuzzy";
 
 export const CARD_W = 260;
 export const CARD_H = 96;
+const DEFAULT_CARD_W = CARD_W;
+const DEFAULT_CARD_H = CARD_H;
 export const NODESEP = 40;
 export const RANKSEP = 70;
 export const GAP = 60;
@@ -27,7 +29,22 @@ export interface GraphLayout {
 }
 
 /** Spike 2: dagre TB per connected component, shelf-packed, umbrella edges dropped. */
-export function layoutGraph(graph: Pick<WorkGraph, "nodes" | "edges">): GraphLayout {
+export interface LayoutOpts {
+  cardW?: number;
+  cardH?: number;
+  nodesep?: number;
+  ranksep?: number;
+  /** Fan-in/out at which a node becomes an umbrella (default `UMBRELLA_FAN`). */
+  umbrellaFan?: number;
+}
+
+export function layoutGraph(
+  graph: Pick<WorkGraph, "nodes" | "edges">,
+  opts: LayoutOpts = {},
+): GraphLayout {
+  const CARD_W = opts.cardW ?? DEFAULT_CARD_W;
+  const CARD_H = opts.cardH ?? DEFAULT_CARD_H;
+  const fan = opts.umbrellaFan ?? UMBRELLA_FAN;
   const keys = new Set(graph.nodes.map((n) => n.key));
   const blocks = graph.edges.filter(
     (e) => e.kind === "blocks" && keys.has(e.from) && keys.has(e.to),
@@ -42,7 +59,7 @@ export function layoutGraph(graph: Pick<WorkGraph, "nodes" | "edges">): GraphLay
   for (const k of keys) {
     const i = fanIn.get(k) ?? 0;
     const o = fanOut.get(k) ?? 0;
-    if (i >= UMBRELLA_FAN || o >= UMBRELLA_FAN) umbrella.set(k, { blockedBy: i, blocks: o });
+    if (i >= fan || o >= fan) umbrella.set(k, { blockedBy: i, blocks: o });
   }
   const isUmb = (e: WorkEdge) => umbrella.has(e.from) || umbrella.has(e.to);
   const layoutEdges = blocks.filter((e) => !isUmb(e));
@@ -73,7 +90,12 @@ export function layoutGraph(graph: Pick<WorkGraph, "nodes" | "edges">): GraphLay
   const placed: Placed[] = [];
   for (const members of comps.values()) {
     const g = new dagre.graphlib.Graph();
-    g.setGraph({ rankdir: "TB", nodesep: NODESEP, ranksep: RANKSEP, ranker: "network-simplex" });
+    g.setGraph({
+      rankdir: "TB",
+      nodesep: opts.nodesep ?? NODESEP,
+      ranksep: opts.ranksep ?? RANKSEP,
+      ranker: "network-simplex",
+    });
     g.setDefaultEdgeLabel(() => ({}));
     const set = new Set(members);
     for (const k of members) g.setNode(k, { width: CARD_W, height: CARD_H });

@@ -1,0 +1,662 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { AgentSummary, GoalData, ReturnPort, WorkNode } from "../../shared/types";
+import { FocusBar, type GoalPick } from "../components/FocusBar";
+import { TopologyStrip } from "../components/TopologyStrip";
+import {
+  CheckChip,
+  type CheckVerdict,
+  ForkMark,
+  GLYPH,
+  harnessMark,
+  ReturnPortMark,
+  stateTone,
+  TaskMark,
+  WaveMark,
+} from "../components/Vocab";
+import {
+  BUCKET_LABEL,
+  buildOutline,
+  buildStrip,
+  isFailure,
+  pageRows,
+  type RosterBucket,
+  type RosterRow,
+  type RosterSort,
+  rosterRows,
+  waveSummary,
+} from "../lib/goal-layout";
+import { isTypingTarget } from "../lib/nav";
+import { useJson } from "../lib/useJson";
+import { ThreadView } from "./ThreadView";
+
+export const ROW_H = 28;
+const VIEW_H = 360;
+const OVERSCAN = 6;
+export const ROSTER_PAGE = 25;
+const BUCKETS = Object.keys(BUCKET_LABEL) as RosterBucket[];
+
+export interface Peek {
+  sessionKey: string;
+  turn?: string | undefined;
+}
+
+export interface GoalViewProps {
+  workstream: string;
+  id: string;
+  selected?: string | undefined;
+  /** Preloaded goal (otherwise fetched from `GET /api/goals/:ws/:id`). */
+  data?: GoalData;
+  candidates?: GoalPick[];
+  agents?: AgentSummary[];
+  keysEnabled?: boolean;
+  onSelect?: (key: string) => void;
+  onPick?: (workstream: string, id: string) => void;
+  onOpenTask?: (taskKey: string) => void;
+  onOpenSession?: (sessionKey: string, turn?: string) => void;
+}
+
+/** Thread to peek at for a task: active binding first, then any binding, then a live owner. */
+export function peekFor(node: WorkNode | undefined, data: GoalData): string | undefined {
+  if (!node) return undefined;
+  const b = node.sessionBindings.find((x) => x.active) ?? node.sessionBindings[0];
+  return b?.sessionKey ?? data.liveOwners[node.key]?.sessionKey;
+}
+
+const CHECK_OF: Record<RosterBucket, CheckVerdict | null> = {
+  refuted: "refuted",
+  refused: "refused",
+  failed: "refused",
+  pending: "pending",
+  confirmed: "confirmed",
+  pruned: null,
+};
+
+function ReceiptBadge({ r }: { r: ReturnPort["receipt"] }) {
+  return (
+    <span
+      data-receipt
+      title={`${r.source} · ${r.precision} · ${r.durability}`}
+      className="rounded border border-zinc-700 px-1 text-[10px] text-zinc-400"
+    >
+      {r.precision} · {r.durability}
+    </span>
+  );
+}
+
+export function GoalView(props: GoalViewProps) {
+  const fetched = useJson<GoalData>(
+    props.data
+      ? null
+      : `/api/goals/${encodeURIComponent(props.workstream)}/${encodeURIComponent(props.id)}`,
+  );
+  const data = props.data ?? (fetched.state === "ok" ? fetched.data : null);
+  if (data) return <GoalBody {...props} data={data} />;
+  return fetched.state === "error" ? (
+    <p role="alert" className="p-4 text-sm text-red-400">
+      Could not load goal: {fetched.message}
+    </p>
+  ) : (
+    <p className="p-4 text-sm text-zinc-500">Loading goal…</p>
+  );
+}
+
+/** Goal picker shown before any Goal is pinned. */
+export function GoalPicker({
+  candidates,
+  onPick,
+}: {
+  candidates: GoalPick[];
+  onPick: (ws: string, id: string) => void;
+}) {
+  return (
+    <section data-goal-picker className="p-4 text-sm text-zinc-300">
+      <h2 className="mb-2 text-zinc-400">Pick a Goal</h2>
+      {candidates.length === 0 && <p className="text-zinc-500">No goal candidates.</p>}
+      <ul>
+        {candidates.slice(0, 50).map((c) => (
+          <li key={c.key}>
+            <button
+              type="button"
+              onClick={() => onPick(c.workstream, c.id)}
+              className="w-full rounded px-2 py-1 text-left hover:bg-zinc-800"
+            >
+              <TaskMark /> <span className="font-mono">{c.key}</span> — {c.title}{" "}
+              <span className="text-zinc-500">({c.blockers})</span>
+            </button>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+export function GoalBody({
+  workstream,
+  id,
+  selected,
+  data,
+  candidates = [],
+  agents = [],
+  keysEnabled = true,
+  onSelect,
+  onPick,
+  onOpenTask,
+  onOpenSession,
+}: GoalViewProps & { data: GoalData }) {
+  const goalKey = data.goalKey;
+  const [brushed, setBrushed] = useState<string>(selected ?? goalKey);
+  const [peek, setPeek] = useState<Peek | null>(null);
+  const [expanded, setExpanded] = useState(false);
+  const [bundle, setBundle] = useState<{ name: string; members: Set<string> } | null>(null);
+  const [filter, setFilter] = useState("");
+  const [buckets, setBuckets] = useState<Set<RosterBucket>>(new Set());
+  const [sort, setSort] = useState<RosterSort>("state");
+  const [page, setPage] = useState(0);
+  const [scrollTop, setScrollTop] = useState(0);
+  const list = useRef<HTMLDivElement>(null);
+  const filterInput = useRef<HTMLInputElement>(null);
+
+  const outline = useMemo(
+    () => buildOutline(goalKey, data.nodes, data.edges),
+    [goalKey, data.nodes, data.edges],
+  );
+  const rows = useMemo(
+    () => (bundle ? outline.rows.filter((r) => bundle.members.has(r.key)) : outline.rows),
+    [outline, bundle],
+  );
+  const strip = useMemo(
+    () => buildStrip(goalKey, data.nodes, data.edges, brushed, expanded),
+    [goalKey, data.nodes, data.edges, brushed, expanded],
+  );
+  const nodeByKey = useMemo(() => new Map(data.nodes.map((n) => [n.key, n])), [data.nodes]);
+  const waveCount = useMemo(() => {
+    const m = new Map<string, number>();
+    for (const w of data.waves)
+      for (const k of new Set(w.calls.map((c) => c.targetTaskKey ?? c.taskKey)))
+        m.set(k, (m.get(k) ?? 0) + 1);
+    return m;
+  }, [data.waves]);
+  const roster = useMemo(
+    () => rosterRows(data.waves, data.returns, { filter, buckets, sort }),
+    [data.waves, data.returns, filter, buckets, sort],
+  );
+  const pages = Math.max(1, Math.ceil(roster.length / ROSTER_PAGE));
+  const shownRoster = pageRows(roster, Math.min(page, pages - 1), ROSTER_PAGE);
+
+  const select = useCallback(
+    (key: string) => {
+      setBrushed(key);
+      onSelect?.(key);
+    },
+    [onSelect],
+  );
+  const brush = useCallback(
+    (key: string) => {
+      setBrushed(key);
+      const i = rows.findIndex((r) => r.key === key);
+      const el = list.current;
+      if (i >= 0 && el) {
+        if (i * ROW_H < el.scrollTop) el.scrollTop = i * ROW_H;
+        else if ((i + 1) * ROW_H > el.scrollTop + VIEW_H) el.scrollTop = (i + 1) * ROW_H - VIEW_H;
+        setScrollTop(el.scrollTop);
+      }
+    },
+    [rows],
+  );
+  const openRow = useCallback(
+    (key: string) => {
+      onSelect?.(key);
+      const s = peekFor(nodeByKey.get(key), data);
+      if (s) setPeek({ sessionKey: s });
+      else onOpenTask?.(key);
+    },
+    [nodeByKey, data, onSelect, onOpenTask],
+  );
+  const toGoal = useCallback(() => {
+    setBundle(null);
+    brush(goalKey);
+    if (list.current) {
+      list.current.scrollTop = 0;
+      setScrollTop(0);
+    }
+  }, [brush, goalKey]);
+
+  useEffect(() => {
+    if (!keysEnabled) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (isTypingTarget(e.target) || e.metaKey || e.ctrlKey || e.altKey) return;
+      const i = rows.findIndex((r) => r.key === brushed);
+      if (e.key === "j" || e.key === "ArrowDown") {
+        e.preventDefault();
+        const r = rows[Math.min(rows.length - 1, i + 1)];
+        if (r) brush(r.key);
+      } else if (e.key === "k" || e.key === "ArrowUp") {
+        e.preventDefault();
+        const r = rows[Math.max(0, i - 1)];
+        if (r) brush(r.key);
+      } else if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        openRow(brushed);
+      } else if (e.key === "z") setExpanded((x) => !x);
+      else if (e.key === "u" || (e.key === "g" && !peek)) toGoal();
+      else if (e.key === "/") {
+        e.preventDefault();
+        filterInput.current?.focus();
+      } else if (e.key === "Escape") {
+        if (peek) setPeek(null);
+        else setBundle(null);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [keysEnabled, rows, brushed, brush, openRow, toGoal, peek]);
+
+  const start = Math.max(0, Math.floor(scrollTop / ROW_H) - OVERSCAN);
+  const end = Math.min(rows.length, Math.ceil((scrollTop + VIEW_H) / ROW_H) + OVERSCAN);
+  const toggleBucket = (b: RosterBucket) => {
+    const n = new Set(buckets);
+    if (n.has(b)) n.delete(b);
+    else n.add(b);
+    setBuckets(n);
+    setPage(0);
+  };
+  const openReturn = (r: ReturnPort) =>
+    setPeek({ sessionKey: r.targetSessionKey, turn: r.targetEntryId });
+
+  const cone = new Set(data.nodes.map((n) => n.key));
+  const context = agents.filter(
+    (a) => a.workstream === workstream && !(a.taskKey && cone.has(a.taskKey)),
+  );
+  const unpaired = data.returns.filter((r) => !r.callId);
+
+  const rosterRow = (r: RosterRow) => {
+    const v = CHECK_OF[r.bucket];
+    return (
+      <li
+        key={`${r.wave.id}:${r.call.callId}`}
+        data-roster-row={r.call.callId}
+        data-bucket={r.bucket}
+        className="flex items-center gap-2 px-2 py-0.5 text-xs"
+      >
+        {v ? (
+          <CheckChip verdict={v} label={isFailure(r.bucket) ? BUCKET_LABEL[r.bucket] : undefined} />
+        ) : (
+          <span
+            data-bucket-label
+            className="rounded border border-zinc-700 px-1 text-[10px] text-zinc-500"
+          >
+            pruned
+          </span>
+        )}
+        <span className="font-mono text-zinc-300">{r.target}</span>
+        {r.call.model && <span className="text-zinc-500">{r.call.model}</span>}
+        <span className="ml-auto flex items-center gap-2">
+          {r.returned ? (
+            <>
+              <button
+                type="button"
+                data-return-port
+                onClick={() => openReturn(r.returned as ReturnPort)}
+                className="text-sky-300 hover:underline"
+              >
+                <ReturnPortMark
+                  receipt={`${r.returned.receipt.source} · ${r.returned.receipt.precision} · ${r.returned.receipt.durability}`}
+                />{" "}
+                returned · acceptance not recorded
+              </button>
+              <ReceiptBadge r={r.returned.receipt} />
+            </>
+          ) : (
+            <span className="text-zinc-600">return not recorded</span>
+          )}
+          {r.call.sessionKey && (
+            <button
+              type="button"
+              onClick={() => setPeek({ sessionKey: r.call.sessionKey as string })}
+              className="text-zinc-400 hover:underline"
+            >
+              {GLYPH.thread} thread
+            </button>
+          )}
+        </span>
+      </li>
+    );
+  };
+
+  return (
+    <div data-goal-view data-goal={goalKey} className="flex h-full min-h-0 flex-col">
+      <FocusBar
+        workstream={workstream}
+        id={id}
+        data={data}
+        candidates={candidates}
+        onPick={(w, i) => onPick?.(w, i)}
+        onReturn={toGoal}
+      />
+      <div className="flex min-h-0 flex-1">
+        <div className="flex min-w-0 flex-1 flex-col overflow-y-auto">
+          <TopologyStrip
+            strip={strip}
+            onBrush={brush}
+            onOpenBundle={(members, name) => setBundle({ name, members: new Set(members) })}
+            onToggleExpand={() => setExpanded((x) => !x)}
+          />
+          <section aria-label="Goal outline" data-outline className="border-b border-zinc-800">
+            <header className="flex items-center gap-2 px-3 py-1 text-[11px] text-zinc-500">
+              <span>
+                Outline · {rows.length}/{outline.rows.length} tasks
+              </span>
+              {outline.hiddenEdges > 0 && (
+                <span title="Transitively implied edges, hidden in this view only">
+                  {outline.hiddenEdges} implied edges hidden
+                </span>
+              )}
+              {bundle && (
+                <button
+                  type="button"
+                  data-bundle-filter
+                  onClick={() => setBundle(null)}
+                  className="rounded border border-zinc-600 px-1 text-zinc-300"
+                >
+                  {bundle.name} ✕
+                </button>
+              )}
+            </header>
+            <div
+              ref={list}
+              data-outline-scroll
+              onScroll={(e) => setScrollTop(e.currentTarget.scrollTop)}
+              style={{ height: Math.min(VIEW_H, Math.max(rows.length, 1) * ROW_H) }}
+              className="overflow-y-auto"
+            >
+              <ul style={{ height: rows.length * ROW_H, position: "relative" }}>
+                {rows.slice(start, end).map((r, n) => {
+                  const k = r.key;
+                  const owner = data.liveOwners[k];
+                  const t = r.node.checksTally;
+                  const b =
+                    r.node.sessionBindings.find((x) => x.active) ?? r.node.sessionBindings[0];
+                  return (
+                    <li
+                      key={k}
+                      style={{
+                        position: "absolute",
+                        top: (start + n) * ROW_H,
+                        height: ROW_H,
+                        left: 0,
+                        right: 0,
+                      }}
+                    >
+                      <button
+                        type="button"
+                        data-outline-row={k}
+                        data-depth={r.depth}
+                        aria-current={k === brushed ? "true" : undefined}
+                        onClick={() => select(k)}
+                        onDoubleClick={() => openRow(k)}
+                        className={`flex h-full w-full items-center gap-2 px-3 text-left text-xs ${
+                          k === brushed
+                            ? "bg-sky-500/10 outline outline-1 outline-sky-500/50"
+                            : "hover:bg-zinc-900"
+                        }`}
+                      >
+                        <span data-gutter className="whitespace-pre font-mono text-zinc-500">
+                          {r.gutter}
+                        </span>
+                        <span data-rail className="w-16 shrink-0 font-mono text-zinc-600">
+                          {r.rail}
+                        </span>
+                        <TaskMark />
+                        <span className="font-mono text-zinc-200">{r.node.id}</span>
+                        <span className="min-w-0 flex-1 truncate text-zinc-400">
+                          {r.node.title}
+                        </span>
+                        <span
+                          className={`rounded border px-1 text-[10px] ${stateTone(r.node.status)}`}
+                        >
+                          {r.node.status}
+                        </span>
+                        {(data.blocksDownstream[k] ?? 0) > 0 && (
+                          <span data-downstream className="text-zinc-500">
+                            {data.blocksDownstream[k]} dependants
+                          </span>
+                        )}
+                        {t && (
+                          <span className="flex gap-0.5">
+                            {t.confirmed > 0 && (
+                              <CheckChip verdict="confirmed" label={String(t.confirmed)} />
+                            )}
+                            {t.refuted > 0 && (
+                              <CheckChip verdict="refuted" label={String(t.refuted)} />
+                            )}
+                            {t.pending > 0 && (
+                              <CheckChip verdict="pending" label={String(t.pending)} />
+                            )}
+                            {t.refused > 0 && (
+                              <CheckChip verdict="refused" label={String(t.refused)} />
+                            )}
+                          </span>
+                        )}
+                        {(waveCount.get(k) ?? 0) > 0 && (
+                          <WaveMark size={waveCount.get(k) as number} />
+                        )}
+                        {b && (
+                          <span
+                            data-thread
+                            title={b.sessionKey}
+                            className="font-mono text-zinc-400"
+                          >
+                            {GLYPH.thread}
+                            {harnessMark(b.harness)}
+                          </span>
+                        )}
+                        {owner && (
+                          <span
+                            data-live-owner
+                            title={`${owner.receipt.source} · ${owner.receipt.durability}`}
+                            className="text-zinc-500"
+                          >
+                            {owner.agent} · live_only
+                          </span>
+                        )}
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
+          </section>
+
+          <section aria-label="Wave roster" data-roster className="border-b border-zinc-800 pb-2">
+            <header className="flex flex-wrap items-center gap-2 px-3 py-1 text-[11px] text-zinc-500">
+              <span>Wave Roster · {roster.length} calls</span>
+              <input
+                ref={filterInput}
+                type="search"
+                aria-label="Filter roster"
+                placeholder="/ filter"
+                value={filter}
+                onChange={(e) => {
+                  setFilter(e.target.value);
+                  setPage(0);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === "Escape") e.currentTarget.blur();
+                }}
+                className="w-32 rounded border border-zinc-700 bg-zinc-950 px-1 text-zinc-300"
+              />
+              {BUCKETS.map((b) => (
+                <button
+                  key={b}
+                  type="button"
+                  aria-pressed={buckets.has(b)}
+                  onClick={() => toggleBucket(b)}
+                  className={`rounded border px-1 ${buckets.has(b) ? "border-sky-400 text-sky-300" : "border-zinc-700"}`}
+                >
+                  {BUCKET_LABEL[b]}
+                </button>
+              ))}
+              <select
+                aria-label="Sort roster"
+                value={sort}
+                onChange={(e) => setSort(e.target.value as RosterSort)}
+                className="rounded border border-zinc-700 bg-zinc-950 px-1 text-zinc-300"
+              >
+                <option value="state">failures first</option>
+                <option value="task">task</option>
+                <option value="model">model</option>
+              </select>
+            </header>
+            {data.waves.map((w) => {
+              const s = waveSummary(w);
+              return (
+                <div
+                  key={w.id}
+                  data-wave={w.id}
+                  className="flex items-center gap-2 px-3 py-0.5 text-xs text-zinc-300"
+                >
+                  <WaveMark size={s.calls} />
+                  <span className="text-zinc-500">
+                    {s.targets} targets · {s.failures} failures · {s.tally.confirmed}✓{" "}
+                    {s.tally.refuted}✗ {s.tally.pending}…
+                    {s.tally.pruned > 0 ? ` · ${s.tally.pruned} pruned` : ""}
+                  </span>
+                  {w.callerSessionKey && w.callerTurnId ? (
+                    <button
+                      type="button"
+                      data-wave-turn
+                      title={`${w.receipt.source} · ${w.receipt.precision} · ${w.receipt.durability}`}
+                      onClick={() =>
+                        setPeek({ sessionKey: w.callerSessionKey as string, turn: w.callerTurnId })
+                      }
+                      className="ml-auto text-sky-300 hover:underline"
+                    >
+                      {GLYPH.thread} caller turn
+                    </button>
+                  ) : (
+                    <span className="ml-auto text-zinc-600">caller turn not recorded</span>
+                  )}
+                </div>
+              );
+            })}
+            <ul data-roster-list>{shownRoster.map(rosterRow)}</ul>
+            {roster.length === 0 && (
+              <p className="px-3 text-xs text-zinc-600">No delegate calls.</p>
+            )}
+            {pages > 1 && (
+              <nav
+                className="flex items-center gap-2 px-3 pt-1 text-xs text-zinc-400"
+                aria-label="Roster pages"
+              >
+                <button
+                  type="button"
+                  disabled={page === 0}
+                  onClick={() => setPage(page - 1)}
+                  className="rounded border border-zinc-700 px-1 disabled:opacity-40"
+                >
+                  Prev
+                </button>
+                <span data-page>
+                  {Math.min(page, pages - 1) + 1}/{pages}
+                </span>
+                <button
+                  type="button"
+                  disabled={page >= pages - 1}
+                  onClick={() => setPage(page + 1)}
+                  className="rounded border border-zinc-700 px-1 disabled:opacity-40"
+                >
+                  Next
+                </button>
+              </nav>
+            )}
+            {unpaired.map((r) => (
+              <div
+                key={`${r.targetSessionKey}:${r.targetEntryId}`}
+                data-return-unpaired
+                className="px-3 py-0.5 text-xs"
+              >
+                <button
+                  type="button"
+                  onClick={() => openReturn(r)}
+                  className="text-sky-300 hover:underline"
+                >
+                  <ReturnPortMark receipt={r.receipt.source} /> {r.kind} · {r.summary.slice(0, 80)}
+                </button>{" "}
+                <ReceiptBadge r={r.receipt} />
+              </div>
+            ))}
+            {data.forks.map((f) => (
+              <div key={f.childSessionKey} data-fork className="px-3 py-0.5 text-xs text-zinc-400">
+                <ForkMark origin={f.originEntryId} />{" "}
+                <button
+                  type="button"
+                  onClick={() => setPeek({ sessionKey: f.childSessionKey })}
+                  className="font-mono text-sky-300 hover:underline"
+                >
+                  {f.childSessionKey}
+                </button>{" "}
+                <ReceiptBadge r={f.receipt} />
+              </div>
+            ))}
+          </section>
+
+          <section aria-label="Context — not attributed" data-context-shelf className="px-3 py-2">
+            <h3 className="text-[11px] text-zinc-500">Context — not attributed</h3>
+            <p className="text-[11px] text-zinc-600">
+              Sessions in {workstream} with no recorded link to this goal. Never part of its
+              provenance.
+            </p>
+            <ul>
+              {context.map((a) => (
+                <li key={a.id} data-context-item={a.id} className="text-xs text-zinc-400">
+                  <button
+                    type="button"
+                    onClick={() => onOpenSession?.(a.sessionKey ?? a.id)}
+                    className="hover:underline"
+                  >
+                    {GLYPH.thread} {harnessMark(a.harness)} {a.name} · {a.state}
+                  </button>
+                </li>
+              ))}
+              {context.length === 0 && <li className="text-xs text-zinc-600">none</li>}
+            </ul>
+          </section>
+        </div>
+        {peek && (
+          <aside
+            data-peek
+            aria-label="Thread peek"
+            className="flex w-1/2 min-w-0 flex-col border-l border-zinc-800"
+          >
+            <header className="flex items-center gap-2 border-b border-zinc-800 px-2 py-1 text-xs text-zinc-400">
+              <span className="truncate font-mono">{peek.sessionKey}</span>
+              <button
+                type="button"
+                onClick={() => onOpenSession?.(peek.sessionKey, peek.turn)}
+                className="ml-auto rounded border border-zinc-700 px-1 hover:bg-zinc-800"
+              >
+                Open full
+              </button>
+              <button
+                type="button"
+                aria-label="Close peek"
+                onClick={() => setPeek(null)}
+                className="rounded border border-zinc-700 px-1 hover:bg-zinc-800"
+              >
+                ✕
+              </button>
+            </header>
+            <div className="min-h-0 flex-1">
+              <ThreadView
+                key={peek.sessionKey}
+                sessionKey={peek.sessionKey}
+                {...(peek.turn ? { turn: peek.turn } : {})}
+                onTurnChange={(t) => setPeek((p) => (p ? { ...p, turn: t } : p))}
+              />
+            </div>
+          </aside>
+        )}
+      </div>
+    </div>
+  );
+}

@@ -34,6 +34,7 @@ import {
   type TaskLinks,
   TaskLinksContext,
 } from "../components/Markdown";
+import { PromptRail } from "../components/PromptRail";
 import {
   type ActiveTab,
   type DrawerTab,
@@ -92,6 +93,9 @@ export interface ThreadViewProps {
   initialQuery?: string;
   initialLeafId?: string;
   initialBranchOpen?: boolean;
+  /** `?turn=` — prompt/turn to scroll to (restored from history, Prompt Rail, Goal links). */
+  turn?: string | undefined;
+  onTurnChange?: (turnId: string) => void;
 }
 
 const ROLE_TONE: Record<TurnNode["role"], string> = {
@@ -383,6 +387,8 @@ function ThreadBody({
   initialQuery = "",
   initialLeafId,
   initialBranchOpen,
+  turn,
+  onTurnChange,
 }: ThreadViewProps & {
   tree: ConversationTree;
   runningTool?: RunningTool | undefined;
@@ -519,6 +525,12 @@ function ThreadBody({
     setUnseen(0);
   }, [sessionKey, picked, tree.capability]);
 
+  // Scroll to `?turn=` (after the land-at-latest effect above, so it wins on mount).
+  // biome-ignore lint/correctness/useExhaustiveDependencies: jump when the requested turn changes
+  useEffect(() => {
+    if (turn) jumpToTurn(turn);
+  }, [sessionKey, turn]);
+
   const worktreeTarget = target?.kind === "mu" ? target : undefined;
   const pill = useWorktreeSummary(
     worktreeTarget && { workstream: worktreeTarget.workstream, agent: worktreeTarget.agent },
@@ -563,6 +575,36 @@ function ThreadBody({
       setVisibleCount(items.length);
       requestAnimationFrame(go);
     }
+  };
+
+  function jumpToTurn(id: string) {
+    const find = () =>
+      scroller.current?.querySelector<HTMLElement>(`[data-turn="${CSS.escape(id)}"]`) ?? null;
+    const reveal = (el: HTMLElement) => {
+      stuck.current = false;
+      setAtBottom(false);
+      el.scrollIntoView({ block: "start" });
+      el.classList.add("ring-2", "ring-blue-400/60");
+      setTimeout(() => el.classList.remove("ring-2", "ring-blue-400/60"), 1200);
+    };
+    const el = find();
+    if (el) return reveal(el);
+    // Hidden by paging or folded into a collapsed work run: open it, then retry.
+    const run = items.find(
+      (i): i is WorkRun => i.kind === "work_run" && i.turns.some((t) => t.id === id),
+    );
+    if (run) setToggled((t) => ({ ...t, [run.id]: true }));
+    setVisibleCount(items.length);
+    requestAnimationFrame(() =>
+      requestAnimationFrame(() => {
+        const late = find();
+        if (late) reveal(late);
+      }),
+    );
+  }
+  const pickTurn = (id: string) => {
+    onTurnChange?.(id);
+    if (id === turn || !onTurnChange) jumpToTurn(id);
   };
 
   const diffAvailable = !!pill && pill.files > 0;
@@ -909,6 +951,14 @@ function ThreadBody({
                 onOpenDiff={() => openTab("diff")}
               />
             </div>
+            {tree.capability !== "pane_only" && (
+              <PromptRail
+                tree={tree}
+                viewLeafId={viewLeaf}
+                currentTurnId={turn}
+                onJump={pickTurn}
+              />
+            )}
             {preview && (
               <ArtifactPreview
                 target={preview}

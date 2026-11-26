@@ -7,6 +7,7 @@ import type {
   WorkNode,
 } from "../shared/types";
 import { CommandPalette, type PaletteItem } from "./components/CommandPalette";
+import { FocusBar, type GoalPick } from "./components/FocusBar";
 import { ShortcutHelp } from "./components/ShortcutHelp";
 import { TopBar, type View } from "./components/TopBar";
 import { useMuralSnapshot } from "./hooks/useMuralSnapshot";
@@ -24,7 +25,9 @@ import {
   type Route,
 } from "./lib/history";
 import { isTypingTarget } from "./lib/nav";
+import { useJson } from "./lib/useJson";
 import { AgentsView } from "./views/AgentsView";
+import { GoalPicker, GoalView } from "./views/GoalView";
 import { GraphView } from "./views/GraphView";
 import { NextView } from "./views/NextView";
 import { TaskDetailView } from "./views/TaskDetailView";
@@ -41,6 +44,7 @@ type DetailTarget =
       workstream?: string;
       current?: string;
       unblocks?: number;
+      turn?: string;
     }
   | {
       kind: "task";
@@ -159,10 +163,17 @@ function splitTaskKey(taskKey?: string): { workstream: string; id: string } | nu
 }
 
 /** Route -> App state. Thread bindings are enriched by the caller when the agent is known. */
+export interface GoalPin {
+  workstream: string;
+  id: string;
+  selected?: string;
+}
+
 export function routeToState(r: Route): {
   view: View;
   workstream?: string;
   detail: DetailTarget | null;
+  goal?: GoalPin;
 } {
   switch (r.kind) {
     case "agents":
@@ -170,7 +181,20 @@ export function routeToState(r: Route): {
     case "graph":
       return { view: "graph", ...(r.workstream ? { workstream: r.workstream } : {}), detail: null };
     case "thread":
-      return { view: "agents", detail: { kind: "thread", sessionKey: r.sessionKey } };
+      return {
+        view: "agents",
+        detail: { kind: "thread", sessionKey: r.sessionKey, ...(r.turn ? { turn: r.turn } : {}) },
+      };
+    case "goal":
+      return {
+        view: "goal",
+        detail: null,
+        goal: {
+          workstream: r.workstream,
+          id: r.id,
+          ...(r.selected ? { selected: r.selected } : {}),
+        },
+      };
     case "task":
       return { view: "graph", detail: { kind: "task", workstream: r.workstream, id: r.id } };
     default:
@@ -182,12 +206,43 @@ export function stateToRoute(
   view: View,
   workstream: string | undefined,
   detail: DetailTarget | null,
+  goal?: GoalPin | null,
 ): Route {
-  if (detail?.kind === "thread") return { kind: "thread", sessionKey: detail.sessionKey };
+  if (detail?.kind === "thread")
+    return {
+      kind: "thread",
+      sessionKey: detail.sessionKey,
+      ...(detail.turn ? { turn: detail.turn } : {}),
+    };
   if (detail?.kind === "task")
     return { kind: "task", workstream: detail.workstream, id: detail.id };
+  if (view === "goal" && goal)
+    return {
+      kind: "goal",
+      workstream: goal.workstream,
+      id: goal.id,
+      ...(goal.selected ? { selected: goal.selected } : {}),
+    };
   if (view === "graph") return workstream ? { kind: "graph", workstream } : { kind: "graph" };
-  return { kind: view };
+  return view === "goal" ? { kind: "next" } : { kind: view };
+}
+
+const GOAL_KEY = "mural.goal";
+function loadGoal(): GoalPin | null {
+  try {
+    const raw = window.localStorage.getItem(GOAL_KEY);
+    const p = raw ? (JSON.parse(raw) as Partial<GoalPin>) : null;
+    return p?.workstream && p.id ? { workstream: p.workstream, id: p.id } : null;
+  } catch {
+    return null;
+  }
+}
+function saveGoal(g: GoalPin) {
+  try {
+    window.localStorage.setItem(GOAL_KEY, JSON.stringify({ workstream: g.workstream, id: g.id }));
+  } catch {
+    // storage unavailable
+  }
 }
 
 export function App() {
@@ -196,7 +251,13 @@ export function App() {
   const [view, setView] = useState<View>(initial.view);
   const [activeWorkstream, setActiveWorkstream] = useState<string | undefined>(initial.workstream);
   const [detail, setDetail] = useState<DetailTarget | null>(initial.detail);
-  const route = formatRoute(stateToRoute(view, activeWorkstream, detail));
+  const [goal, setGoal] = useState<GoalPin | null>(() => initial.goal ?? loadGoal());
+  const route = formatRoute(stateToRoute(view, activeWorkstream, detail, goal));
+  const goalPicks = useJson<GoalPick[]>("/api/goals");
+  const candidates = goalPicks.state === "ok" ? goalPicks.data : [];
+  useEffect(() => {
+    if (goal) saveGoal(goal);
+  }, [goal]);
   const nav = useRef<NavHistory>(createHistory(route));
   const [, bump] = useState(0);
 
@@ -248,7 +309,7 @@ export function App() {
     (
       sessionKey: string,
       given?: SessionBinding,
-      extra?: { workstream?: string; current?: string },
+      extra?: { workstream?: string; current?: string; turn?: string },
     ) => {
       const agent = findAgent(sessionKey);
       const target = agent ? actionTargetForAgent(agent) : undefined;
@@ -266,6 +327,7 @@ export function App() {
           ? { workstream: extra?.workstream ?? (parsed?.workstream as string) }
           : {}),
         ...(extra?.current || parsed ? { current: extra?.current ?? (parsed?.id as string) } : {}),
+        ...(extra?.turn ? { turn: extra.turn } : {}),
       });
     },
     [findAgent],
@@ -283,7 +345,11 @@ export function App() {
       const st = routeToState(parseRoute(window.location.hash));
       setView(st.view);
       if (st.workstream) setActiveWorkstream(st.workstream);
-      if (st.detail?.kind === "thread") openSession(st.detail.sessionKey);
+      if (st.goal) setGoal(st.goal);
+      if (st.detail?.kind === "thread")
+        openSession(st.detail.sessionKey, undefined, {
+          ...(st.detail.turn ? { turn: st.detail.turn } : {}),
+        });
       else setDetail(st.detail);
       bump((n) => n + 1);
     };
@@ -397,6 +463,25 @@ export function App() {
     setView(nextView);
   }, []);
 
+  const openGoal = useCallback((workstream: string, id: string) => {
+    setGoal({ workstream, id });
+    setDetail(null);
+    setView("goal");
+  }, []);
+  const returnToGoal = useCallback(() => {
+    if (goal) openGoal(goal.workstream, goal.id);
+  }, [goal, openGoal]);
+  // `u`: back to the pinned Goal from anywhere (GoalView binds `u`/`g` itself).
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "u" || e.metaKey || e.ctrlKey || e.altKey || isTypingTarget(e.target)) return;
+      if (palette || help || !goal || view === "goal") return;
+      returnToGoal();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [palette, help, goal, view, returnToGoal]);
+
   const onOpenGraph = useCallback(
     (ws: string, focus?: string) => {
       // Returning from a thread/task: highlight the node we came from.
@@ -417,6 +502,15 @@ export function App() {
       { id: "v:next", label: "Go to Next", hint: "view", run: () => onSwitchView("next") },
       { id: "v:agents", label: "Go to Agents", hint: "view", run: () => onSwitchView("agents") },
       { id: "v:graph", label: "Go to Graph", hint: "view", run: () => onSwitchView("graph") },
+      { id: "v:goal", label: "Go to Goal", hint: "view", run: () => onSwitchView("goal") },
+      ...candidates.slice(0, 100).map((c) => ({
+        id: `g:${c.key}`,
+        label: `Goal: ${c.key} — ${c.title}`,
+        hint: `goal · ${c.blockers} blockers`,
+        type: "task" as const,
+        keywords: c.title,
+        run: () => openGoal(c.workstream, c.id),
+      })),
       { id: "help", label: "Show keyboard shortcuts", hint: "?", run: () => setHelp(true) },
       ...workstreams.map((w) => ({
         id: `ws:${w.name}`,
@@ -439,7 +533,17 @@ export function App() {
         run: () => openSession(a.sessionKey ?? a.id),
       })),
     ],
-    [next, agents, workstreams, onSwitchView, onOpenGraph, onOpenNext, openSession],
+    [
+      next,
+      agents,
+      workstreams,
+      candidates,
+      onSwitchView,
+      onOpenGraph,
+      onOpenNext,
+      openSession,
+      openGoal,
+    ],
   );
 
   const keysEnabled = !palette && !help;
@@ -448,7 +552,7 @@ export function App() {
     <div className="flex h-screen flex-col bg-[#0e0f12] bg-[radial-gradient(#2a2d35_1px,transparent_1px)] [background-size:20px_20px] text-zinc-200">
       <TopBar
         view={view}
-        onView={onSwitchView}
+        onView={(v) => (v === "goal" && goal ? returnToGoal() : onSwitchView(v))}
         nextCount={next.length}
         agentsCount={agents.length}
         graphCount={graphCount}
@@ -460,8 +564,17 @@ export function App() {
         onBack={goBack}
         onForward={goForward}
       />
+      {goal && (view !== "goal" || detail) && (
+        <FocusBar
+          workstream={goal.workstream}
+          id={goal.id}
+          candidates={candidates}
+          onPick={openGoal}
+          onReturn={returnToGoal}
+        />
+      )}
       <main
-        className={`flex-1 min-h-0 ${detail?.kind === "thread" || view === "graph" ? "overflow-hidden" : "overflow-y-auto overflow-x-hidden"}`}
+        className={`flex-1 min-h-0 ${detail?.kind === "thread" || view === "graph" || view === "goal" ? "overflow-hidden" : "overflow-y-auto overflow-x-hidden"}`}
       >
         {detail?.kind === "thread" ? (
           <ThreadView
@@ -482,6 +595,8 @@ export function App() {
             onOpenTask={openTask}
             onOpenGraph={onOpenGraph}
             onOpenSession={openSession}
+            turn={detail.turn}
+            onTurnChange={(turn) => setDetail((d) => (d?.kind === "thread" ? { ...d, turn } : d))}
             onBack={() => (canBack(nav.current) ? goBack() : setDetail(null))}
           />
         ) : detail?.kind === "task" ? (
@@ -492,6 +607,26 @@ export function App() {
             onOpenSession={openSession}
             onOpenGraph={onOpenGraph}
           />
+        ) : view === "goal" ? (
+          goal ? (
+            <GoalView
+              key={`${goal.workstream}/${goal.id}`}
+              workstream={goal.workstream}
+              id={goal.id}
+              selected={goal.selected}
+              candidates={candidates}
+              agents={agents}
+              keysEnabled={keysEnabled}
+              onSelect={(selected) => setGoal((g) => (g ? { ...g, selected } : g))}
+              onPick={openGoal}
+              onOpenTask={openTask}
+              onOpenSession={(sessionKey, turn) =>
+                openSession(sessionKey, undefined, turn ? { turn } : undefined)
+              }
+            />
+          ) : (
+            <GoalPicker candidates={candidates} onPick={openGoal} />
+          )
         ) : view === "next" ? (
           <NextView
             items={next}
