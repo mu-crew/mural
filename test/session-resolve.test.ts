@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import {
   mkdirSync,
   mkdtempSync,
@@ -293,5 +294,77 @@ describe("cwd verification + bounded reads", () => {
     const newer = touch(join(root, "sessions/2026/01/01/rollout-b.jsonl"), m, 5000);
     expect(older).not.toBe(newer);
     expect(resolveByCwd("codex", "/w", env)).toBe(newer);
+  });
+});
+
+describe("round-2 hardening", () => {
+  it("a FIFO named .jsonl never blocks and is never returned", () => {
+    const root = tmp();
+    const env = { PI_SESSIONS_DIR: join(root, "pi") };
+    mkdirSync(join(root, "pi", "--w--"), { recursive: true });
+    const fifo = join(root, "pi", "--w--", "p.jsonl");
+    execFileSync("mkfifo", [fifo]);
+    expect(
+      resolveHarnessSessionFile({ harness: "pi", resumeCommand: `pi --session ${fifo}`, env }),
+    ).toBeUndefined();
+    expect(resolveByCwd("pi", "/w", env)).toBeUndefined(); // headCwd must not open it
+  });
+
+  it("symlink to a non-.jsonl file inside the root is rejected (path and uuid)", () => {
+    const root = tmp();
+    const pi = join(root, "pi");
+    const env = { PI_SESSIONS_DIR: pi };
+    const target = touch(join(pi, "--w--", "secret.txt"), "x");
+    symlinkSync(target, join(pi, "--w--", "link.jsonl"));
+    symlinkSync(target, join(pi, "--w--", "2026_zz-1.jsonl"));
+    expect(
+      resolveHarnessSessionFile({
+        harness: "pi",
+        resumeCommand: `pi --session ${join(pi, "--w--", "link.jsonl")}`,
+        env,
+      }),
+    ).toBeUndefined();
+    expect(
+      resolveHarnessSessionFile({ harness: "pi", resumeCommand: "pi --session zz-1", env }),
+    ).toBeUndefined();
+  });
+
+  it("uuid lookup rejects a symlink escaping the root", () => {
+    const root = tmp();
+    const outside = touch(join(root, "outside.jsonl"), "{}");
+    mkdirSync(join(root, "claude", "projects", "p"), { recursive: true });
+    symlinkSync(outside, join(root, "claude", "projects", "p", "cid-1.jsonl"));
+    expect(
+      resolveHarnessSessionFile({
+        harness: "claude",
+        sessionId: "cid-1",
+        env: { CLAUDE_CONFIG_DIR: join(root, "claude") },
+      }),
+    ).toBeUndefined();
+  });
+
+  it("same-cwd pi panes: title match inside verified cwd beats newest", () => {
+    const root = tmp();
+    const env = { PI_SESSIONS_DIR: root };
+    const hdr = JSON.stringify({ type: "session", cwd: "/w" });
+    const info = (n: string) => JSON.stringify({ type: "session_info", name: n });
+    const a = touch(join(root, "--w--", "a.jsonl"), `${hdr}\n${info("alpha")}\n`, 1000);
+    const b = touch(join(root, "--w--", "b.jsonl"), `${hdr}\n${info("beta")}\n`, 2000);
+    touch(join(root, "--other--", "c.jsonl"), `${hdr}\n${info("alpha")}\n`, 3000);
+    const pick = (piSession: string) =>
+      resolveHarnessSessionFile({ harness: "pi", cwd: "/w", piSession, env });
+    expect(pick("alpha")).toBe(a);
+    expect(pick("beta")).toBe(b);
+    expect(pick("nomatch")).toBe(b); // falls back to newest in cwd
+  });
+
+  it("codex resume must be the subcommand", () => {
+    expect(
+      parseResumeCommand("codex", "codex exec --output-last-message resume sid"),
+    ).toBeUndefined();
+    expect(parseResumeCommand("codex", "codex --full-auto resume sid")).toEqual({
+      sessionId: "sid",
+    });
+    expect(parseResumeCommand("codex", "codex resume sid")).toEqual({ sessionId: "sid" });
   });
 });

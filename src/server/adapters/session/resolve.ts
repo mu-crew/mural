@@ -35,6 +35,7 @@ const HEAD_BYTES = 4096;
 function readHead(f: string, n = HEAD_BYTES): string {
   let fd: number | undefined;
   try {
+    if (!statSync(f).isFile()) return ""; // never open a FIFO/socket: openSync would block
     fd = openSync(f, "r");
     const buf = Buffer.alloc(n);
     const got = readSync(fd, buf, 0, n, 0);
@@ -73,6 +74,14 @@ const dirs = (p: string): string[] => {
   }
 };
 
+const isFile = (p: string): boolean => {
+  try {
+    return statSync(p).isFile();
+  } catch {
+    return false;
+  }
+};
+
 const mtime = (p: string): number => {
   try {
     return statSync(p).mtimeMs;
@@ -81,8 +90,37 @@ const mtime = (p: string): number => {
   }
 };
 
+const inside = (root: string, f: string): boolean => f === root || f.startsWith(root + sep);
+
+/** `f` if, after symlink resolution, it is a regular `.jsonl` file under `root`. */
+function contained(f: string, root: string): string | undefined {
+  try {
+    const real = realpathSync(f);
+    if (!real.endsWith(".jsonl") || !inside(realpathSync(root), real)) return undefined;
+    return statSync(real).isFile() ? f : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 function piDirName(cwd: string): string {
   return `--${cwd.replace(/^[/\\]/, "").replace(/[/\\:]/g, "-")}--`;
+}
+
+/** Last `session_info` name in a pi transcript. */
+function piTitle(f: string): string | undefined {
+  let found: string | undefined;
+  try {
+    if (!statSync(f).isFile()) return undefined;
+    for (const line of readFileSync(f, "utf8").split("\n")) {
+      if (!line.includes('"session_info"')) continue;
+      try {
+        const o = JSON.parse(line) as { type?: string; name?: string };
+        if (o.type === "session_info" && typeof o.name === "string") found = o.name.trim();
+      } catch {}
+    }
+  } catch {}
+  return found;
 }
 
 function resolvePi(i: ResolveInput, env: NodeJS.ProcessEnv): string | undefined {
@@ -96,7 +134,8 @@ function resolvePi(i: ResolveInput, env: NodeJS.ProcessEnv): string | undefined 
   if (key && SAFE_ID.test(key)) {
     for (const d of subdirs) {
       const f = dirs(join(root, d)).find((x) => x.endsWith(`_${key}.jsonl`));
-      if (f) return join(root, d, f);
+      const hit = f && contained(join(root, d, f), root);
+      if (hit) return hit;
     }
   }
   const name = (i.piSession ?? "").trim();
@@ -112,19 +151,7 @@ function resolvePi(i: ResolveInput, env: NodeJS.ProcessEnv): string | undefined 
     .map((f) => ({ f, m: mtime(f) }))
     .sort((a, b) => b.m - a.m)
     .slice(0, 80);
-  for (const { f } of files) {
-    let found: string | undefined;
-    try {
-      for (const line of readFileSync(f, "utf8").split("\n")) {
-        if (!line.includes('"session_info"')) continue;
-        try {
-          const o = JSON.parse(line) as { type?: string; name?: string };
-          if (o.type === "session_info" && typeof o.name === "string") found = o.name.trim();
-        } catch {}
-      }
-    } catch {}
-    if (found === name) return f;
-  }
+  for (const { f } of files) if (piTitle(f) === name) return f;
   return undefined;
 }
 
@@ -134,7 +161,7 @@ function resolveClaude(i: ResolveInput, env: NodeJS.ProcessEnv): string | undefi
   const projects = join(env.CLAUDE_CONFIG_DIR ?? join(homedir(), ".claude"), "projects");
   const hits = dirs(projects)
     .map((d) => join(projects, d, `${id}.jsonl`))
-    .filter((f) => existsSync(f));
+    .filter((f) => contained(f, projects));
   return hits.sort((a, b) => mtime(b) - mtime(a))[0];
 }
 
@@ -148,7 +175,8 @@ function resolveCodex(i: ResolveInput, env: NodeJS.ProcessEnv): string | undefin
       for (const d of desc(join(root, y, m))) {
         const dir = join(root, y, m, d);
         const f = dirs(dir).find((x) => CODEX_FILE.exec(x)?.[1] === id);
-        if (f) return join(dir, f);
+        const hit = f && contained(join(dir, f), root);
+        if (hit) return hit;
       }
     }
   }
@@ -243,15 +271,34 @@ export function parseResumeCommand(
   if (harness === "pi") v = flag(["--session"]);
   else if (harness === "claude" || harness === "cursor") v = flag(["--resume", "-r"]);
   else if (harness === "codex") {
-    const k = t.indexOf("resume");
-    v = k >= 0 ? t[k + 1] : undefined;
+    // `resume` must be the subcommand: the first non-option token after `codex`.
+    // Known value-taking options (space form) also consume their value.
+    const withValue = new Set([
+      "-m",
+      "--model",
+      "-c",
+      "--config",
+      "-C",
+      "--cd",
+      "-p",
+      "--profile",
+      "-s",
+      "--sandbox",
+      "-a",
+      "--ask-for-approval",
+      "-i",
+      "--image",
+      "--add-dir",
+    ]);
+    let k = 0;
+    while (k < t.length && (t[k] as string).startsWith("-"))
+      k += withValue.has(t[k] as string) ? 2 : 1;
+    v = t[k] === "resume" ? t[k + 1] : undefined;
   } else return undefined;
   if (!v || v.startsWith("-")) return undefined;
   if (harness === "pi" && (v.includes("/") || v.endsWith(".jsonl"))) return { sessionFile: v };
   return SAFE_ID.test(v) ? { sessionId: v } : undefined;
 }
-
-const inside = (root: string, f: string): boolean => f === root || f.startsWith(root + sep);
 
 /**
  * Accepts a pi `--session` path only if it is a `.jsonl` file that, after symlink and `..`
@@ -263,7 +310,6 @@ function safePiSessionPath(
   i: ResolveInput,
   env: NodeJS.ProcessEnv,
 ): string | undefined {
-  if (!raw.endsWith(".jsonl")) return undefined;
   let abs: string;
   if (isAbsolute(raw)) abs = raw;
   else if (i.cwd && isAbsolute(i.cwd)) abs = pathResolve(i.cwd, raw);
@@ -280,7 +326,7 @@ function safePiSessionPath(
       } catch {
         continue;
       }
-      if (inside(rr, real) && statSync(real).isFile()) return real;
+      if (inside(rr, real) && real.endsWith(".jsonl") && statSync(real).isFile()) return real;
     }
   } catch {}
   return undefined;
@@ -290,19 +336,25 @@ const byMtime = (dir: string): string[] =>
   dirs(dir)
     .filter((f) => f.endsWith(".jsonl"))
     .map((f) => join(dir, f))
+    .filter((f) => isFile(f))
     .sort((a, b) => mtime(b) - mtime(a));
 
 /**
  * Newest candidate whose recorded cwd matches. Encoded dir names collide (`/x/y` vs `/x-y`),
  * so a recorded mismatch is rejected; files with no recorded cwd are used only if nothing verifies.
  */
-function newestForCwd(files: string[], cwd: string): ByCwd | undefined {
+function newestForCwd(files: string[], cwd: string, title?: string): ByCwd | undefined {
   let unknown: string | undefined;
+  let verified: string | undefined;
   for (const f of files.slice(0, 40)) {
     const c = headCwd(f);
-    if (c === cwd) return { file: f, verified: true };
-    if (c === undefined) unknown ??= f;
+    if (c === cwd) {
+      if (!title) return { file: f, verified: true };
+      if (piTitle(f) === title) return { file: f, verified: true };
+      verified ??= f;
+    } else if (c === undefined) unknown ??= f;
   }
+  if (verified) return { file: verified, verified: true };
   return unknown ? { file: unknown, verified: false } : undefined;
 }
 
@@ -317,13 +369,15 @@ export function resolveByCwdDetailed(
   harness: string,
   cwd: string,
   env: NodeJS.ProcessEnv = process.env,
+  /** pi session name: among verified-cwd transcripts, prefer the one with this title. */
+  title?: string,
 ): ByCwd | undefined {
   switch (harness) {
     case "pi": {
       const root =
         env.PI_SESSIONS_DIR ??
         join(env.PI_CODING_AGENT_DIR ?? join(homedir(), ".pi", "agent"), "sessions");
-      return newestForCwd(byMtime(join(root, piDirName(cwd))), cwd);
+      return newestForCwd(byMtime(join(root, piDirName(cwd))), cwd, title?.trim() || undefined);
     }
     case "claude": {
       const root = join(env.CLAUDE_CONFIG_DIR ?? join(homedir(), ".claude"), "projects");

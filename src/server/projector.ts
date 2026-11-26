@@ -471,7 +471,9 @@ export function createProjector(o: ProjectorOptions): Projector {
         if (ctl) [file, how] = [ctl, "ctl"];
         else if (viaResume) [file, how] = [viaResume, "resume_command"];
         else {
-          const byCwd = cwd ? resolveByCwdDetailed(harness, cwd, env) : undefined;
+          const byCwd = cwd
+            ? resolveByCwdDetailed(harness, cwd, env, harness === "pi" ? sessionId : undefined)
+            : undefined;
           if (byCwd?.verified) [file, how] = [byCwd.file, "cwd"];
           else {
             const byName = harness === "pi" && sessionId ? resolveFile(sessionId) : undefined;
