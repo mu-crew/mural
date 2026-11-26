@@ -6,5 +6,10 @@ export default defineConfig({
   root: "src/client",
   plugins: [react(), tailwindcss()],
   build: { outDir: "../../dist/client", emptyOutDir: true },
-  server: { proxy: { "/api": "http://127.0.0.1:4317" } },
+  server: {
+    proxy: {
+      "/api": { target: "http://127.0.0.1:4317", changeOrigin: true },
+      "/artifact": { target: "http://127.0.0.1:4317", changeOrigin: true },
+    },
+  },
 });

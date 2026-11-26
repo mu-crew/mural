@@ -26,7 +26,7 @@ The current layout nests tool calls inside work-run cards inside turn cards. It 
 - **User-input anchors (t3code pattern):** a slim rail beside the scrollback with one marker per user prompt. Hover shows a preview, click jumps there, and keys step to the previous/next prompt. Markers show existing `/tree` branches at that prompt (`⎇ 2`) and the current path.
 - **Every user input is a fork point.** pi's `/tree` branches by re-asking from an earlier user message, and Claude/Codex `/fork` start from a turn. So the anchor is where fork lives in the UI: `⋯ → Fork from here` (`v0.4.0+` write action), while `v0.3.0` already shows the anchors and existing branches read-only.
 - ~~**Bug:** delegates in `scratch` that judge tasks in another workstream are dropped from that workstream's graph (`src/server/adapters/mu.ts`).~~ Fixed in v0.2.1.
-- **Thread identity:** switch `sessionKey` from pane-based to `<harness>:<sessionId>`; resolve closed sessions from disk.
+- ✅ **Done — Thread identity:** switch `sessionKey` from pane-based to `<harness>:<sessionId>`; resolve closed sessions from disk.
 - **Upstream `mu` provenance:** `actor_session` / `actor_anchor` on every op (see `docs/design/thread-task-graph.md`, "Revised v0.3.0 plan").
 
 ### Visual distinction: tasks vs agent threads (v0.3.0)
@@ -37,9 +37,10 @@ In `Next` (and anywhere both appear: Agents, Cmd+K, Graph side panels), task ite
 - Same shapes and glyphs in Graph cards, the thread-graph view and the command palette, so the eye learns one vocabulary.
 - **Prerequisite for the thread↔task graph.** The overlay only reads if a glance tells a task from a thread, so this vocabulary is designed *for the graph first* and then applied to lists. It must cover every node type the graph will show: **task**, **delegate check**, **thread (session)**, **branch / fork point** (on a user prompt), **wave** (collapsed fan-out with verdict tally), and **actor kinds** (you, agent, daemon). Each gets a distinct shape, plus colour for state and icons for harness/verb. Shape must carry the type on its own, so it stays readable when colour is used for status, in focus-dimmed states, and for colour-blind users.
 
-### murmur 3.0 + OSC 7501/7577 alignment
+### murmur 3.0 + OSC 7501/7577 alignment (done)
 - `mural` targets `murmur 3.0` (vtmux/Rex OSC 7501 program status + OSC 7577 `resume_command`).
-- Do **not** add new dependencies on `store.listHarnessStates()` / `readHarnessStates()` (the `harness_states` table is being deleted in `murmur 3.0`; `crew-osc7501/mural_session_resolve` will migrate `resolve.ts` to `mu ctl sessionFile → OSC 7577 resume_command → cwd+newest .jsonl`).
+- ✅ Done: the `harness_states` table is removed in murmur 3.0 and `mural` no longer depends on `store.listHarnessStates()` / `readHarnessStates()`; `resolve.ts` uses `mu ctl sessionFile → OSC 7577 resume_command → cwd+newest .jsonl`.
+- ✅ Done: stable `<harness>:<uuid>` session identity and OSC 7577 resolution.
 
 ### Native Thread Telemetry Strip (v0.3.1)
 - Surface structured telemetry directly on `AgentSummary` and as a clean native status strip in `ThreadView`: `cwd` (from `mu` / transcript header / `murmur`), `model`, `provider`, `effort`, `context_pct` / `context_tokens` / `context_window`, `usage.cache_read` / `cache_write` / `cost_total` (no fragile terminal scraping — uses structured fields directly, and strips the redundant cwd + usage footer lines from `AnsiText`).
