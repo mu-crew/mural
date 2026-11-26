@@ -23,6 +23,8 @@ export interface MurmurDeps {
 export interface MurmurAdapter {
   readStatus(): { health: AdapterHealth; status: sdk.Status | null };
   readGlance(target: string, lines?: number): string | null;
+  /** Read-only per-pane harness state (`session_id`, ...); empty when the store is unavailable. */
+  readHarnessStates(): ReturnType<Store["listHarnessStates"]>;
   /** Resolves true when a collect ran, null when skipped (inactive, floored, or in flight). */
   maybeCollect(active?: boolean): Promise<true | null>;
   health(): AdapterHealth;
@@ -114,6 +116,16 @@ export function createMurmurAdapter(overrides: Partial<MurmurDeps> = {}): Murmur
       } catch (e) {
         lastHealth = fail(e);
         return null;
+      }
+    },
+    readHarnessStates() {
+      const s = ensureStore();
+      if (!s) return [];
+      try {
+        return s.listHarnessStates();
+      } catch (e) {
+        lastHealth = fail(e);
+        return [];
       }
     },
     async maybeCollect(active = true) {
