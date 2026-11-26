@@ -1,0 +1,77 @@
+import type { AdapterHealth } from "../../shared/types";
+
+export type View = "next" | "graph";
+
+export function healthTone(mu: AdapterHealth, murmur: AdapterHealth | undefined): string {
+  const all = [mu, murmur].filter((h): h is AdapterHealth => !!h);
+  if (all.length === 0) return "bg-zinc-600";
+  if (all.some((h) => h.status === "io_error" || h.status === "version_mismatch"))
+    return "bg-red-500";
+  if (all.some((h) => h.status === "not_initialized")) return "bg-orange-400";
+  return "bg-green-500";
+}
+
+interface Props {
+  view: View;
+  onView: (v: View) => void;
+  nextCount: number;
+  graphCount: number;
+  health?: { mu: AdapterHealth; murmur: AdapterHealth } | undefined;
+  reconnecting: boolean;
+  onPalette: () => void;
+}
+
+export function TopBar({
+  view,
+  onView,
+  nextCount,
+  graphCount,
+  health,
+  reconnecting,
+  onPalette,
+}: Props) {
+  const tab = (v: View, label: string, n: number) => (
+    <button
+      type="button"
+      onClick={() => onView(v)}
+      aria-current={view === v ? "page" : undefined}
+      className={`px-3 py-1 text-sm ${view === v ? "border-b-2 border-blue-400 text-white" : "text-zinc-400"}`}
+    >
+      {label} ({n})
+    </button>
+  );
+  const detail = health
+    ? `mu: ${health.mu.status}${health.mu.message ? ` (${health.mu.message})` : ""}; murmur: ${health.murmur.status}${health.murmur.message ? ` (${health.murmur.message})` : ""}`
+    : "no snapshot yet";
+  return (
+    <header className="flex items-center gap-2 border-b border-zinc-800 bg-[#0e0f12]/90 px-3 py-1">
+      <nav className="flex gap-1">
+        {tab("next", "Next", nextCount)}
+        {tab("graph", "Graph", graphCount)}
+      </nav>
+      <div className="ml-auto flex items-center gap-3">
+        {reconnecting && (
+          <span
+            role="status"
+            className="rounded-full bg-orange-400/20 px-2 py-0.5 text-xs text-orange-300"
+          >
+            Reconnecting…
+          </span>
+        )}
+        <button
+          type="button"
+          onClick={onPalette}
+          className="rounded border border-zinc-700 px-2 py-0.5 text-xs text-zinc-400"
+        >
+          ⌘K
+        </button>
+        <span
+          role="img"
+          aria-label="adapter health"
+          title={detail}
+          className={`h-2.5 w-2.5 rounded-full ${healthTone(health?.mu ?? { status: "ok" }, health?.murmur)}`}
+        />
+      </div>
+    </header>
+  );
+}

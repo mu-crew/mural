@@ -1,0 +1,148 @@
+import { useEffect, useRef, useState } from "react";
+import type { NextItem, NextKind } from "../../shared/types";
+import { KindBadge, PlacementBadge, SourceBadge } from "../components/Badges";
+import { fuzzyFilter } from "../lib/fuzzy";
+import { isTypingTarget, navIndex } from "../lib/nav";
+
+export type NextFilter = { source?: NextItem["source"]; kind?: NextKind; query?: string };
+
+const searchText = (i: NextItem) =>
+  [i.title, i.summary, i.kind, i.source, i.workstream, i.taskKey, i.host].filter(Boolean).join(" ");
+
+/** Filter by source/kind/fuzzy query. `both` items match either source. Urgency-sorted (desc). */
+export function filterNext(items: NextItem[], f: NextFilter): NextItem[] {
+  const base = items
+    .filter((i) => !f.source || i.source === f.source || i.source === "both")
+    .filter((i) => !f.kind || i.kind === f.kind)
+    .sort((a, b) => b.urgency - a.urgency);
+  return fuzzyFilter(base, f.query ?? "", searchText);
+}
+
+const ACTION_LABEL: Record<NextItem["actions"][number], string> = {
+  reply: "Reply",
+  answer: "Answer",
+  abort: "Abort",
+  jump: "Jump",
+  open_task: "Open task",
+};
+
+interface Props {
+  items: NextItem[];
+  /** Enter / click on an item. */
+  onOpen: (item: NextItem) => void;
+  onAction?: (item: NextItem, action: NextItem["actions"][number]) => void;
+  /** Disable window key handling (e.g. while an overlay is open). */
+  keysEnabled?: boolean;
+  initialFilter?: NextFilter;
+}
+
+const SOURCES: NonNullable<NextFilter["source"]>[] = ["mu", "murmur"];
+
+export function NextView({
+  items,
+  onOpen,
+  onAction,
+  keysEnabled = true,
+  initialFilter = {},
+}: Props) {
+  const [filter, setFilter] = useState<NextFilter>(initialFilter);
+  const [index, setIndex] = useState(0);
+  const search = useRef<HTMLInputElement>(null);
+  const shown = filterNext(items, filter);
+  const sel = Math.min(index, Math.max(shown.length - 1, 0));
+
+  useEffect(() => {
+    if (!keysEnabled) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (isTypingTarget(e.target)) {
+        if (e.key === "Escape") {
+          setFilter((f) => ({ ...f, query: "" }));
+          search.current?.blur();
+        }
+        return;
+      }
+      const n = navIndex(e.key, sel, shown.length);
+      if (n !== null) {
+        e.preventDefault();
+        setIndex(n);
+      } else if (e.key === "Enter" && shown[sel]) {
+        onOpen(shown[sel]);
+      } else if (e.key === "Escape") {
+        setFilter({});
+      } else if (e.key === "/") {
+        e.preventDefault();
+        search.current?.focus();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [keysEnabled, sel, shown, onOpen]);
+
+  const chip = (active: boolean) =>
+    `rounded-full border px-2 py-0.5 text-xs ${active ? "border-blue-400 text-blue-300" : "border-zinc-700 text-zinc-400"}`;
+
+  return (
+    <section aria-label="Next" className="mx-auto max-w-3xl p-4">
+      <div className="mb-3 flex items-center gap-2">
+        <input
+          ref={search}
+          value={filter.query ?? ""}
+          placeholder="Filter (/)"
+          onChange={(e) => {
+            setFilter((f) => ({ ...f, query: e.target.value }));
+            setIndex(0);
+          }}
+          className="flex-1 rounded border border-zinc-700 bg-transparent px-2 py-1 text-sm outline-none"
+        />
+        {SOURCES.map((s) => (
+          <button
+            key={s}
+            type="button"
+            className={chip(filter.source === s)}
+            onClick={() => setFilter((f) => ({ ...f, source: f.source === s ? undefined : s }))}
+          >
+            {s}
+          </button>
+        ))}
+      </div>
+      {shown.length === 0 ? (
+        <p className="py-8 text-center text-sm text-zinc-500">Nothing needs you.</p>
+      ) : (
+        <ul className="flex flex-col gap-2">
+          {shown.map((item, i) => (
+            <li
+              key={item.id}
+              data-testid="next-item"
+              aria-current={i === sel}
+              className={`rounded-lg border bg-[#14161b] p-3 ${i === sel ? "border-blue-400" : "border-zinc-800"}`}
+            >
+              <div className="flex flex-wrap items-center gap-2">
+                <KindBadge kind={item.kind} />
+                <SourceBadge source={item.source} />
+                <PlacementBadge placement={item.placement} />
+                <button type="button" onClick={() => onOpen(item)} className="font-medium">
+                  {item.title}
+                </button>
+              </div>
+              <p className="mt-1 text-sm text-zinc-400">{item.summary}</p>
+              <div className="mt-2 flex gap-2">
+                {item.actions.map((a) => (
+                  <button
+                    key={a}
+                    type="button"
+                    data-action={a}
+                    onClick={() => onAction?.(item, a)}
+                    className="rounded border border-zinc-700 px-2 py-0.5 text-xs text-zinc-300"
+                  >
+                    {ACTION_LABEL[a]}
+                  </button>
+                ))}
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
