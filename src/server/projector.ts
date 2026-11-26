@@ -18,6 +18,7 @@ import type {
   MuralSnapshot,
   NextItem,
   NextKind,
+  RunningTool,
   SessionBinding,
   TaskDetail,
   WorkGraph,
@@ -87,6 +88,16 @@ export interface Projector {
   graph(ws: string, opts?: { closed?: boolean }): Promise<Outcome<WorkGraph>>;
   task(ws: string, id: string): Promise<Outcome<TaskDetail>>;
   session(key: string): Promise<Outcome<ConversationTree>>;
+  /**
+   * Fresh read for live streaming: re-ticks mu/murmur, then returns the tree, the session's
+   * running tool (elapsedMs filled) and the local JSONL path to watch, if any.
+   */
+  liveSession(
+    key: string,
+    opts?: { refresh?: boolean },
+  ): Promise<Outcome<{ tree: ConversationTree; runningTool?: RunningTool; sessionFile?: string }>>;
+  /** Verified cwd of a mu agent (`<ws>`, `<agent>`); null when unknown. */
+  agentCwd(ws: string, agent: string): Promise<string | null>;
   blob(key: string, nodeId: string, n: number): Promise<Outcome<{ mime: string; data: Buffer }>>;
   asset(path: string): Promise<Outcome<{ mime: string; data: Buffer }>>;
   search(q: string, scope?: string, target?: string): Promise<SearchResponse>;
@@ -316,6 +327,7 @@ interface Computed {
   sources: Map<string, SessionSource>;
   roots: string[];
   bindings: SessionBinding[];
+  cwds: Map<string, string>;
 }
 
 export function createProjector(o: ProjectorOptions): Projector {
@@ -376,7 +388,10 @@ export function createProjector(o: ProjectorOptions): Projector {
       const sessionId = pane?.pi_session ?? "";
       const sessionKey = encodeSessionKey([pane?.host_id ?? "local", server, paneId, sessionId]);
       const remote = pane ? !pane.local : false;
-      const file = harness === "pi" && sessionId && !remote ? resolveFile(sessionId) : undefined;
+      const file =
+        harness === "pi" && !remote
+          ? (mu?.sessionFile ?? (sessionId ? resolveFile(sessionId) : undefined))
+          : undefined;
       const b: SessionBinding = {
         sessionKey,
         harness,
@@ -574,7 +589,9 @@ export function createProjector(o: ProjectorOptions): Projector {
         .map((p) => p.cwd)
         .filter((c): c is string => Boolean(c)),
     ];
-    return { snapshot, hash: JSON.stringify(stable), sources, roots, bindings };
+    const cwds = new Map<string, string>();
+    for (const [id, p] of Object.entries(ov?.panes ?? {})) if (p.cwd) cwds.set(id, p.cwd);
+    return { snapshot, hash: JSON.stringify(stable), sources, roots, bindings, cwds };
   }
 
   async function tick(): Promise<MuralSnapshot> {
@@ -675,7 +692,17 @@ export function createProjector(o: ProjectorOptions): Projector {
                 // unreadable session: no branches to count
               }
             }
-            return { ...n, sessionBindings, branchCount };
+            const tool = c.snapshot.agents.find(
+              (a) => a.taskKey === n.key && a.runningTool,
+            )?.runningTool;
+            return {
+              ...n,
+              sessionBindings,
+              branchCount,
+              ...(tool
+                ? { runningTool: { ...tool, elapsedMs: Math.max(0, now() - tool.since) } }
+                : {}),
+            };
           }),
         },
       };
@@ -694,6 +721,25 @@ export function createProjector(o: ProjectorOptions): Projector {
       const src = (await ensure()).sources.get(key);
       if (!src) return { ok: false, status: 404, message: "unknown session" };
       return { ok: true, data: o.session.readSession(src) };
+    },
+
+    async liveSession(key, opts) {
+      const c = opts?.refresh ? (await tick(), current as Computed) : await ensure();
+      const src = c.sources.get(key);
+      if (!src) return { ok: false, status: 404, message: "unknown session" };
+      const tool = c.snapshot.agents.find((a) => a.sessionKey === key)?.runningTool;
+      return {
+        ok: true,
+        data: {
+          tree: o.session.readSession(src),
+          ...(tool ? { runningTool: { ...tool, elapsedMs: Math.max(0, now() - tool.since) } } : {}),
+          ...(src.sessionFile ? { sessionFile: src.sessionFile } : {}),
+        },
+      };
+    },
+
+    async agentCwd(ws, agent) {
+      return (await ensure()).cwds.get(`mu:${ws}/${agent}`) ?? null;
     },
 
     async blob(key, nodeId, n) {

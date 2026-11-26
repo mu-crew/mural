@@ -7,6 +7,8 @@ import { Hono } from "hono";
 import { streamSSE } from "hono/streaming";
 import type { ActionTarget, InlineComment } from "../shared/types.js";
 import type { Outcome, Projector } from "./projector.js";
+import { createSessionStreams, type SessionStreams } from "./session-stream.js";
+import { readWorktreeDiff } from "./worktree-diff.js";
 
 export const HOST = "127.0.0.1";
 
@@ -30,6 +32,8 @@ export interface AppOptions {
   /** Port the server is (or will be) on; used for Host/Origin checks. 0 = accept any port. */
   port?: () => number;
   heartbeatMs?: number;
+  /** Test seam; defaults to a hub over `projector`. */
+  sessionStreams?: SessionStreams;
 }
 
 const isString = (v: unknown): v is string => typeof v === "string";
@@ -70,6 +74,8 @@ export function createApp(opts: AppOptions): Hono {
     }
     await next();
   });
+
+  const streams = opts.sessionStreams ?? createSessionStreams({ projector });
 
   const out = <T>(c: { json: (b: unknown, s?: 404 | 503) => Response }, r: Outcome<T>) =>
     r.ok ? c.json(r.data) : c.json({ error: r.message }, r.status);
@@ -121,6 +127,47 @@ export function createApp(opts: AppOptions): Hono {
   app.get("/api/tasks/:ws/:id", async (c) =>
     out(c, await projector.task(c.req.param("ws"), c.req.param("id"))),
   );
+  app.get("/api/sessions/:key/events", async (c) => {
+    const key = c.req.param("key");
+    const known = await projector.session(key);
+    if (!known.ok) return c.json({ error: known.message }, known.status);
+    return streamSSE(c, async (stream) => {
+      let closed = false;
+      let unsub: (() => void) | null = null;
+      const done = new Promise<void>((resolve) => {
+        stream.onAbort(() => {
+          closed = true;
+          unsub?.();
+          resolve();
+        });
+      });
+      let chain: Promise<unknown> = Promise.resolve();
+      const u = await streams.subscribe(key, (ev) => {
+        chain = chain
+          .then(() =>
+            closed ? undefined : stream.writeSSE({ event: "session", data: JSON.stringify(ev) }),
+          )
+          .catch(() => {});
+      });
+      if (!u) return;
+      unsub = u;
+      if (closed) u();
+      const hb = setInterval(() => {
+        chain = chain.then(() => (closed ? undefined : stream.write(": hb\n\n"))).catch(() => {});
+      }, opts.heartbeatMs ?? 15_000);
+      await done;
+      clearInterval(hb);
+      u();
+    });
+  });
+  app.get("/api/worktrees/:ws/:agent/diff", async (c) => {
+    const cwd = await projector.agentCwd(c.req.param("ws"), c.req.param("agent"));
+    if (!cwd) return c.json({ error: "unknown agent" }, 404);
+    const r = await readWorktreeDiff(cwd, {
+      summary: ["1", "true"].includes(c.req.query("summary") ?? ""),
+    });
+    return r.ok ? c.json(r.data) : c.json({ error: r.message }, r.status);
+  });
   app.get("/api/sessions/:key", async (c) => out(c, await projector.session(c.req.param("key"))));
 
   const bytes = (

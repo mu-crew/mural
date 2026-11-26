@@ -48,7 +48,14 @@ export interface MuOverview {
    */
   panes: Record<
     string,
-    { paneId: string; paneIdentity?: string; host: string | null; cwd: string | null }
+    {
+      paneId: string;
+      paneIdentity?: string;
+      host: string | null;
+      cwd: string | null;
+      /** pi session file from mu's ctl status (`DashboardAgent.sessionFile`). */
+      sessionFile?: string;
+    }
   >;
 }
 
@@ -189,6 +196,7 @@ export function createMuAdapter(options: MuAdapterOptions = {}): MuAdapter {
             agent: a.name,
             harness: a.harness ?? a.cli,
           },
+          ...(a.tool ? { runningTool: { name: a.tool.name, since: a.tool.since } } : {}),
           updatedAt: a.updated_at,
         }));
         return {
@@ -205,6 +213,7 @@ export function createMuAdapter(options: MuAdapterOptions = {}): MuAdapter {
                 ...(a.pane_identity !== undefined ? { paneIdentity: a.pane_identity } : {}),
                 host: a.host ?? null,
                 cwd: a.cwd ?? null,
+                ...(a.sessionFile ? { sessionFile: a.sessionFile } : {}),
               },
             ]),
           ),

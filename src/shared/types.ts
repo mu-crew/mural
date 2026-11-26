@@ -92,6 +92,14 @@ export interface NextItem {
   updatedAt: string;
 }
 
+/** A tool pi is executing right now (mu `DashboardAgent.tool`). `since` is epoch ms. */
+export interface RunningTool {
+  name: string;
+  since: number;
+  /** Computed at read time; absent from the global snapshot (it would churn the hash). */
+  elapsedMs?: number;
+}
+
 export interface AgentSummary {
   id: string;
   sessionKey?: string;
@@ -105,6 +113,7 @@ export interface AgentSummary {
   jumpTarget?: string;
   placement?: AgentPlacement;
   target?: ActionTarget;
+  runningTool?: RunningTool;
   updatedAt: string;
 }
 
@@ -138,6 +147,7 @@ export interface WorkNode {
   checksTally?: { confirmed: number; refuted: number; pending: number; refused: number };
   sessionBindings: SessionBinding[];
   branchCount: number;
+  runningTool?: RunningTool;
 }
 
 export interface WorkEdge {
@@ -273,4 +283,31 @@ export interface InlineComment {
   createdAt: string;
   state: "draft" | "sent";
   sentAt?: string;
+}
+
+export interface WorktreeFileDiff {
+  path: string;
+  oldPath?: string;
+  status: "added" | "modified" | "deleted" | "renamed";
+  binary?: boolean;
+  additions: number;
+  deletions: number;
+  /** Unified diff text from the first `@@` on (empty in summary mode). */
+  hunks: string;
+}
+
+/** `GET /api/worktrees/:ws/:agent/diff` (read-only `git diff HEAD` in the agent's worktree). */
+export interface WorktreeDiff {
+  base: "HEAD";
+  files: WorktreeFileDiff[];
+  /** Names only, no content. */
+  untracked: string[];
+  truncated?: { reason: "bytes" | "files"; shown: number; total: number };
+  generatedAt: string;
+}
+
+/** Payload of the per-session SSE `event: session`. */
+export interface SessionStreamEvent {
+  tree: ConversationTree;
+  runningTool?: RunningTool;
 }
