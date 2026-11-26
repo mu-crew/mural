@@ -4,6 +4,7 @@ import { type FileInfo, type LoadedFile, loadFileInfo, type PreviewTarget } from
 import { copyImageFromUrl } from "../lib/clipboard";
 import { modalOpen } from "../lib/keys";
 import { isTypingTarget } from "../lib/nav";
+import { useEscapeCapture } from "../lib/useEscapeCapture";
 import { CommentBox } from "./Composer";
 import { CopyButton } from "./CopyButton";
 import { CodeBlock, MarkdownBody } from "./Markdown";
@@ -187,6 +188,7 @@ export function ArtifactPreview({
   useEscapeClose(onClose);
   const [loaded, setLoaded] = useState<LoadedFile | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
+  useEscapeCapture(menuOpen, () => setMenuOpen(false));
   const [pending, setPending] = useState<{
     quote: string;
     label: string;
@@ -313,7 +315,7 @@ export function ArtifactPreview({
           </span>
         }
       >
-        <div className="flex min-h-0 flex-1 flex-col overflow-y-auto p-2">
+        <div className="flex h-full min-h-0 flex-1 flex-col overflow-y-auto p-2">
           {target.type === "html" && <HtmlPreview html={target.html} title={title} />}
           {target.type === "file" && !loaded && <p className="text-xs text-zinc-500">Loading…</p>}
           {loaded?.state === "notice" && (

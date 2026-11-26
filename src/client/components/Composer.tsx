@@ -58,10 +58,17 @@ export function CommentBox({
         value={body}
         onChange={(e) => setBody(e.target.value)}
         onPaste={paste.onPaste}
+        onKeyDown={(e) => {
+          if (e.key === "Escape") {
+            e.preventDefault();
+            e.stopPropagation();
+            onCancel();
+          }
+        }}
         rows={2}
         className="w-full rounded border border-zinc-700 bg-zinc-950 p-1 text-zinc-200"
       />
-      <PastedImagePills images={paste.images} onRemove={paste.remove} />
+      <PastedImagePills images={paste.images} onRemove={paste.remove} notice={paste.notice} />
       <div className="mt-1 flex items-center gap-1">
         {KINDS.map((k) => (
           <button
@@ -264,7 +271,7 @@ export function Composer({
           </div>
         )}
 
-        <PastedImagePills images={paste.images} onRemove={paste.remove} />
+        <PastedImagePills images={paste.images} onRemove={paste.remove} notice={paste.notice} />
         <div className="flex items-start gap-2">
           {mode.answer ? (
             <input
@@ -273,6 +280,9 @@ export function Composer({
               value={keys}
               disabled={locked}
               onChange={(e) => setKeys(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Escape") e.currentTarget.blur();
+              }}
               className="flex-1 rounded border border-zinc-700 bg-zinc-950 px-2 py-1 text-sm text-zinc-200 disabled:opacity-50"
             />
           ) : (

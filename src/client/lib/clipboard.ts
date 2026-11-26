@@ -1,6 +1,9 @@
 import type { TurnNode } from "../../shared/types";
 
-export const MAX_PASTED_IMAGE_BYTES = 5 * 1024 * 1024;
+export const MAX_PASTED_IMAGE_BYTES = 256 * 1024;
+export const MAX_PASTED_IMAGES = 4;
+/** Raster only: SVG can carry script. */
+export const PASTE_IMAGE_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp"];
 
 function execCopy(text: string): boolean {
   if (typeof document === "undefined") return false;
@@ -99,21 +102,47 @@ async function readDataUrl(file: File): Promise<string> {
   return `data:${file.type};base64,${btoa(bin)}`;
 }
 
-export async function extractPastedImages(dt: DataTransfer | null): Promise<PastedImage[]> {
-  if (!dt) return [];
-  const out: PastedImage[] = [];
+export const safeImageName = (name: string) => name.replace(/[[\]()]/g, "_");
+
+export function hasPastedImage(dt: DataTransfer | null | undefined): boolean {
+  if (!dt) return false;
+  return (
+    [...(dt.files ?? [])].some((f) => f.type.startsWith("image/")) ||
+    [...(dt.items ?? [])].some((i) => i.kind === "file" && i.type.startsWith("image/"))
+  );
+}
+
+/** Raster images from a paste; `room` = how many more may be attached. `notice` explains rejections. */
+export async function extractPastedImages(
+  dt: DataTransfer | null,
+  room = MAX_PASTED_IMAGES,
+): Promise<{ images: PastedImage[]; notice: string | null }> {
+  if (!dt) return { images: [], notice: null };
   const files = [...(dt.files ?? [])];
-  for (const [i, file] of files.entries()) {
-    if (!file.type.startsWith("image/") || file.size > MAX_PASTED_IMAGE_BYTES) continue;
-    try {
-      out.push({
-        name: file.name || `pasted-${i + 1}.${file.type.split("/")[1] || "png"}`,
-        mimeType: file.type,
-        dataUrl: await readDataUrl(file),
-      });
-    } catch {
-      // skip unreadable file
+  if (files.length === 0) {
+    for (const item of dt.items ?? []) {
+      const f = item.kind === "file" ? item.getAsFile() : null;
+      if (f) files.push(f);
     }
   }
-  return out;
+  const images: PastedImage[] = [];
+  const problems: string[] = [];
+  for (const [i, file] of files.entries()) {
+    if (!file.type.startsWith("image/")) continue;
+    const name = safeImageName(file.name || `pasted-${i + 1}.${file.type.split("/")[1] || "png"}`);
+    if (!PASTE_IMAGE_TYPES.includes(file.type)) {
+      problems.push(`${name}: unsupported type ${file.type}`);
+    } else if (file.size > MAX_PASTED_IMAGE_BYTES) {
+      problems.push(`${name}: over ${MAX_PASTED_IMAGE_BYTES / 1024} KB`);
+    } else if (images.length >= room) {
+      problems.push(`${name}: max ${MAX_PASTED_IMAGES} images`);
+    } else {
+      try {
+        images.push({ name, mimeType: file.type, dataUrl: await readDataUrl(file) });
+      } catch {
+        problems.push(`${name}: unreadable`);
+      }
+    }
+  }
+  return { images, notice: problems.length ? `Image not attached — ${problems.join("; ")}` : null };
 }

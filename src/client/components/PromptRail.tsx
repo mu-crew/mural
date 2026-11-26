@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import type { ConversationTree } from "../../shared/types";
 import { modalOpen } from "../lib/keys";
+import { useEscapeCapture } from "../lib/useEscapeCapture";
 
 export interface BranchChoice {
   leafId: string;
@@ -115,6 +116,28 @@ export function PromptRail({ tree, viewLeafId, currentTurnId, onJump, onSelectBr
   const markers = promptMarkers(tree, viewLeafId);
   const [menu, setMenu] = useState<string | null>(null);
   const [forkOpen, setForkOpen] = useState<string | null>(null);
+  const [pos, setPos] = useState<{ top: number; right: number }>({ top: 0, right: 0 });
+  const place = (el: HTMLElement) => {
+    const r = el.getBoundingClientRect();
+    setPos({ top: r.top, right: Math.max(0, window.innerWidth - r.left + 4) });
+  };
+  const popOpen = forkOpen !== null || menu !== null;
+  const closePops = () => {
+    setForkOpen(null);
+    setMenu(null);
+  };
+  useEscapeCapture(popOpen, closePops);
+  useEffect(() => {
+    if (!popOpen) return;
+    const down = (e: MouseEvent) => {
+      if (!(e.target instanceof Element) || !e.target.closest("[data-prompt-anchor]")) {
+        setForkOpen(null);
+        setMenu(null);
+      }
+    };
+    document.addEventListener("mousedown", down);
+    return () => document.removeEventListener("mousedown", down);
+  }, [popOpen]);
   const ids = markers.map((m) => m.id).join("\0");
   // biome-ignore lint/correctness/useExhaustiveDependencies: `ids` stands in for `markers`
   useEffect(() => {
@@ -133,7 +156,7 @@ export function PromptRail({ tree, viewLeafId, currentTurnId, onJump, onSelectBr
     <nav
       aria-label="Prompt rail"
       data-prompt-rail
-      className="relative flex w-10 shrink-0 flex-col items-center gap-1.5 border-l border-zinc-800 py-2"
+      className="relative flex w-10 shrink-0 flex-col items-center gap-1.5 overflow-y-auto border-l border-zinc-800 py-2"
     >
       {markers.map((m) => (
         <div key={m.id} className="group relative" data-prompt-anchor={m.id}>
@@ -143,8 +166,9 @@ export function PromptRail({ tree, viewLeafId, currentTurnId, onJump, onSelectBr
             aria-label={`Prompt ${m.index + 1}: ${m.preview}`}
             aria-current={m.id === currentTurnId ? "true" : undefined}
             data-active-path={m.active ? "true" : undefined}
-            onClick={() => {
+            onClick={(e) => {
               onJump(m.id);
+              place(e.currentTarget);
               if (m.choices.length > 1 && onSelectBranch) {
                 setForkOpen((cur) => (cur === m.id ? null : m.id));
               } else {
@@ -153,6 +177,7 @@ export function PromptRail({ tree, viewLeafId, currentTurnId, onJump, onSelectBr
             }}
             onContextMenu={(e) => {
               e.preventDefault();
+              place(e.currentTarget);
               setMenu(menu === m.id ? null : m.id);
             }}
             className={`flex h-6 min-w-6 items-center justify-center rounded px-1 text-[11px] ${
@@ -171,7 +196,8 @@ export function PromptRail({ tree, viewLeafId, currentTurnId, onJump, onSelectBr
             <div
               role="menu"
               data-fork-popover={m.id}
-              className="absolute right-8 top-0 z-30 w-72 rounded-md border border-violet-500/50 bg-[#14161c] p-2 text-xs shadow-xl"
+              style={{ top: pos.top, right: pos.right }}
+              className="fixed z-30 w-72 rounded-md border border-violet-500/50 bg-[#14161c] p-2 text-xs shadow-xl"
             >
               <div className="mb-1.5 flex items-center justify-between text-[11px] font-medium text-violet-300">
                 <span>⎇ Follow branch ({m.choices.length})</span>
@@ -219,7 +245,10 @@ export function PromptRail({ tree, viewLeafId, currentTurnId, onJump, onSelectBr
             aria-label="Prompt actions"
             aria-haspopup="menu"
             aria-expanded={menu === m.id}
-            onClick={() => setMenu(menu === m.id ? null : m.id)}
+            onClick={(e) => {
+              place(e.currentTarget);
+              setMenu(menu === m.id ? null : m.id);
+            }}
             className="absolute -left-4 top-0 hidden h-5 w-4 text-[10px] text-zinc-500 group-hover:block"
           >
             ⋯
@@ -227,7 +256,8 @@ export function PromptRail({ tree, viewLeafId, currentTurnId, onJump, onSelectBr
           {menu === m.id && (
             <div
               role="menu"
-              className="absolute right-full top-0 z-20 mr-1 w-52 rounded border border-zinc-600 bg-zinc-900 p-1 text-xs shadow-xl"
+              style={{ top: pos.top, right: pos.right }}
+              className="fixed z-20 w-52 rounded border border-zinc-600 bg-zinc-900 p-1 text-xs shadow-xl"
             >
               <button
                 type="button"

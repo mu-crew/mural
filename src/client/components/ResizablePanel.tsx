@@ -61,6 +61,10 @@ export function ResizablePanel({
   const [dragWidth, setDragWidth] = useState<number | null>(null);
   const cleanup = useRef<(() => void) | null>(null);
   useEffect(() => () => cleanup.current?.(), []);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: reload only when the key/default change
+  useEffect(() => {
+    setSaved(loadWidth(storageKey, vw(), defaultWidth));
+  }, [storageKey, defaultWidth]);
 
   const width = expanded ? clampWidth(vw() * EXPANDED_VW, vw()) : (dragWidth ?? saved);
 
@@ -71,8 +75,9 @@ export function ResizablePanel({
   };
 
   const onPointerDown = (e: PointerEvent<HTMLDivElement>) => {
-    if (expanded) return;
+    if (expanded || e.button !== 0) return;
     e.preventDefault();
+    cleanup.current?.();
     const startX = e.clientX;
     const startW = saved;
     let last = startW;

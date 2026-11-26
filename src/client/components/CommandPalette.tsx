@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { fuzzyFilter } from "../lib/fuzzy";
 import { navIndex } from "../lib/nav";
+import { useEscapeCapture } from "../lib/useEscapeCapture";
 import { GLYPH } from "./Vocab";
 
 export interface PaletteItem {
@@ -43,6 +44,8 @@ export function CommandPalette({
       input.current?.focus();
     }
   }, [open]);
+
+  useEscapeCapture(open, onClose);
 
   if (!open) return null;
 

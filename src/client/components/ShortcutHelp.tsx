@@ -39,7 +39,7 @@ export const SHORTCUT_SECTIONS: ShortcutSection[] = [
       ["j / k", "Move through the task list"],
       ["Enter / Space", "Open peek (or task when no thread)"],
       ["z", "Expand / collapse rows"],
-      ["g / u", "Jump to the goal row"],
+      ["u", "Jump to the goal row"],
       ["/", "Focus goal filter"],
       ["Esc", "Close peek, then bundle"],
     ],
@@ -47,7 +47,7 @@ export const SHORTCUT_SECTIONS: ShortcutSection[] = [
   {
     title: "Thread",
     rows: [
-      ["g", "Scroll to top"],
+      ["Home", "Scroll to top"],
       ["G", "Scroll to latest"],
       ["/", "Search thread"],
       ["[ / ]", "Previous / next prompt"],

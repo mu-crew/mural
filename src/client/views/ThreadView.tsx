@@ -787,7 +787,7 @@ function ThreadBody({
       } else if (e.key === "G") {
         e.preventDefault();
         scrollToBottom("smooth");
-      } else if (e.key === "g") {
+      } else if (e.key === "Home") {
         e.preventDefault();
         scroller.current?.scrollTo({ top: 0, behavior: "smooth" });
       } else if (e.key === "\\") {

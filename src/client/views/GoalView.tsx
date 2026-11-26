@@ -245,7 +245,7 @@ export function GoalBody({
         e.preventDefault();
         openRow(brushed);
       } else if (e.key === "z") setExpanded((x) => !x);
-      else if (e.key === "u" || (e.key === "g" && !peek)) toGoal();
+      else if (e.key === "u") toGoal();
       else if (e.key === "/") {
         e.preventDefault();
         filterInput.current?.focus();
@@ -712,6 +712,7 @@ export function GoalBody({
               <ThreadView
                 key={peek.sessionKey}
                 sessionKey={peek.sessionKey}
+                telemetry={agents.find((a) => a.sessionKey === peek.sessionKey)?.telemetry}
                 {...(peek.turn ? { turn: peek.turn } : {})}
                 onTurnChange={(t) => setPeek((p) => (p ? { ...p, turn: t } : p))}
               />

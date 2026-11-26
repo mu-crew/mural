@@ -152,15 +152,12 @@ describe("ShortcutHelp", () => {
   const handlers: Record<string, [string, string[]][]> = {
     Graph: [["views/GraphView.tsx", ['"/"', '"f"', '"0"', '"1"', '"+"', '"="', '"-"', '"Enter"']]],
     Goal: [
-      [
-        "views/GoalView.tsx",
-        ['"j"', '"k"', '"Enter"', '" "', '"z"', '"g"', '"u"', '"/"', '"Escape"'],
-      ],
+      ["views/GoalView.tsx", ['"j"', '"k"', '"Enter"', '" "', '"z"', '"u"', '"/"', '"Escape"']],
     ],
     Thread: [
       [
         "views/ThreadView.tsx",
-        ['"g"', '"G"', '"/"', '"\\\\"', '"1"', '"2"', '"3"', '"4"', '"d"', '"O"'],
+        ['"Home"', '"G"', '"/"', '"\\\\"', '"1"', '"2"', '"3"', '"4"', '"d"', '"O"'],
       ],
       ["components/PromptRail.tsx", ['"["', '"]"']],
       ["components/Composer.tsx", ['"Enter"', '"Escape"']],
