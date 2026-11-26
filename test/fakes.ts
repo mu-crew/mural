@@ -98,6 +98,7 @@ export function fakes(init: { ov?: MuOverview | null; panes?: unknown[] } = {}) 
   const murmur: MurmurAdapter = {
     readStatus: () => ({ health: OK, status: { panes: state.panes, peers: [] } as never }),
     readGlance: () => "glance text",
+    readHarnessStates: () => [],
     maybeCollect: async () => null,
     health: () => OK,
     close: () => {},
