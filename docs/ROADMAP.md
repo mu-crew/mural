@@ -46,3 +46,8 @@ In `Next` (and anywhere both appear: Agents, Cmd+K, Graph side panels), task ite
 - **Task & Note Humanizer + `Beautify` button**:
   - **Best-effort heuristic humanizer (instant, default on, with `Formatted | Raw` toggle)**: turns terse agent-written `mu` task briefs, verdicts, and close evidence (`GOAL:`, `INTERFACES:`, `FILES:`, `DONE WHEN:`, `VERIFY:`, `VERDICT:`, `EVIDENCE:`, `CLOSE:`, semicolon-packed evidence lines) into readable sections, bullet lists, file-path chips, and key-value tables without mutating the underlying note.
   - **On-demand `Beautify` button (agent-powered)**: runs a fast agent pass over the whole task + all its notes, verdicts, and comments to produce a clean, human-readable report (summary, decision/verdict table, timeline, clickable file/turn links), cached per `(taskKey, latestNoteSeq)` with a `Beautified | Formatted | Raw` toggle.
+
+### Resizable & Expandable Sidepanel (v0.3.1)
+- Every right-hand sidepanel (`ArtifactPreview`, `ThreadDrawer`, `WorktreeDiffPanel`, and Goal's docked Split Peek) gets:
+  - A smooth **drag-to-resize left handle** (width persisted in `localStorage`, clamped to sensible min/max).
+  - An **Expand / Restore** button (and hotkey) toggling between saved width and full/wide reading mode for wide diffs and HTML reports, plus clean **Collapse** (`✕` / `Esc`).
