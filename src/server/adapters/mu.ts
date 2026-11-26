@@ -59,6 +59,18 @@ export interface MuOverview {
   >;
 }
 
+/** A delegate call state as the task status its card shows. */
+const DELEGATE_STATUS: Record<string, string> = {
+  queued: "OPEN",
+  starting: "IN_PROGRESS",
+  running: "IN_PROGRESS",
+  recording: "IN_PROGRESS",
+  done: "CLOSED",
+  failed: "CLOSED",
+  refused: "OPEN",
+  cancelled: "CLOSED",
+};
+
 export interface MuAdapterOptions {
   /** Defaults to mu's own resolution (MU_DB_PATH > state dir). */
   dbPath?: string;
@@ -224,8 +236,15 @@ export function createMuAdapter(options: MuAdapterOptions = {}): MuAdapter {
       run((d): WorkGraph => {
         const tasks = listTasks(d, ws);
         const rawEdges = listWorkstreamEdges(d, ws);
-        const delegates = listDelegates(d, undefined, ws);
+        // Delegates judging tasks here usually live in another workstream (scratch):
+        // include them, keyed by their own workstream.
+        const own = listDelegates(d, undefined, ws);
+        const foreign = listDelegates(d).filter(
+          (c) => c.workstream !== ws && c.record?.workstream === ws,
+        );
+        const delegates = [...own, ...foreign];
         const key = (id: string) => `${ws}/${id}`;
+        const dkey = (c: DelegateRow) => `${c.workstream}/${c.task}`;
         const unblocks = computeUnblocksCounts(
           tasks.map((t) => ({ id: t.name, status: t.status })),
           rawEdges,
@@ -243,7 +262,7 @@ export function createMuAdapter(options: MuAdapterOptions = {}): MuAdapter {
           const l = judgedBy.get(j.id);
           if (l) l.push(c);
           else judgedBy.set(j.id, [c]);
-          edges.push({ from: key(c.task), to: key(j.id), kind: "judges" });
+          edges.push({ from: dkey(c), to: key(j.id), kind: "judges" });
         }
 
         const toNode = (t: TaskRow): WorkNode => {
@@ -279,10 +298,28 @@ export function createMuAdapter(options: MuAdapterOptions = {}): MuAdapter {
           collapsed = tasks.length - visible.length;
         }
         const ids = new Set(visible.map((t) => key(t.name)));
+        const foreignNodes: WorkNode[] = foreign
+          .filter((c) => ids.has(`${ws}/${c.record?.task}`))
+          .map((c) => {
+            ids.add(dkey(c));
+            return {
+              key: dkey(c),
+              id: c.task,
+              title: c.request.label ? `delegate: ${c.request.label}` : `delegate: ${c.task}`,
+              kind: "delegate",
+              status: DELEGATE_STATUS[c.state] ?? "OPEN",
+              substate: c.verdict ?? c.state,
+              owner: c.agent,
+              model: c.request.model ?? null,
+              unblocksCount: 0,
+              sessionBindings: [],
+              branchCount: 0,
+            };
+          });
         return {
           workstream: ws,
           latestSeq: muLatestSeq(d, ws),
-          nodes: visible.map(toNode),
+          nodes: [...visible.map(toNode), ...foreignNodes],
           edges: edges.filter((e) => ids.has(e.from) && ids.has(e.to)),
           ...(opts.closed !== true ? { collapsedClosed: collapsed } : {}),
         };
@@ -292,7 +329,7 @@ export function createMuAdapter(options: MuAdapterOptions = {}): MuAdapter {
       run((d): TaskDetail | null => {
         const t = listTasks(d, ws).find((x) => x.name === id);
         if (!t) return null;
-        const calls = listDelegates(d, undefined, ws).filter(
+        const calls = listDelegates(d).filter(
           (c) => c.task === id || (c.record?.workstream === ws && c.record.task === id),
         );
         const judging = calls.filter((c) => c.record?.task === id && c.task !== id);

@@ -131,8 +131,14 @@ The critique (`delegate_thread-graph-critiqu_c7ac7dd8`) corrected several facts 
 5. **Actor types are more varied than "the human".** Several OS usernames across synced machines, plus daemons (`reaper`, `mu delegates prune`, `system`). The lane model must classify actor types, not assume one human.
 6. **Parallel tool calls** defeat both timestamp heuristics and "last running tool" anchors.
 
-### Reality check on topology
-Only **1 of 4,220** local pi sessions has a `parentSession`. Today's real shape is a **shallow fan-out**: one orchestrator session → tasks → worker/delegate sessions. Deep fork trees mostly don't exist yet. That changes, though, once `mural` makes forking cheap (the guiding idea), so the model must allow them without being built around them.
+### Topology: today vs. target
+Only **1 of 4,220** local pi sessions has a `parentSession`, and today’s shape is a shallow fan-out (one orchestrator → tasks → workers/delegates). **That reflects what the TUI makes cheap, not what mural is for.** mural improves the workflow rather than replicating the TUI. Once forking a thread, splitting a question into delegates, and promoting a branch to a task are one gesture each, expect **much wider fan-out and real fork trees**: many short exploratory branches per goal, most abandoned, a few joined back.
+
+So the views are designed for the target, not for today’s data:
+- **Wide fan-out is the normal case.** Waves of 5–20 delegates or workers per question, collapsed into one wave node with a verdict tally that expands on demand.
+- **Deep and bushy fork trees.** Branch points on user prompts, abandoned branches collapsed but reachable, the joined-back branch highlighted.
+- **The focus track is the default lens**, because the full graph will be too big to read once forking is cheap.
+- **Performance is budgeted for hundreds of sessions per workstream**: pre-indexed correlations, lazy session reads, no fleet scans.
 
 ### Revised v0.3.0 plan
 1. **Upstream `mu` provenance first (exact, no heuristics):** a new `src/provenance.ts` derives `actorSession` (`pi:$PI_SESSION_ID`, extensible to other harnesses) and `actorAnchor` (the latest assistant entry id read from `$PI_SESSION_FILE`, plus the tool-call id when unique). Stamp them in `withOpContext` and `appendLog` so every verb records them. Add nullable `actor_session` / `actor_anchor` columns, expose them on `listLogs`, and have `mu_delegate` pass the exact `toolCallId` and leaf. Local-only first; sync format bump (segment v2→v3, reader before writer) as a later step.
