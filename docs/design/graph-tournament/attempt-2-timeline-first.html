@@ -1,0 +1,354 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Mural · Timeline-first track</title>
+<style>
+:root {
+  color-scheme: dark; --bg: #10121a; --panel: #171b25; --raised: #202634;
+  --line: #303746; --grid: #272f3d; --ink: #edf0f7; --muted: #a2adc2;
+  --accent: #c6b7ff; --active: #80dfc4; --open: #f5ce8b;
+  --refuted: #ffabbc; --rail: 195px;
+  font: 15px/1.5 system-ui, sans-serif;
+}
+* { box-sizing: border-box }
+body { margin: 0; color: var(--ink); background: var(--bg) }
+button, select { font: inherit; color: inherit }
+button { cursor: pointer }
+button:focus-visible, select:focus-visible, [tabindex]:focus-visible { outline: 2px solid white; outline-offset: 3px }
+button:disabled { cursor: default; opacity: .55 }
+code, time, kbd, .mono { font-family: ui-monospace, monospace; font-size: .88em }
+h1, h2, p { margin: 0 }
+small, .muted { color: var(--muted) }
+.overline { font: 650 11px/1.4 ui-monospace, monospace; letter-spacing: .13em; text-transform: uppercase; color: var(--muted) }
+.top { display: flex; gap: 28px; align-items: center; padding: 14px clamp(16px, 4vw, 58px); border-bottom: 1px solid var(--line) }
+.brand { font-weight: 760; font-size: 19px; letter-spacing: -.04em }
+.brand i { display: inline-block; margin-right: 8px; width: 10px; height: 10px; background: var(--accent); box-shadow: 3px 3px 0 #5e527e }
+.crumb { color: var(--muted); font-size: 13px }
+.crumb strong { color: var(--ink) }
+.offline { margin-left: auto; text-align: right }
+main { max-width: 1536px; margin: auto; padding: 20px clamp(14px, 4vw, 58px) 28px }
+.goal { position: sticky; top: 0; z-index: 5; display: flex; align-items: center; gap: 14px; padding: 10px 14px; background: #201b31; border: 1px solid #51436e; border-radius: 8px }
+.goal .overline { color: var(--accent) }
+.goal code { overflow-wrap: anywhere }
+.goal .control { margin-left: auto; white-space: nowrap }
+.heading { margin: 23px 0 15px }
+h1 { font-size: clamp(24px, 4vw, 36px); line-height: 1.15; letter-spacing: -.04em; margin: 4px 0 7px }
+.scenes { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px }
+.control, select { padding: 6px 10px; background: var(--raised); border: 1px solid var(--line); border-radius: 6px; font-size: 12px; font-weight: 620 }
+.control:hover:not(:disabled), .control[aria-pressed="true"] { border-color: var(--accent); color: var(--accent) }
+.workspace { display: grid; grid-template-columns: minmax(0, 1fr) 306px; align-items: start; gap: 13px }
+.board, aside { min-width: 0; background: var(--panel); border: 1px solid var(--line); border-radius: 9px; overflow: hidden }
+.boardhead, .boardfoot { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 7px; padding: 10px 13px }
+.boardhead { border-bottom: 1px solid var(--line); align-items: center }
+.boardfoot { border-top: 1px solid var(--line); color: var(--muted); font-size: 11px }
+#scroll { overflow-x: auto }
+#timeline { min-width: 606px; padding-right: 17px }
+.row { display: grid; grid-template-columns: var(--rail) minmax(0, 1fr); border-bottom: 1px solid var(--grid); min-height: 53px }
+.row:last-child { border-bottom: 0 }
+.label { display: flex; align-items: center; gap: 8px; padding: 8px 11px; position: sticky; left: 0; z-index: 3; background: var(--panel); border-right: 1px solid var(--line); border-top: none; border-bottom: none; border-left: none; text-align: left; min-width: 0 }
+.label > span:last-child { min-width: 0 }
+.label strong { display: block; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.label small { display: block; font-size: 11px }
+button.label:hover, .label[aria-pressed="true"] { background: var(--raised); color: var(--accent) }
+.band { display: flex; justify-content: space-between; align-items: center; gap: 8px; background: #141821; min-height: 31px; padding: 4px 9px 4px 11px; border-bottom: 1px solid var(--grid) }
+.band small { font-size: 11px }
+.axis { min-height: 38px }
+.plot { position: relative; background: repeating-linear-gradient(90deg, var(--grid) 0 1px, transparent 1px 20%); border-right: 1px solid var(--grid) }
+.axis time { position: absolute; top: 10px; transform: translateX(-50%); font-size: 10px; color: var(--muted) }
+.axis time:first-child { transform: translateX(3px) }
+.axis time:last-child { transform: translateX(-100%) }
+.cursor { position: absolute; top: 0; bottom: 0; border-left: 1px dotted #8e81ad; pointer-events: none }
+.span { position: absolute; display: flex; align-items: center; gap: 5px; top: 15px; height: 23px; padding: 0 8px; min-width: 3px; border: 1px solid var(--tone, #8493ac); background: var(--fill, #2a3445); color: var(--tone, #c4d0e4); overflow: hidden; text-align: left; white-space: nowrap; font: 620 10px ui-monospace, monospace }
+.span.task { border-left-width: 4px }
+.span.thread { border-radius: 99px }
+.span.clip-start { border-left: 0; border-radius: 0 99px 99px 0 }
+.span.clip-end { border-right-style: dashed }
+.span[aria-pressed="true"] { outline: 2px solid var(--accent); outline-offset: 2px }
+.active { --tone: var(--active); --fill: #1d3e3b }
+.open { --tone: var(--open); --fill: #392f24 }
+.mark { position: absolute; z-index: 2; top: 26px; transform: translate(-50%, -50%); display: grid; place-items: center; width: 25px; height: 27px; border: 1px solid transparent; padding: 0; background: none; color: var(--ink) }
+.mark.lower { top: 41px; width: 20px; height: 21px }
+.mark:hover, .mark[aria-pressed="true"] { border-color: var(--accent); border-radius: 6px; background: var(--raised) }
+.marktext { position: absolute; left: 27px; padding: 1px 5px; width: max-content; color: var(--muted); background: var(--panel); font: 11px ui-monospace, monospace; pointer-events: none }
+.marktext.before { left: auto; right: 27px }
+.shape { display: inline-flex; flex: 0 0 auto; width: 15px; height: 15px; align-items: center; justify-content: center; border: 1px solid currentColor; vertical-align: middle; font: 11px ui-monospace, monospace }
+.shape.task { border-left-width: 4px }
+.shape.thread { width: 19px; border-radius: 99px }
+.shape.check { transform: rotate(45deg); width: 12px; height: 12px }
+.shape.check b { transform: rotate(-45deg); font-size: 9px }
+.shape.refuted { color: var(--refuted) }
+.shape.fork { border-radius: 50%; border-right: 3px solid var(--accent) }
+.shape.wave { width: 15px; height: 11px; box-shadow: 2px -2px 0 var(--panel), 3px -3px 0 currentColor }
+.shape.actor { border-radius: 50% }
+.shape.agent { border: 3px double currentColor }
+.shape.daemon { border-radius: 4px 4px 7px 7px }
+.shape.prompt { border-radius: 50%; width: 9px; height: 9px; background: var(--ink) }
+.shape.tick { width: 5px; height: 19px; background: #8493ac }
+.shape.return { border: 0; font-size: 21px }
+.off-axis { border-top: 1px dashed var(--line); background: #131720; padding: 8px 12px; font-size: 12px; color: var(--muted) }
+.fork-line { position: absolute; z-index: 1; top: 26px; height: 53px; border-top: 1px solid var(--accent); border-right: 1px solid var(--accent); pointer-events: none }
+.join-line { position: absolute; z-index: 1; height: 53px; bottom: 26px; border-left: 1px solid var(--accent); pointer-events: none }
+aside { padding: 15px }
+aside h2 { margin: 8px 0 4px; font-size: 20px; line-height: 1.23; overflow-wrap: anywhere }
+aside p { margin: 9px 0; font-size: 13px; color: var(--muted) }
+.meta { display: flex; flex-wrap: wrap; gap: 5px; margin: 8px 0 }
+.chip { display: inline-flex; align-items: center; border: 1px solid var(--line); padding: 2px 7px; border-radius: 4px; font-size: 11px; color: var(--tone, var(--muted)) }
+dl { margin: 12px 0; font-size: 12px }
+dl div { border-top: 1px solid var(--grid); padding: 7px 0 }
+dt { color: var(--muted); font-size: 11px }
+dd { margin: 2px 0 0; overflow-wrap: anywhere }
+.actions { display: flex; flex-direction: column; align-items: stretch; gap: 6px }
+.actions .control { text-align: left }
+.primary { background: #30264a; border-color: #665783; color: #e1d6ff }
+.wave-list { max-height: 240px; overflow: auto; margin: 7px 0 0; padding: 0; list-style: none }
+.wave-list li { display: flex; gap: 8px; align-items: center; border-top: 1px solid var(--line); padding: 6px 3px; font-size: 12px }
+.wave-list li span:last-child { margin-left: auto; color: var(--muted) }
+.legend { margin-top: 13px; display: flex; gap: 10px 17px; flex-wrap: wrap; color: var(--muted); font-size: 11px }
+.legend span .shape { margin-right: 4px }
+@media (max-width: 930px) { .workspace { grid-template-columns: 1fr } }
+@media (max-width: 500px) { .top { gap: 12px } .goal { gap: 9px } .goal .overline { display: none } :root { --rail: 145px } }
+</style>
+</head>
+<body>
+<header class="top">
+  <span class="brand"><i aria-hidden="true"></i>mural</span>
+  <span class="crumb">Graph / <strong>Track</strong></span>
+  <span class="offline overline">Offline design mock</span>
+</header>
+<main>
+  <div class="goal">
+    <span class="shape task" aria-hidden="true"></span>
+    <span><span class="overline">Pinned goal</span> <code>mural-graph/graph_design</code></span>
+    <button class="control" id="goal" title="Return to the saved goal track">↩ Back to goal</button>
+  </div>
+  <section class="heading" aria-labelledby="scene-title">
+    <div class="overline" id="scene-date"></div>
+    <h1 id="scene-title"></h1>
+    <p id="scene-summary" class="muted"></p>
+  </section>
+  <nav class="scenes" aria-label="Mockup examples">
+    <button class="control" data-scene="track">Goal track</button>
+    <button class="control" data-scene="fork">Recorded fork</button>
+    <button class="control" data-scene="wave">Wave ×20 · fixture</button>
+  </nav>
+  <div class="workspace">
+    <section class="board" aria-label="Timeline">
+      <div class="boardhead">
+        <strong id="range" class="mono"></strong>
+        <div>
+          <button class="control" id="back" aria-label="Back in track history" title="Alt+[">←</button>
+          <button class="control" id="forward" aria-label="Forward in track history" title="Alt+]">→</button>
+          <button class="control" id="siblings">Show 4 siblings</button>
+        </div>
+      </div>
+      <div id="scroll" tabindex="0" aria-label="Scrollable timeline"><div id="timeline"></div></div>
+      <div class="boardfoot"><span>UTC · bars show observed lifetimes, tinted by state at snapshot</span><span id="scope"></span></div>
+    </section>
+    <aside aria-label="Selection inspector" id="inspector" aria-live="polite"></aside>
+  </div>
+  <div class="legend" aria-label="Visual vocabulary">
+    <span><i class="shape task" aria-hidden="true"></i> Task</span>
+    <span><i class="shape thread" aria-hidden="true">π</i> Session</span>
+    <span><i class="shape prompt" aria-hidden="true"></i> User prompt</span>
+    <span><i class="shape fork" aria-hidden="true">⎇</i> Fork point</span>
+    <span><i class="shape check" aria-hidden="true"></i> Delegate</span>
+    <span><i class="shape wave" aria-hidden="true"></i> Wave</span>
+    <span><i class="shape actor" aria-hidden="true"></i> OS user</span>
+    <span><i class="shape actor agent" aria-hidden="true"></i> Agent</span>
+    <span><i class="shape actor daemon" aria-hidden="true"></i> Daemon</span>
+  </div>
+  <noscript><p>This offline mockup uses inline JavaScript to display its example timelines.</p></noscript>
+</main>
+<script>
+// All strings are local fixture data; no file, API or network reads.
+const $ = (id) => document.getElementById(id);
+const shape = (type, glyph = '') => `<i class="shape ${type}" aria-hidden="true">${glyph}</i>`;
+const times = (s) => s.split(':').reduce((n, piece) => n * 60 + Number(piece), 0);
+const trackAt = '12:19:03';
+const scenes = {
+  track: {
+    date: '26 Nov 2026 · observed snapshot', title: 'Thread–task graph tournament',
+    summary: 'Six blockers. Follow the live worker or compare the orchestrator without attributing its work.',
+    ticks: ['12:03', '12:07', '12:11', '12:15', '12:19', '12:23'], cursor: trackAt,
+    scope: '1 bound session · 1 compared session', selection: 'attempt',
+  },
+  fork: {
+    date: '17 Nov 2026 · separate transcript replay', title: 'A fork starts at an earlier entry',
+    summary: 'Two aiv sessions. This replay has no recorded link to the pinned tournament goal.',
+    ticks: ['11:50', '11:52', '11:54', '11:56', '11:58', '12:00'],
+    scope: '51 shared entry IDs · no recorded join', selection: 'forked',
+  },
+  wave: {
+    date: 'Synthetic · scale fixture, not history', title: 'Twenty checks, one wave',
+    summary: 'Expand the wave in the inspector, not into twenty timeline lanes.',
+    ticks: ['14:00', '14:04', '14:08', '14:12', '14:16', '14:20'], cursor: '14:18:00',
+    scope: '1 grouped wave · 1 remote pane without a clock', selection: 'wave',
+  },
+};
+const details = {
+  goal: ['Task · exact', 'graph_design', 'Open · umbrella', 'The goal is defined by its six blockers, not by nearby transcript activity.',
+    [['Task', 'mural-graph/graph_design'], ['Created', '12:07:52.876Z'], ['Source', 'mu task rows + blocks edges']], [['attempt', 'Select blocker attempt_2']]],
+  attempt: ['Task · exact', 'attempt_2', 'In progress', 'Design a timeline-first track and visual vocabulary. This task blocks the pinned goal.',
+    [['Task', 'mural-graph/attempt_2'], ['Created', '12:08:14.111Z'], ['Current owner', 'attempt-2 · local pi · 01a217ca…'], ['Provenance', 'Live owner binding only; no recorded session or turn on task creation.']],
+    [['worker', 'Open current owner →'], ['goal', 'See pinned goal']]],
+  context: ['Task · exact', 'task_0', 'Closed · done', 'The tournament brief was recorded and closed within the same second. The lifetime is too short to draw as a readable bar.',
+    [['Task', 'mural-graph/task_0'], ['Created', '12:07:52.718Z'], ['Closed', '12:07:52.800Z']], [['goal', 'See pinned goal']]],
+  worker: ['Thread preview · live binding', 'attempt-2', 'Local · pi', 'The current worker session is a different identity from the pane. A fresh run would start another lane.',
+    [['Session', 'pi:01a217ca-e5a0-779b-be4c-943de9f820aa'], ['Opened', '12:18:22.752Z'], ['Task', 'mural-graph/attempt_2']], [['brief', 'Jump to opening prompt →'], ['attempt', 'Back to task']]],
+  brief: ['User prompt · transcript', 'Timeline-first assignment', 'Recorded entry', 'The opening prompt points the worker at its tournament task notes. It is not the op that created the task.',
+    [['Entry', 'ede96f56 · 12:18:23.192Z'], ['Session', 'pi:01a217ca…']], [['worker', 'Back to owner thread'], ['orchestrator', 'Open compared session →']]],
+  orchestrator: ['Thread preview · compared', 'Mural Web Frontend MVP', 'Compared · not attributed', 'The orchestrator is included by explicit comparison. The task ops are attributed to the OS user mtrojer, not to this thread.',
+    [['Session', 'pi:01a216a7-30ad-71c7-a551-ffc2af6e74de'], ['Identity', 'Same UUID before and after pane-title change'], ['Source', 'Local transcript']], [['decision', 'Jump to tournament decision →']]],
+  decision: ['User prompt · transcript', '“agreed”', 'Recorded entry', 'The user agrees to the tournament plan. This bookmark does not anchor the nearby task creation calls.',
+    [['Entry', 'edf0f22e · 12:07:21.034Z'], ['Session', 'pi:01a216a7…'], ['Forks here', 'None recorded']], [['scene:fork', 'Open separate recorded fork →'], ['check', 'See the ground-truth delegate']]],
+  check: ['Delegate · exact call', 'graph-ground-truth', 'Done · no recorded verdict', 'This standalone call returned a report. No wave label, judged task, or caller-turn join is shown from the call row.',
+    [['Task', 'scratch/delegate_graph-ground-truth_4470497f'], ['Caller', 'pi:01a216a7…'], ['Settled', '12:16:42.459Z'], ['Record target', 'None']], [['orchestrator', 'Open caller session →']]],
+  parent: ['Thread preview · transcript', 'aiv · parent', 'Historical · pi', 'The original session continues after the copied prefix. The replay zooms to its fork point.',
+    [['Session', 'pi:01a1e942-6906-70c3-94f1-432e1fc4f54d'], ['Source', 'Parent transcript header']], [['forkprompt', 'Open prompt rail anchor →'], ['forked', 'Inspect fork point']]],
+  forkprompt: ['User prompt · transcript', 'Review the fast-lane results', 'Recorded entry', 'The prompt anchors navigation. The actual fork point is the later assistant entry, not this user message.',
+    [['Entry', '8d1dd0a3 · 11:52:21.682Z'], ['Session', 'pi:01a1e942…']], [['forked', 'Jump to shared entry →']]],
+  forked: ['Fork point · exact', 'Shared entry 12a6fb3c', 'Transcript IDs agree', 'The child header points to the parent file. The last of 51 shared IDs is an assistant entry; the child starts just over two minutes later.',
+    [['Parent entry', 'pi:01a1e942… · 11:52:40.971Z'], ['Child header', 'pi:01a1e95c… · 11:54:51.800Z'], ['User prompt anchor', '8d1dd0a3'], ['Join', 'Not recorded']], [['child', 'Open child session →'], ['forkprompt', 'Open preceding prompt']]],
+  child: ['Thread preview · transcript', 'aiv · fork', 'Historical · pi', 'The new session has its own UUID. Copied entries establish lineage; no join to the parent is recorded.',
+    [['Session', 'pi:01a1e95c-2218-70c3-94f1-4331a02d3842'], ['Parent', 'pi:01a1e942…']], [['forked', 'Back to fork point']]],
+  wavetask: ['Task fixture', 'stress-fixture/branch-audit', 'In progress', 'A hypothetical judged task. Completed calls need not confirm it; no task closes automatically.',
+    [['Relation', 'Judges, not blocks']], [['wave', 'View wave of 20 →']]],
+  wavecaller: ['Thread fixture', 'Orchestrator', 'Live · pi', 'A fixture caller that splits one question into twenty calls.',
+    [['Wave group', 'Caller × workstream × wave label']], [['wave', 'View wave of 20 →']]],
+  wave: ['Wave fixture', 'branch-audit · 20 calls', '12 confirmed · 3 refuted', 'The other 5 calls are running, queued or refused. Choose a status to narrow the list.',
+    [['Wave workstream', 'scratch'], ['Record target', 'stress-fixture/branch-audit']], [['return', 'Inspect one recorded return →']]],
+  return: ['Settlement fixture', 'Something came back', 'Refuted', 'This fixture has both a verdict on a task and a separate receipt in the caller transcript. The selected line shows only the receipt.',
+    [['Call', 'fixture-13'], ['Judged', 'stress-fixture/branch-audit'], ['Returned to', 'Caller · recorded settlement entry · 14:14:00Z']], [['wavetask', 'Open judged task →'], ['wave', 'Back to wave']]],
+};
+const mark = (id, at, kind, glyph = '', text = '', before = false) => ({ id, at, kind, glyph, text, before });
+const band = (title, note) => `<div class="band"><span class="overline">${title}</span><small>${note}</small></div>`;
+let states = [{ scene: 'track', item: 'attempt' }], index = 0, siblings = false, goalItem = 'attempt', goalScroll = 0;
+let filter = 'All calls';
+const current = () => states[index];
+function go(target) {
+  if (current().scene === 'track' && target.startsWith('scene:')) {
+    goalItem = current().item;
+    goalScroll = $('scroll').scrollLeft;
+  }
+  const scene = target.startsWith('scene:') ? target.slice(6) : current().scene;
+  const item = target.startsWith('scene:') ? (scene === 'track' ? goalItem : scenes[scene].selection) : target;
+  if (scene === current().scene && item === current().item) return;
+  states = [...states.slice(0, index + 1), { scene, item }];
+  index++;
+  render();
+}
+function historyStep(step) {
+  if (index + step < 0 || index + step >= states.length) return;
+  index += step;
+  render();
+}
+function render() {
+  const { scene, item } = current();
+  const focus = document.activeElement?.dataset.item;
+  const scroll = $('scroll').dataset.scene === scene ? $('scroll').scrollLeft : scene === 'track' ? goalScroll : 0;
+  $('scroll').dataset.scene = scene;
+  const { date, title, summary, ticks, cursor, scope } = scenes[scene];
+  $('scene-date').textContent = date;
+  $('scene-title').textContent = title;
+  $('scene-summary').textContent = summary;
+  $('range').textContent = `${ticks[0]}–${ticks[5]} UTC`;
+  $('scope').textContent = scope;
+  $('siblings').hidden = scene !== 'track';
+  $('siblings').textContent = siblings ? 'Hide 4 siblings' : 'Show 4 siblings';
+  $('siblings').setAttribute('aria-expanded', siblings);
+  $('back').disabled = index === 0;
+  $('forward').disabled = index === states.length - 1;
+  document.querySelectorAll('[data-scene]').forEach((b) => b.setAttribute('aria-pressed', b.dataset.scene === scene));
+  const from = times(`${ticks[0]}:00`), to = times(`${ticks[5]}:00`);
+  const x = (at) => (times(at) - from) * 100 / (to - from);
+  const clamp = (n) => Math.max(0, Math.min(100, n));
+  const rule = cursor ? `<i class="cursor" style="left:${x(cursor)}%" aria-hidden="true"></i>` : '';
+  const row = ({ id, title, subtitle, kind, tone = '', bar, start, end, continues = false, marks = [], line = '', glyph = '' }) => {
+    const pressed = item === id;
+    const lo = start === undefined ? 0 : x(start), hi = continues ? 100 : end === undefined ? 0 : x(end);
+    return `<div class="row"><button class="label" data-item="${id}" aria-pressed="${pressed}">${shape(kind, glyph)}<span><strong>${title}</strong><small>${subtitle}</small></span></button>
+      <div class="plot">${rule}${line}${start ? `<button class="span ${kind} ${tone} ${lo < 0 ? 'clip-start' : ''} ${continues ? 'clip-end' : ''}" data-item="${id}" aria-label="${title} lifetime" aria-pressed="${pressed}" style="left:${clamp(lo)}%;width:${clamp(hi) - clamp(lo)}%">${lo < 0 ? '‹ ' : ''}${bar ?? ''}${continues ? ' ›' : ''}</button>` : ''}
+      ${marks.map((m) => `<button class="mark ${m.id === 'forkprompt' ? 'lower' : ''}" data-item="${m.id}" aria-label="${details[m.id][1]} at ${m.at} UTC" aria-pressed="${m.id === item}" style="left:${x(m.at)}%">${shape(m.kind, m.glyph)}${m.text ? `<span class="marktext ${m.before ? 'before' : ''}" aria-hidden="true">${m.text}</span>` : ''}</button>`).join('')}</div></div>`;
+  };
+  const ruler = `<div class="row axis"><div class="label overline">Lane / UTC</div><div class="plot">${rule}${ticks.map((t, i) => `<time style="left:${i * 20}%">${t}</time>`).join('')}</div></div>`;
+  let rows;
+  if (scene === 'track') {
+    const others = [1, 3, 4, 5].map((n) => {
+      const id = `attempt_${n}`;
+      details[id] = ['Task · exact', id, 'In progress', 'Another blocker of the tournament goal. No associated transcript is shown in this snapshot.',
+        [['Task', `mural-graph/${id}`]], [['goal', 'See pinned goal']]];
+      return row({ id, title: id, subtitle: 'Sibling · in progress', kind: 'task', tone: 'active', start: '12:08:14', end: trackAt });
+    });
+    rows = band('01 / Task lifetimes', siblings ? '7 of 7 tasks' : '3 of 7 tasks')
+      + row({ id: 'goal', title: 'graph_design', subtitle: 'Pinned · open', kind: 'task', tone: 'open', start: '12:07:52.876', end: trackAt, bar: 'OPEN · 6 BLOCKERS' })
+      + row({ id: 'context', title: 'task_0', subtitle: 'Context · closed', kind: 'task', marks: [mark('context', '12:07:52.800', 'tick', '', 'closed <1s')] })
+      + row({ id: 'attempt', title: 'attempt_2', subtitle: 'Work · in progress', kind: 'task', tone: 'active', start: '12:08:14.111', end: trackAt, bar: 'IN PROGRESS' })
+      + (siblings ? others.join('') : '')
+      + band('02 / Sessions', 'Current owner binding')
+      + row({ id: 'worker', title: 'attempt-2', subtitle: 'pi · current owner', kind: 'thread', glyph: 'π', tone: 'active', start: '12:18:22.752', end: trackAt, marks: [mark('brief', '12:18:23.192', 'prompt', '', 'opening prompt', true)] })
+      + band('03 / Compared', 'Not attributed to the goal')
+      + row({ id: 'orchestrator', title: 'Orchestrator', subtitle: 'pi · manually compared', kind: 'thread', glyph: 'π', start: '06:59:45.454', end: trackAt, marks: [mark('decision', '12:07:21.034', 'prompt', '', 'decision'), mark('check', '12:16:42.459', 'check', '<b>✓</b>', 'delegate done', true)] })
+      + '<div class="off-axis">No recorded task → turn links in this track. Horizontal alignment is not attribution.</div>';
+  } else if (scene === 'fork') {
+    const point = '11:52:40.971', child = '11:54:51.800';
+    const line = item === 'forked' ? `<i class="fork-line" style="left:${x(point)}%;width:${x(child) - x(point)}%" aria-hidden="true"></i>` : '';
+    rows = band('Session lineage', 'Selected connector: parent entry → child start')
+      + row({ id: 'parent', title: 'aiv · parent', subtitle: 'pi · …01a1e942', kind: 'thread', glyph: 'π', start: '11:26:46.022', continues: true, line, marks: [mark('forkprompt', '11:52:21.682', 'prompt', '', '', true), mark('forked', point, 'fork', '⎇', '12a6fb3c')] })
+      + row({ id: 'child', title: 'aiv · fork', subtitle: 'pi · …01a1e95c', kind: 'thread', glyph: 'π', start: child, continues: true, bar: 'CHILD STARTS' })
+      + '<div class="off-axis">Both sessions continue beyond this window. No join is recorded.</div>';
+  } else {
+    const line = item === 'return' ? `<i class="join-line" style="left:${x('14:14:00')}%" aria-hidden="true"></i>` : '';
+    rows = band('Task lifetimes', 'Synthetic example')
+      + row({ id: 'wavetask', title: 'branch-audit', subtitle: 'Work · in progress', kind: 'task', tone: 'active', start: '14:01:00', end: cursor, bar: 'IN PROGRESS' })
+      + band('Sessions & returns', '1 lane + 1 collapsed wave')
+      + row({ id: 'wavecaller', title: 'Orchestrator', subtitle: 'pi · fixture', kind: 'thread', glyph: 'π', tone: 'active', start: '13:50:00', end: cursor, marks: [mark('return', '14:14:00', 'return', '↩', 'caller receipt', true)] })
+      + row({ id: 'wave', title: 'branch-audit', subtitle: '20 calls · 12✓ 3✕ 5…', kind: 'wave', line, marks: [mark('wave', '14:04:00', 'wave', '⇉', '20 calls'), mark('return', '14:14:00', 'check refuted', '<b>✕</b>', 'refuted', true)] })
+      + '<div class="off-axis">Off ruler: remote-loop / pane_only · live Glance, no transcript or known session bounds</div>';
+  }
+  $('timeline').innerHTML = ruler + rows;
+  $('scroll').scrollLeft = scroll;
+  const [kind, name, status, description, facts, actions] = details[item];
+  $('inspector').innerHTML = `<div class="overline">Inspector / ${kind}</div><h2>${name}</h2><div class="meta"><span class="chip">${status}</span></div><p>${description}</p>
+    <dl>${facts.map(([key, value]) => `<div><dt>${key}</dt><dd class="mono">${value}</dd></div>`).join('')}</dl>
+    <div class="actions">${actions.map(([target, text], i) => `<button class="control ${i === 0 ? 'primary' : ''}" data-item="${target}">${text}</button>`).join('')}</div>
+    ${item === 'wave' ? `<p><label>Filter checks <select id="filter">${['All calls', 'Confirmed', 'Refuted', 'Running', 'Queued', 'Refused'].map((s) => `<option${s === filter ? ' selected' : ''}>${s}</option>`).join('')}</select></label></p><ul class="wave-list" id="wave-list"></ul>` : ''}`;
+  if (item === 'wave') renderWave();
+  if (focus) {
+    const replacement = [...document.querySelectorAll('[data-item]')].find((b) => b.dataset.item === focus);
+    (replacement ?? $('inspector').querySelector('button'))?.focus({ preventScroll: true });
+  }
+}
+function renderWave() {
+  const states = [...Array(12).fill('Confirmed'), ...Array(3).fill('Refuted'), 'Running', 'Running', 'Queued', 'Queued', 'Refused'];
+  $('wave-list').innerHTML = states.map((state, i) => filter !== 'All calls' && filter !== state ? '' :
+    `<li>${shape('check')} <code>fixture-${String(i + 1).padStart(2, '0')}</code><span>${state}</span></li>`).join('');
+}
+document.addEventListener('click', (e) => {
+  const b = e.target.closest('button');
+  if (!b) return;
+  if (b.dataset.item) go(b.dataset.item);
+  else if (b.dataset.scene) go(`scene:${b.dataset.scene}`);
+  else if (b.id === 'goal') { if (current().scene === 'track') go('goal'); else go('scene:track'); }
+  else if (b.id === 'back') historyStep(-1);
+  else if (b.id === 'forward') historyStep(1);
+  else if (b.id === 'siblings') {
+    siblings = !siblings;
+    if (!siblings && /^attempt_/.test(current().item)) go('attempt');
+    else render();
+  }
+});
+document.addEventListener('change', (e) => {
+  if (e.target.id === 'filter') { filter = e.target.value; renderWave(); }
+});
+document.addEventListener('keydown', (e) => {
+  if (!e.altKey || (e.code !== 'BracketLeft' && e.code !== 'BracketRight')) return;
+  e.preventDefault();
+  historyStep(e.code === 'BracketLeft' ? -1 : 1);
+});
+render();
+</script>
+</body>
+</html>
