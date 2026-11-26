@@ -35,3 +35,9 @@ In `Next` (and anywhere both appear: Agents, Cmd+K, Graph side panels), task ite
 
 ### Native Thread Telemetry Strip (v0.3.1)
 - Surface structured telemetry directly on `AgentSummary` and as a clean native status strip in `ThreadView`: `cwd` (from `mu` / transcript header / `murmur`), `model`, `provider`, `effort`, `context_pct` / `context_tokens` / `context_window`, `usage.cache_read` / `cache_write` / `cost_total` (no fragile terminal scraping — uses structured fields directly, and strips the redundant cwd + usage footer lines from `AnsiText`).
+
+### Keyboard Navigation & Cross-Tab Workflow Audit (v0.3.1)
+- End-to-end audit of every workflow in and between tabs (`Next`, `Agents`, `Graph`, `Goal`, `Thread`, `TaskDetail`, `ArtifactPreview`, `ThreadDrawer`, `WorktreeDiffPanel`, `CommandPalette`, `Composer`):
+  - Direct keyboard tab switching (e.g. `1`/`2`/`3`/`4` or `g n`/`g a`/`g g`/`g o` when not typing).
+  - Consistent `j`/`k`/`Enter`/`Space`/`Esc`/`/`/`?` across every list, canvas, outline, drawer, and modal (no focus traps, no key collisions, deterministic `Esc` peel-off order).
+  - Every keybinding shown in `?` (`ShortcutHelp`) verified against real handlers, and every handler documented in `?`.
