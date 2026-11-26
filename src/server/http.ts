@@ -6,6 +6,7 @@ import { serve } from "@hono/node-server";
 import { Hono } from "hono";
 import { streamSSE } from "hono/streaming";
 import type { ActionTarget, InlineComment } from "../shared/types.js";
+import { createFiles, type Files } from "./files.js";
 import type { Outcome, Projector } from "./projector.js";
 import { createSessionStreams, type SessionStreams } from "./session-stream.js";
 import { readWorktreeDiff } from "./worktree-diff.js";
@@ -34,6 +35,8 @@ export interface AppOptions {
   heartbeatMs?: number;
   /** Test seam; defaults to a hub over `projector`. */
   sessionStreams?: SessionStreams;
+  /** Test seam for file roots. */
+  files?: Files;
 }
 
 const isString = (v: unknown): v is string => typeof v === "string";
@@ -196,6 +199,32 @@ export function createApp(opts: AppOptions): Hono {
     const path = c.req.query("path");
     if (!path) return c.json({ error: "path required" }, 400);
     return bytes(c as never, await projector.asset(path));
+  });
+  const files = opts.files ?? createFiles();
+  app.get("/api/files", async (c) => {
+    const path = c.req.query("path");
+    if (!path) return c.json({ error: "path required" }, 400);
+    const key = c.req.query("session");
+    const cwd = key ? await projector.sessionCwd(key) : null;
+    const r = files.info(path, cwd);
+    return r.ok ? c.json(r.data) : c.json({ error: r.message }, r.status);
+  });
+  app.get("/artifact/:rootId/*", (c) => {
+    const prefix = `/artifact/${c.req.param("rootId")}/`;
+    let rel: string;
+    try {
+      rel = decodeURIComponent(c.req.path.slice(prefix.length));
+    } catch {
+      return c.json({ error: "bad path" }, 403);
+    }
+    const r = files.artifact(c.req.param("rootId"), rel);
+    if (!r.ok) return c.json({ error: r.message }, r.status);
+    return c.body(new Uint8Array(r.data.data), 200, {
+      "content-type": r.data.mime,
+      "content-security-policy": "sandbox allow-scripts",
+      "x-content-type-options": "nosniff",
+      "cache-control": "no-store",
+    });
   });
   app.get("/api/search", async (c) =>
     c.json(

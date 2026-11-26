@@ -1,0 +1,208 @@
+// Read-only file preview + artifact serving. Every path is realpath'd and must sit inside an
+// allowed root (session cwd, agent worktree, ~/.pi/agent, mu state dir); roots are exposed only
+// as opaque ids, never raw paths.
+import { createHash } from "node:crypto";
+import { readFileSync, realpathSync, statSync } from "node:fs";
+import { homedir } from "node:os";
+import { dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import type { FileInfo } from "../shared/types.js";
+
+export const MAX_FILE_BYTES = 20 * 1024 * 1024;
+export const MAX_TEXT_BYTES = 1024 * 1024;
+
+export type FileResult<T> =
+  | { ok: true; data: T }
+  | { ok: false; status: 403 | 404; message: string };
+
+const LANG: Record<string, string> = {
+  ".ts": "typescript",
+  ".tsx": "tsx",
+  ".js": "javascript",
+  ".jsx": "jsx",
+  ".mjs": "javascript",
+  ".cjs": "javascript",
+  ".json": "json",
+  ".css": "css",
+  ".scss": "scss",
+  ".py": "python",
+  ".rs": "rust",
+  ".go": "go",
+  ".java": "java",
+  ".c": "c",
+  ".h": "c",
+  ".cpp": "cpp",
+  ".hpp": "cpp",
+  ".rb": "ruby",
+  ".sh": "bash",
+  ".bash": "bash",
+  ".zsh": "bash",
+  ".yml": "yaml",
+  ".yaml": "yaml",
+  ".toml": "toml",
+  ".sql": "sql",
+  ".xml": "xml",
+  ".diff": "diff",
+  ".patch": "diff",
+  ".txt": "text",
+  ".log": "text",
+  ".csv": "text",
+  ".ini": "ini",
+};
+
+const IMAGE: Record<string, string> = {
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".gif": "image/gif",
+  ".webp": "image/webp",
+  ".svg": "image/svg+xml",
+  ".bmp": "image/bmp",
+  ".ico": "image/x-icon",
+  ".avif": "image/avif",
+};
+
+const OTHER_MIME: Record<string, string> = {
+  ".md": "text/markdown; charset=utf-8",
+  ".markdown": "text/markdown; charset=utf-8",
+  ".html": "text/html; charset=utf-8",
+  ".htm": "text/html; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8",
+  ".mjs": "text/javascript; charset=utf-8",
+  ".json": "application/json; charset=utf-8",
+  ".map": "application/json; charset=utf-8",
+  ".woff": "font/woff",
+  ".woff2": "font/woff2",
+  ".wasm": "application/wasm",
+  ".pdf": "application/pdf",
+};
+
+export function classify(file: string): { kind: FileInfo["kind"]; lang?: string; mime: string } {
+  const ext = extname(file).toLowerCase();
+  if (ext === ".md" || ext === ".markdown")
+    return { kind: "markdown", lang: "markdown", mime: OTHER_MIME[ext] as string };
+  if (ext === ".html" || ext === ".htm")
+    return { kind: "html", lang: "html", mime: OTHER_MIME[ext] as string };
+  if (IMAGE[ext]) return { kind: "image", mime: IMAGE[ext] };
+  const lang = LANG[ext];
+  if (lang) return { kind: "code", lang, mime: OTHER_MIME[ext] ?? "text/plain; charset=utf-8" };
+  return { kind: "binary", mime: OTHER_MIME[ext] ?? "application/octet-stream" };
+}
+
+const inside = (root: string, real: string) =>
+  real === root || real.startsWith(root.endsWith(sep) ? root : root + sep);
+
+const real = (p: string): string | null => {
+  try {
+    return realpathSync(p);
+  } catch {
+    return null;
+  }
+};
+
+export interface FilesOptions {
+  /** Defaults to `~/.pi/agent`. */
+  piAgentDir?: string;
+  /** Defaults to mu's state dir (`MU_DB_PATH` dir, `MU_STATE_DIR`, else `$XDG_STATE_HOME/mu5`). */
+  stateDir?: string;
+  env?: NodeJS.ProcessEnv;
+}
+
+export interface Files {
+  /** `path` may be absolute, `~/`, or relative to `cwd`. `cwd` also covers the agent worktree. */
+  info(path: string, cwd: string | null): FileResult<FileInfo>;
+  /** Raw bytes for `/artifact/<rootId>/<relpath>`. */
+  artifact(rootId: string, relpath: string): FileResult<{ mime: string; data: Buffer }>;
+}
+
+export function createFiles(opts: FilesOptions = {}): Files {
+  const env = opts.env ?? process.env;
+  const home = homedir();
+  const stateDir =
+    opts.stateDir ??
+    (env.MU_DB_PATH
+      ? dirname(env.MU_DB_PATH)
+      : (env.MU_STATE_DIR ?? join(env.XDG_STATE_HOME || join(home, ".local", "state"), "mu5")));
+  const fixed = [opts.piAgentDir ?? join(home, ".pi", "agent"), stateDir];
+  // rootId -> realpath root; ids are stable (hash of the root) and only ever issued by us.
+  const issued = new Map<string, string>();
+  const idOf = (root: string) => {
+    const id = createHash("sha256").update(root).digest("hex").slice(0, 12);
+    issued.set(id, root);
+    return id;
+  };
+  const rootsFor = (cwd: string | null) =>
+    [...(cwd ? [cwd] : []), ...fixed].flatMap((r) => {
+      const rr = real(r);
+      return rr ? [rr] : [];
+    });
+
+  /** Realpath + root containment + regular file + size. */
+  function check(
+    file: string,
+    roots: string[],
+  ): FileResult<{ real: string; root: string; size: number }> {
+    const rp = real(file);
+    if (!rp) return { ok: false, status: 404, message: "not found" };
+    const root = roots.find((r) => inside(r, rp));
+    if (!root) return { ok: false, status: 403, message: "outside allowed roots" };
+    const st = statSync(rp);
+    if (!st.isFile()) return { ok: false, status: 404, message: "not a regular file" };
+    if (st.size > MAX_FILE_BYTES) return { ok: false, status: 403, message: "file too large" };
+    return { ok: true, data: { real: rp, root, size: st.size } };
+  }
+
+  return {
+    info(path, cwd) {
+      let p = path.trim();
+      if (!p || p.includes("\0")) return { ok: false, status: 404, message: "not found" };
+      if (p === "~") p = home;
+      else if (p.startsWith("~/")) p = join(home, p.slice(2));
+      if (!isAbsolute(p)) {
+        if (!cwd) return { ok: false, status: 404, message: "no session cwd for relative path" };
+        p = resolve(cwd, p);
+      }
+      const r = check(p, rootsFor(cwd));
+      if (!r.ok) return r;
+      const { real: rp, root, size } = r.data;
+      const c = classify(rp);
+      const base: FileInfo = {
+        path: rp,
+        kind: c.kind,
+        ...(c.lang ? { lang: c.lang } : {}),
+        size,
+        mime: c.mime,
+        truncated: false,
+        rawUrl: `/artifact/${idOf(root)}/${relative(root, rp).split(sep).map(encodeURIComponent).join("/")}`,
+      };
+      if (c.kind === "markdown" || c.kind === "html" || c.kind === "code") {
+        try {
+          const buf = readFileSync(rp);
+          base.truncated = buf.length > MAX_TEXT_BYTES;
+          base.text = buf.subarray(0, MAX_TEXT_BYTES).toString("utf8");
+        } catch {
+          return { ok: false, status: 404, message: "unreadable" };
+        }
+      }
+      return { ok: true, data: base };
+    },
+
+    artifact(rootId, relpath) {
+      const root = issued.get(rootId);
+      if (!root) return { ok: false, status: 404, message: "unknown root" };
+      const parts = relpath.split(/[\\/]/);
+      if (!relpath || relpath.includes("\0") || parts.includes(".."))
+        return { ok: false, status: 403, message: "bad path" };
+      const r = check(join(root, relpath), [root]);
+      if (!r.ok) return r;
+      try {
+        return {
+          ok: true,
+          data: { mime: classify(r.data.real).mime, data: readFileSync(r.data.real) },
+        };
+      } catch {
+        return { ok: false, status: 404, message: "unreadable" };
+      }
+    },
+  };
+}
