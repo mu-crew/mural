@@ -62,6 +62,37 @@ describe("splitLinks", () => {
   });
 });
 
+describe("splitLinks false positives", () => {
+  const linked = (t: string) =>
+    splitLinks(t).filter((p) => typeof p !== "string" && p.type === "file").length;
+  it.each([
+    "console.log",
+    "res.json",
+    "process.env",
+    "import.meta.env",
+    "mutex.lock",
+    "Node.js",
+    "docs.rs",
+    "bun.sh",
+    "a.c",
+    "foo.ts(x)",
+    "user@host.md",
+  ])("does not link %s", (t) => {
+    expect(linked(`see ${t} here`)).toBe(0);
+    expect(parseFileRef(t)).toBeNull();
+  });
+  it.each(["src/a.ts:12", "docs/x.md", "./report.html", "~/notes.md", "report.html"])(
+    "links %s",
+    (t) => {
+      expect(linked(`see ${t} here`)).toBe(1);
+      expect(parseFileRef(t)).not.toBeNull();
+    },
+  );
+  it("malformed href renders plain text", () => {
+    expect(md("[x](%E0%A4%A)")).toContain("<span>x</span>");
+  });
+});
+
 describe("Markdown links", () => {
   it("http links open a new tab with noopener", () => {
     const h = md("[x](https://a.dev) and https://b.dev/p");

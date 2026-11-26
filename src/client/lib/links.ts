@@ -15,6 +15,18 @@ export type LinkPart =
 /** Known extensions only: avoids linking `1.2.3`, `e.g.` and similar prose. */
 const EXT =
   "md|markdown|html|htm|ts|tsx|js|jsx|mjs|cjs|json|jsonl|css|scss|py|rs|go|sh|bash|zsh|yml|yaml|toml|txt|svg|png|jpe?g|gif|webp|sql|c|h|cpp|hpp|java|kt|rb|lock|log|csv|diff|patch|xml|ini|env";
+/** Bare tokens (no `/`) are linked only for these: never method/member/domain lookalikes (`res.json`, `Node.js`, `docs.rs`, `a.c`). */
+const BARE_EXT = new Set(
+  "md markdown html htm txt ts tsx py css csv yml yaml toml svg png jpg jpeg gif webp".split(" "),
+);
+
+/** `src/a.ts` / `./x` / `~/x` always link; a bare `name.ext` needs a document/code ext, no `@`, no call `(`. */
+function acceptPath(path: string, next?: string): boolean {
+  if (path.includes("/")) return true;
+  const ext = path.slice(path.lastIndexOf(".") + 1).toLowerCase();
+  return BARE_EXT.has(ext) && !path.includes("@") && next !== "(";
+}
+
 const PATH_SRC = `(?:~\\/|\\/|\\.{1,2}\\/)?(?:[\\w@.+-]+\\/)*[\\w@+-][\\w@.+-]*\\.(?:${EXT})`;
 const POS_SRC = "(?::(\\d+)(?::(\\d+))?)?";
 const FILE_ONLY = new RegExp(`^(${PATH_SRC})${POS_SRC}$`, "i");
@@ -49,7 +61,7 @@ function trimUrl(u: string): string {
 /** Parses a whole string as one file ref (`src/a.ts:12:3`), else null. Used for inline code and hrefs. */
 export function parseFileRef(s: string): FileRef | null {
   const m = FILE_ONLY.exec(s.trim());
-  if (!m) return null;
+  if (!m || !acceptPath(m[1] as string)) return null;
   return fileRef(m[1] as string, m[2], m[3]);
 }
 
@@ -79,6 +91,7 @@ export function splitLinks(text: string): LinkPart[] {
       const u = trimUrl(url);
       push(m.index, u.length, { type: "url", text: u, href: u });
     } else if (path) {
+      if (!acceptPath(path, text[m.index + whole.length])) continue;
       push(m.index, whole.length, { type: "file", text: whole, ...fileRef(path, line, col) });
     }
   }

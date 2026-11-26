@@ -86,7 +86,7 @@ export function collectArtifacts(tree: ConversationTree): ArtifactRef[] {
       const t = toolPath(tc);
       if (t) add({ path: t.path, kind: kindOfPath(t.path), source: t.source, turnId: n.id });
     }
-    for (const p of splitLinks(n.text))
+    for (const p of splitLinks(n.text.replace(/```[\s\S]*?(?:```|$)/g, " ")))
       if (typeof p !== "string" && p.type === "file")
         add({ path: p.path, kind: kindOfPath(p.path), source: "link", turnId: n.id });
   }
