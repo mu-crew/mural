@@ -348,3 +348,83 @@ export interface SessionStreamEvent {
   tree: ConversationTree;
   runningTool?: RunningTool;
 }
+
+// ---- v0.3.0 Goal, Provenance Receipts & Visual Vocabulary ----------------
+
+export type ActorKind = "os_user" | "agent" | "session" | "daemon" | "literal_user" | "unknown";
+
+export interface ActorBadgeInfo {
+  kind: ActorKind;
+  label: string;
+  harness?: string;
+}
+
+export interface Receipt {
+  source: string;
+  precision: "entity" | "entry" | "tool_call";
+  durability: "durable" | "live_only";
+}
+
+export interface ReturnPort {
+  callId?: string;
+  sourceTaskKey?: string;
+  sourceSessionKey?: string;
+  targetSessionKey: string;
+  targetEntryId: string;
+  kind: "delegate_settle" | "branch_summary";
+  verdict?: string;
+  summary: string;
+  receipt: Receipt;
+}
+
+export interface GoalWave {
+  id: string;
+  workstream: string;
+  wave: string;
+  callerSessionKey?: string;
+  callerTurnId?: string;
+  calls: {
+    callId: string;
+    taskKey: string;
+    targetTaskKey?: string;
+    state: string;
+    verdict?: string;
+    sessionKey?: string;
+    model?: string;
+    pruned?: boolean;
+  }[];
+  tally: {
+    confirmed: number;
+    refuted: number;
+    pending: number;
+    refused: number;
+    pruned: number;
+  };
+  receipt: Receipt;
+}
+
+export interface GoalFork {
+  parentSessionKey: string;
+  childSessionKey: string;
+  originEntryId?: string;
+  displayPromptId?: string;
+  receipt: Receipt;
+}
+
+/** `GET /api/goals/:ws/:id` — exact read-only Goal dependency cone & provenance. */
+export interface GoalData {
+  goalKey: string;
+  workstream: string;
+  id: string;
+  title: string;
+  status: string;
+  nodes: WorkNode[];
+  edges: WorkEdge[];
+  /** Count of downstream open tasks blocked by each node key. */
+  blocksDownstream: Record<string, number>;
+  waves: GoalWave[];
+  returns: ReturnPort[];
+  forks: GoalFork[];
+  /** Live-only owner bindings (explicitly marked durability: "live_only"). */
+  liveOwners: Record<string, { agent: string; sessionKey?: string; receipt: Receipt }>;
+}
