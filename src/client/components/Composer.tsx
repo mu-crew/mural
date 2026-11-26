@@ -272,7 +272,7 @@ export function Composer({
         )}
 
         <PastedImagePills images={paste.images} onRemove={paste.remove} notice={paste.notice} />
-        <div className="flex items-start gap-2">
+        <div className="rounded-lg border border-zinc-700 bg-zinc-950 focus-within:border-sky-500/60">
           {mode.answer ? (
             <input
               aria-label="Keys to answer"
@@ -283,12 +283,12 @@ export function Composer({
               onKeyDown={(e) => {
                 if (e.key === "Escape") e.currentTarget.blur();
               }}
-              className="flex-1 rounded border border-zinc-700 bg-zinc-950 px-2 py-1 text-sm text-zinc-200 disabled:opacity-50"
+              className="w-full bg-transparent px-3 py-2 text-sm text-zinc-200 outline-none disabled:opacity-50"
             />
           ) : (
             <textarea
               aria-label="Message"
-              placeholder="Message the agent…"
+              placeholder="Message the agent… (⌘↵ to send)"
               rows={2}
               value={text}
               disabled={locked || !mode.send}
@@ -312,94 +312,96 @@ export function Composer({
                   e.currentTarget.blur();
                 }
               }}
-              className="flex-1 rounded border border-zinc-700 bg-zinc-950 px-2 py-1 text-sm text-zinc-200 disabled:opacity-50"
+              className="w-full resize-none bg-transparent px-3 pt-2 pb-1 text-sm text-zinc-200 outline-none disabled:opacity-50"
             />
           )}
-          <div className="flex flex-col gap-1">
+          <div className="flex flex-wrap items-center gap-1.5 border-t border-zinc-800/80 px-2 py-1.5">
             {diffPill && diffPill.files > 0 && (
               <button
                 type="button"
                 data-action="worktree-diff"
                 onClick={onOpenDiff}
                 title={`+${diffPill.additions} −${diffPill.deletions} (d)`}
-                className="rounded border border-zinc-600 px-2 py-1 text-xs text-zinc-300 hover:bg-zinc-800"
+                className="rounded border border-zinc-700 px-2 py-0.5 text-xs text-zinc-300 hover:bg-zinc-800"
               >
                 ± {diffPill.files} file{diffPill.files === 1 ? "" : "s"}
               </button>
             )}
-            {mode.answer ? (
+            <span className="ml-auto flex items-center gap-1.5">
               <button
                 type="button"
-                data-action="answer"
-                disabled={locked || busy || !keys.trim()}
-                onClick={answer}
-                className={`${btn} bg-orange-600 text-white`}
+                data-action="jump"
+                disabled={busy || !mode.jump}
+                onClick={() => jump()}
+                className="rounded border border-zinc-700 px-2 py-0.5 text-xs text-zinc-300 hover:bg-zinc-800 disabled:opacity-40"
               >
-                Answer
+                Jump
               </button>
-            ) : (
-              <button
-                type="button"
-                data-action="send"
-                disabled={
-                  locked || busy || !mode.send || (!text.trim() && paste.images.length === 0)
-                }
-                onClick={send}
-                className={`${btn} bg-blue-600 text-white`}
-              >
-                Send
-              </button>
-            )}
-            {lastSent !== null && mode.abort && !locked && (
-              <button
-                type="button"
-                data-action="abort-edit"
-                disabled={busy}
-                onClick={abortAndEdit}
-                title="Abort the run you just started and put your prompt back to edit (Esc in the box)"
-                className={`${btn} bg-red-700 text-white`}
-              >
-                ⏹ Abort &amp; edit
-              </button>
-            )}
-            {confirmAbort ? (
-              <span className="flex gap-1">
+              {lastSent !== null && mode.abort && !locked && (
                 <button
                   type="button"
-                  data-action="abort-confirm"
-                  onClick={abort}
-                  className={`${btn} bg-red-700 text-white`}
+                  data-action="abort-edit"
+                  disabled={busy}
+                  onClick={abortAndEdit}
+                  title="Abort the run you just started and put your prompt back to edit (Esc in the box)"
+                  className="rounded bg-red-700 px-2 py-0.5 text-xs font-medium text-white hover:bg-red-600 disabled:opacity-40"
                 >
-                  Confirm abort
+                  ⏹ Abort &amp; edit
                 </button>
+              )}
+              {confirmAbort ? (
+                <span className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    data-action="abort-confirm"
+                    onClick={abort}
+                    className="rounded bg-red-700 px-2 py-0.5 text-xs font-medium text-white hover:bg-red-600"
+                  >
+                    Confirm abort
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmAbort(false)}
+                    className="rounded px-1.5 py-0.5 text-xs text-zinc-400 hover:text-zinc-200"
+                  >
+                    Cancel
+                  </button>
+                </span>
+              ) : (
                 <button
                   type="button"
-                  onClick={() => setConfirmAbort(false)}
-                  className={`${btn} text-zinc-400`}
+                  data-action="abort"
+                  disabled={locked || busy || !mode.abort}
+                  onClick={() => setConfirmAbort(true)}
+                  className="rounded border border-red-500/50 px-2 py-0.5 text-xs text-red-400 hover:bg-red-500/15 disabled:opacity-40"
                 >
-                  Cancel
+                  Abort
                 </button>
-              </span>
-            ) : (
-              <button
-                type="button"
-                data-action="abort"
-                disabled={locked || busy || !mode.abort}
-                onClick={() => setConfirmAbort(true)}
-                className={`${btn} border border-red-500/50 text-red-400`}
-              >
-                Abort
-              </button>
-            )}
-            <button
-              type="button"
-              data-action="jump"
-              disabled={busy || !mode.jump}
-              onClick={() => jump()}
-              className={`${btn} border border-zinc-600 text-zinc-300`}
-            >
-              Jump
-            </button>
+              )}
+              {mode.answer ? (
+                <button
+                  type="button"
+                  data-action="answer"
+                  disabled={locked || busy || !keys.trim()}
+                  onClick={answer}
+                  className="rounded bg-orange-600 px-3 py-0.5 text-xs font-medium text-white hover:bg-orange-500 disabled:opacity-40"
+                >
+                  Answer
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  data-action="send"
+                  disabled={
+                    locked || busy || !mode.send || (!text.trim() && paste.images.length === 0)
+                  }
+                  onClick={send}
+                  className="rounded bg-blue-600 px-3 py-0.5 text-xs font-medium text-white hover:bg-blue-500 disabled:opacity-40"
+                >
+                  Send ↵
+                </button>
+              )}
+            </span>
           </div>
         </div>
 
