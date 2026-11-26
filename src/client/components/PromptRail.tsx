@@ -1,12 +1,21 @@
 import { useEffect, useState } from "react";
 import type { ConversationTree } from "../../shared/types";
 
+export interface BranchChoice {
+  leafId: string;
+  preview: string;
+  isActive: boolean;
+  isCurrent: boolean;
+}
+
 export interface PromptMarker {
   id: string;
   index: number;
   preview: string;
   /** `/tree` branches starting at this prompt (0 = none). */
   branches: number;
+  /** Selectable branches at this fork point (for switching directly from the rail). */
+  choices: BranchChoice[];
   /** On the agent's active path. */
   active: boolean;
 }
@@ -26,6 +35,34 @@ function pathTo(tree: ConversationTree, leafId: string | null): string[] {
   return out.reverse();
 }
 
+function branchChoicesFor(
+  tree: ConversationTree,
+  nodeId: string,
+  parentId: string | null,
+  viewLeafId: string | null,
+): BranchChoice[] {
+  const bp =
+    tree.branchPoints.find((x) => x.nodeId === nodeId) ??
+    (parentId ? tree.branchPoints.find((x) => x.nodeId === parentId) : undefined);
+  if (!bp || bp.leafIds.length < 2) return [];
+  const currentLeaf = viewLeafId ?? tree.activeLeafId;
+  return bp.leafIds.map((leafId) => {
+    const p = pathTo(tree, leafId);
+    const bpIdx = p.indexOf(bp.nodeId);
+    const firstAfter =
+      p
+        .slice(bpIdx >= 0 ? bpIdx + 1 : 0)
+        .map((id) => tree.nodes[id])
+        .find((x) => x?.role === "user") ?? tree.nodes[leafId];
+    return {
+      leafId,
+      preview: preview(firstAfter?.text ?? leafId),
+      isActive: leafId === tree.activeLeafId,
+      isCurrent: leafId === currentLeaf,
+    };
+  });
+}
+
 /** One marker per user prompt on the viewed path. */
 export function promptMarkers(tree: ConversationTree, viewLeafId: string | null): PromptMarker[] {
   const activePath = new Set(pathTo(tree, tree.activeLeafId));
@@ -34,7 +71,7 @@ export function promptMarkers(tree: ConversationTree, viewLeafId: string | null)
     .filter((n) => n?.role === "user" && !n.retracted)
     .map((n, index) => {
       const node = n as NonNullable<typeof n>;
-      const own = tree.branchPoints.find((bp) => bp.nodeId === node.id)?.leafIds.length ?? 0;
+      const choices = branchChoicesFor(tree, node.id, node.parentId, viewLeafId);
       const siblings = Object.values(tree.nodes).filter(
         (x) => x.role === "user" && x.parentId === node.parentId,
       ).length;
@@ -42,7 +79,8 @@ export function promptMarkers(tree: ConversationTree, viewLeafId: string | null)
         id: node.id,
         index,
         preview: preview(node.text),
-        branches: own || (siblings > 1 ? siblings : 0),
+        branches: choices.length || (siblings > 1 ? siblings : 0),
+        choices,
         active: activePath.has(node.id),
       };
     });
@@ -65,15 +103,17 @@ interface Props {
   viewLeafId: string | null;
   currentTurnId?: string | null;
   onJump: (turnId: string) => void;
+  onSelectBranch?: (leafId: string) => void;
 }
 
 const typing = (t: EventTarget | null) =>
   t instanceof HTMLElement && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName));
 
-/** Slim scrollback rail: one marker per user prompt; `[` / `]` step prev/next prompt. */
-export function PromptRail({ tree, viewLeafId, currentTurnId, onJump }: Props) {
+/** Slim scrollback rail: one marker per user prompt; `[` / `]` step prev/next prompt; clicking `⎇ n` switches branches. */
+export function PromptRail({ tree, viewLeafId, currentTurnId, onJump, onSelectBranch }: Props) {
   const markers = promptMarkers(tree, viewLeafId);
   const [menu, setMenu] = useState<string | null>(null);
+  const [forkOpen, setForkOpen] = useState<string | null>(null);
   const ids = markers.map((m) => m.id).join("\0");
   // biome-ignore lint/correctness/useExhaustiveDependencies: `ids` stands in for `markers`
   useEffect(() => {
@@ -92,7 +132,7 @@ export function PromptRail({ tree, viewLeafId, currentTurnId, onJump }: Props) {
     <nav
       aria-label="Prompt rail"
       data-prompt-rail
-      className="flex w-8 shrink-0 flex-col items-center gap-1 overflow-y-auto border-l border-zinc-800 py-2"
+      className="relative flex w-10 shrink-0 flex-col items-center gap-1.5 border-l border-zinc-800 py-2"
     >
       {markers.map((m) => (
         <div key={m.id} className="group relative" data-prompt-anchor={m.id}>
@@ -102,21 +142,77 @@ export function PromptRail({ tree, viewLeafId, currentTurnId, onJump }: Props) {
             aria-label={`Prompt ${m.index + 1}: ${m.preview}`}
             aria-current={m.id === currentTurnId ? "true" : undefined}
             data-active-path={m.active ? "true" : undefined}
-            onClick={() => onJump(m.id)}
+            onClick={() => {
+              onJump(m.id);
+              if (m.choices.length > 1 && onSelectBranch) {
+                setForkOpen((cur) => (cur === m.id ? null : m.id));
+              } else {
+                setForkOpen(null);
+              }
+            }}
             onContextMenu={(e) => {
               e.preventDefault();
               setMenu(menu === m.id ? null : m.id);
             }}
-            className={`flex h-5 min-w-5 items-center justify-center rounded text-[10px] ${
+            className={`flex h-6 min-w-6 items-center justify-center rounded px-1 text-[11px] ${
               m.id === currentTurnId
-                ? "bg-sky-500 text-zinc-950"
-                : m.active
-                  ? "bg-zinc-600 text-zinc-100"
-                  : "bg-zinc-800 text-zinc-500"
+                ? "bg-sky-500 font-semibold text-zinc-950"
+                : m.branches > 0
+                  ? "border border-violet-500/60 bg-violet-950/60 text-violet-200 hover:bg-violet-900/60"
+                  : m.active
+                    ? "bg-zinc-600 text-zinc-100"
+                    : "bg-zinc-800 text-zinc-500"
             }`}
           >
             {m.branches > 0 ? `⎇ ${m.branches}` : "•"}
           </button>
+          {forkOpen === m.id && m.choices.length > 1 && onSelectBranch && (
+            <div
+              role="menu"
+              data-fork-popover={m.id}
+              className="absolute right-8 top-0 z-30 w-72 rounded-md border border-violet-500/50 bg-[#14161c] p-2 text-xs shadow-xl"
+            >
+              <div className="mb-1.5 flex items-center justify-between text-[11px] font-medium text-violet-300">
+                <span>⎇ Follow branch ({m.choices.length})</span>
+                <button
+                  type="button"
+                  onClick={() => setForkOpen(null)}
+                  className="text-zinc-500 hover:text-zinc-200"
+                >
+                  ✕
+                </button>
+              </div>
+              <ul className="space-y-1">
+                {m.choices.map((ch, idx) => (
+                  <li key={ch.leafId}>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onSelectBranch(ch.leafId);
+                        setForkOpen(null);
+                      }}
+                      className={`flex w-full items-start gap-1.5 rounded border px-2 py-1.5 text-left ${
+                        ch.isCurrent
+                          ? "border-sky-500/60 bg-sky-500/15 text-sky-100"
+                          : "border-zinc-800 bg-zinc-900/70 text-zinc-300 hover:border-zinc-600 hover:bg-zinc-800"
+                      }`}
+                    >
+                      <span className="shrink-0 font-mono text-[10px] text-zinc-400">
+                        #{idx + 1}
+                      </span>
+                      <span className="min-w-0 flex-1 line-clamp-2">{ch.preview}</span>
+                      {ch.isActive && (
+                        <span className="shrink-0 rounded bg-emerald-500/20 px-1 text-[10px] text-emerald-300">
+                          live
+                        </span>
+                      )}
+                      {ch.isCurrent && <span className="shrink-0 text-[10px] text-sky-300">●</span>}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
           <button
             type="button"
             aria-label="Prompt actions"

@@ -975,6 +975,7 @@ function ThreadBody({
                 viewLeafId={viewLeaf}
                 currentTurnId={turn}
                 onJump={pickTurn}
+                onSelectBranch={(leaf) => setPicked(leaf === defaultLeaf(tree) ? null : leaf)}
               />
             )}
             {preview && (
