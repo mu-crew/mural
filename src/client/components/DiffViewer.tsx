@@ -11,6 +11,7 @@ import {
   toSplit,
 } from "../lib/diff";
 import { useHighlight } from "../lib/highlight";
+import { useEscapeCapture } from "../lib/useEscapeCapture";
 import { CopyButton } from "./CopyButton";
 
 export interface DiffCommentRequest {
@@ -66,6 +67,8 @@ export function DiffViewer({
 }: Props) {
   const [mode, setMode] = useState(initialMode);
   const [open, setOpen] = useState<Set<number>>(new Set());
+  const [wide, setWide] = useState(false);
+  useEscapeCapture(wide, () => setWide(false));
   const rows = useMemo(() => parseUnified(hunks), [hunks]);
   const lang = language ?? langFromPath(path);
   const oldSide = useMemo(() => rows.filter((r) => r.kind === "ctx" || r.kind === "del"), [rows]);
@@ -100,6 +103,7 @@ export function DiffViewer({
       ...(h ? { hunk: { header: h } } : {}),
       quote: `${SIGN[r.kind]}${r.text}`,
     });
+    if (wide) setWide(false);
   };
 
   const gutter = (r: DiffRow, n: number | undefined) => (
@@ -187,17 +191,23 @@ export function DiffViewer({
   }
   flush();
 
-  return (
+  const card = (
     <div
       data-diff-viewer
       data-mode={mode}
-      className="overflow-hidden rounded border border-zinc-700 text-xs"
+      data-expanded={wide ? "true" : undefined}
+      className={`flex flex-col overflow-hidden rounded border border-zinc-700 text-xs ${
+        wide ? "h-full w-full shadow-2xl" : ""
+      }`}
     >
-      <div className="flex items-center gap-2 border-b border-zinc-700 bg-zinc-800 px-2 py-1">
+      <div className="flex shrink-0 items-center gap-2 border-b border-zinc-700 bg-zinc-800 px-2 py-1">
         <span className="font-mono text-zinc-200">{path}</span>
         <span className="text-green-400">+{stats.add}</span>
         <span className="text-red-400">-{stats.del}</span>
         {lang && <span className="text-zinc-500">{lang}</span>}
+        {onComment && (
+          <span className="text-[11px] text-amber-300/80">· click line # to comment</span>
+        )}
         <span className="ml-auto flex items-center gap-1">
           <CopyButton text={hunks} label="Copy diff" />
           {(["unified", "split"] as const).map((m) => (
@@ -211,9 +221,40 @@ export function DiffViewer({
               {m}
             </button>
           ))}
+          <button
+            type="button"
+            data-action="diff-expand"
+            aria-pressed={wide}
+            title={wide ? "Restore inline (Esc)" : "Expand wide for side-by-side review"}
+            onClick={() => {
+              if (!wide) setMode("split");
+              setWide((w) => !w);
+            }}
+            className="rounded border border-zinc-600 px-1.5 py-0.5 text-zinc-200 hover:bg-zinc-700"
+          >
+            {wide ? "⤡ Close" : "⤢ Expand"}
+          </button>
         </span>
       </div>
-      <div className="overflow-x-auto bg-zinc-900 font-mono leading-5">{out}</div>
+      <div
+        className={`overflow-auto bg-zinc-900 font-mono leading-5 ${wide ? "min-h-0 flex-1" : ""}`}
+      >
+        {out}
+      </div>
+    </div>
+  );
+
+  if (!wide) return card;
+  return (
+    // biome-ignore lint/a11y/noStaticElementInteractions: backdrop click closes expanded diff; Esc handled by useEscapeCapture
+    <div
+      data-diff-modal
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4"
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) setWide(false);
+      }}
+    >
+      <div className="h-[88vh] w-[94vw]">{card}</div>
     </div>
   );
 }
