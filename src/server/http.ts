@@ -1,7 +1,7 @@
 // HTTP/SSE server: Hono app over the projector, bound to 127.0.0.1 only.
 import { readFile, stat } from "node:fs/promises";
 import type { AddressInfo } from "node:net";
-import { extname, join, normalize, sep } from "node:path";
+import { extname, join, normalize, resolve, sep } from "node:path";
 import { serve } from "@hono/node-server";
 import { Hono } from "hono";
 import { streamSSE } from "hono/streaming";
@@ -40,6 +40,69 @@ export interface AppOptions {
 }
 
 const isString = (v: unknown): v is string => typeof v === "string";
+const isNum = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
+const isObj = (v: unknown): v is Record<string, unknown> =>
+  typeof v === "object" && v !== null && !Array.isArray(v);
+
+function validAnchor(a: unknown): boolean {
+  if (!isObj(a)) return false;
+  const lines = (v: unknown) => isObj(v) && isNum(v.start) && isNum(v.end);
+  const hunk = (v: unknown) => v === undefined || (isObj(v) && isString(v.header));
+  const range = (v: unknown) =>
+    v === undefined || (isObj(v) && isNum(v.startLine) && isNum(v.endLine));
+  switch (a.type) {
+    case "prose":
+      return isString(a.turnId) && isNum(a.blockIndex) && range(a.range);
+    case "code":
+      return (
+        isString(a.turnId) &&
+        isNum(a.blockIndex) &&
+        range(a.range) &&
+        (a.lang === undefined || isString(a.lang))
+      );
+    case "diff":
+      return (
+        isString(a.turnId) &&
+        isString(a.path) &&
+        (a.side === "old" || a.side === "new") &&
+        lines(a.lines) &&
+        hunk(a.hunk) &&
+        (a.toolCallIndex === undefined || isNum(a.toolCallIndex))
+      );
+    case "artifact":
+      return (
+        isString(a.turnId) &&
+        isString(a.kind) &&
+        isNum(a.index) &&
+        (a.title === undefined || isString(a.title))
+      );
+    case "turn":
+      return isString(a.turnId);
+    case "worktree":
+      return (
+        isString(a.path) &&
+        (a.side === "old" || a.side === "new") &&
+        lines(a.lines) &&
+        hunk(a.hunk) &&
+        isString(a.base)
+      );
+    default:
+      return false;
+  }
+}
+
+function validComment(c: unknown): c is InlineComment {
+  return (
+    isObj(c) &&
+    isString(c.id) &&
+    isString(c.sessionKey) &&
+    isString(c.quote) &&
+    isString(c.body) &&
+    isString(c.createdAt) &&
+    (c.kind === null || ["issue", "suggestion", "question", "nit"].includes(c.kind as string)) &&
+    validAnchor(c.anchor)
+  );
+}
 
 function parseTarget(v: unknown): ActionTarget | null {
   const t = v as Record<string, unknown> | null;
@@ -63,16 +126,18 @@ export function createApp(opts: AppOptions): Hono {
     if (!m || (port && m[2] !== String(port))) return c.json({ error: "bad host" }, 403);
     if (c.req.method !== "GET" && c.req.method !== "HEAD") {
       const origin = c.req.header("origin");
-      if (origin) {
-        let originHost: string | null = null;
+      if (origin !== undefined) {
+        let ok = false;
         try {
-          originHost = new URL(origin).host;
+          const u = new URL(origin);
+          ok = u.protocol === "http:" && u.host === host;
         } catch {
           // "null" (sandboxed iframes) or malformed
         }
-        if (originHost !== host) return c.json({ error: "bad origin" }, 403);
+        if (!ok) return c.json({ error: "bad origin" }, 403);
       }
-      if (!(c.req.header("content-type") ?? "").includes("application/json"))
+      const mediaType = (c.req.header("content-type") ?? "").split(";")[0]?.trim().toLowerCase();
+      if (mediaType !== "application/json")
         return c.json({ error: "content-type must be application/json" }, 415);
     }
     await next();
@@ -190,6 +255,7 @@ export function createApp(opts: AppOptions): Hono {
           "x-content-type-options": "nosniff",
           "content-security-policy": "sandbox",
           "cache-control": "private, max-age=60",
+          "cross-origin-resource-policy": "same-origin",
         })
       : (c as unknown as { json: (b: unknown, s: number) => Response }).json(
           { error: r.message },
@@ -278,7 +344,13 @@ export function createApp(opts: AppOptions): Hono {
   app.post("/api/actions/feedback", async (c) => {
     const b = await body(c);
     const t = parseTarget(b?.target);
-    if (!b || !t || !Array.isArray(b.comments) || (b.note !== undefined && !isString(b.note)))
+    if (
+      !b ||
+      !t ||
+      !Array.isArray(b.comments) ||
+      !b.comments.every(validComment) ||
+      (b.note !== undefined && !isString(b.note))
+    )
       return bad(c, "need { target, comments, note? }");
     return c.json(
       await projector.feedback(t, b.comments as InlineComment[], b.note as string | undefined),
@@ -289,9 +361,15 @@ export function createApp(opts: AppOptions): Hono {
 
   // Static SPA with index.html fallback for client routes.
   if (opts.staticDir) {
-    const root = normalize(opts.staticDir);
+    const root = resolve(opts.staticDir);
     app.get("*", async (c) => {
-      const rel = normalize(decodeURIComponent(c.req.path)).replace(/^[/\\]+/, "");
+      let decoded: string;
+      try {
+        decoded = decodeURIComponent(c.req.path);
+      } catch {
+        return c.text("bad request", 400);
+      }
+      const rel = normalize(decoded).replace(/^[/\\]+/, "");
       let file = join(root, rel);
       if (file !== root && !file.startsWith(root + sep)) return c.text("forbidden", 403);
       try {
@@ -326,7 +404,8 @@ export function startServer(
 ): Promise<RunningServer> {
   return new Promise((resolve, reject) => {
     let actual = opts.port;
-    const app = createApp({ ...opts, port: () => actual });
+    const streams = opts.sessionStreams ?? createSessionStreams({ projector: opts.projector });
+    const app = createApp({ ...opts, sessionStreams: streams, port: () => actual });
     const server = serve(
       { fetch: app.fetch, port: opts.port, hostname: HOST },
       (info: AddressInfo) => {
@@ -336,6 +415,7 @@ export function startServer(
           url: `http://${HOST}:${info.port}`,
           close: () =>
             new Promise<void>((res) => {
+              streams.close();
               server.close(() => res());
               // @ts-expect-error node >=18.2
               server.closeAllConnections?.();

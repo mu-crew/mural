@@ -65,7 +65,7 @@ export function parseApplyPatch(input: string): ToolCallDiff[] {
       chunk.push(line);
     } else if (cur && !chunk && line.startsWith("+")) {
       chunk = [line];
-    } else if (cur && line === "" && chunk && chunk.length) {
+    } else if (cur && line === "" && chunk?.length) {
       chunk.push(" "); // blank context line
     }
   }

@@ -20,6 +20,8 @@ export interface SessionStreams {
   subscribe(key: string, listener: (e: SessionStreamEvent) => void): Promise<(() => void) | null>;
   /** Live watchers + timers across all sessions (0 when idle). */
   resourceCount(): number;
+  /** Tear down every session stream (server shutdown). */
+  close(): void;
 }
 
 interface Entry {
@@ -65,7 +67,13 @@ export function createSessionStreams(o: SessionStreamOptions): SessionStreams {
   }
 
   async function init(key: string, e: Entry): Promise<boolean> {
-    const first = await o.projector.liveSession(key);
+    let first: Awaited<ReturnType<Projector["liveSession"]>>;
+    try {
+      first = await o.projector.liveSession(key);
+    } catch {
+      teardown(key, e);
+      return false;
+    }
     if (!first.ok) {
       teardown(key, e);
       return false;
@@ -113,6 +121,7 @@ export function createSessionStreams(o: SessionStreamOptions): SessionStreams {
     if (sessionFile) {
       let deb: ReturnType<typeof setTimeout> | null = null;
       const kick = () => {
+        if (e.closed) return;
         if (deb) clearTimeout(deb);
         deb = setTimeout(() => {
           deb = null;
@@ -132,10 +141,13 @@ export function createSessionStreams(o: SessionStreamOptions): SessionStreams {
       let statSig = "";
       let toolSig = sigOfTool(first.data.runningTool);
       const poll = async () => {
+        if (e.closed) return;
         const s = await stat(sessionFile).catch(() => null);
+        if (e.closed) return;
         const sig = s ? `${s.size}:${s.mtimeMs}` : "missing";
         // The running tool changes without the JSONL changing (start/clear are mu state).
         const tool = await o.projector.getRunningTool(key).catch(() => undefined);
+        if (e.closed) return;
         const ts = sigOfTool(tool);
         const toolChanged = ts !== toolSig;
         toolSig = ts;
@@ -184,5 +196,11 @@ export function createSessionStreams(o: SessionStreamOptions): SessionStreams {
       return unsub;
     },
     resourceCount: () => resources,
+    close() {
+      for (const [key, e] of [...entries]) {
+        e.subs.clear();
+        teardown(key, e);
+      }
+    },
   };
 }

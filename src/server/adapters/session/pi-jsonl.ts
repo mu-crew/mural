@@ -37,7 +37,6 @@ interface Cache {
   entries: Json[];
   malformed: number;
   tree?: ConversationTree;
-  treeKey?: string;
   links?: { size: number; value: SessionLinks };
   ino: number;
 }
@@ -464,7 +463,7 @@ export class PiJsonlReader {
       st.ino !== c.ino ||
       st.size < c.state.offset ||
       // atomic equal-size rewrite: content changed but nothing was appended
-      (st.mtimeMs !== c.state.mtimeMs && st.size === c.state.offset)
+      (st.mtimeMs !== c.state.mtimeMs && st.size === c.state.size)
     ) {
       c = {
         ino: st.ino,
@@ -510,12 +509,12 @@ export class PiJsonlReader {
   private advance(c: Cache, file: string) {
     const fd = openSync(file, "r");
     try {
-      const size = fstatSync(fd).size;
-      const len = size - c.state.offset;
+      const st = fstatSync(fd);
+      const len = st.size - c.state.offset;
       const buf = Buffer.alloc(Math.max(len, 0));
-      if (len > 0) readSync(fd, buf, 0, len, c.state.offset);
+      const bytesRead = len > 0 ? readSync(fd, buf, 0, len, c.state.offset) : 0;
       // Work in bytes so offset stays exact with multibyte text.
-      const chunk = buf;
+      const chunk = buf.subarray(0, bytesRead);
       const lastNl = chunk.lastIndexOf(0x0a);
       const complete = lastNl >= 0 ? chunk.subarray(0, lastNl + 1) : Buffer.alloc(0);
       for (const line of complete.toString("utf8").split("\n")) {
@@ -528,8 +527,8 @@ export class PiJsonlReader {
       }
       c.state.offset += complete.length;
       c.state.partialTail = chunk.subarray(complete.length).toString("utf8");
-      c.state.size = size;
-      c.state.mtimeMs = statSync(file).mtimeMs;
+      c.state.size = st.size;
+      c.state.mtimeMs = st.mtimeMs;
     } finally {
       closeSync(fd);
     }

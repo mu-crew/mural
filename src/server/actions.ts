@@ -21,20 +21,27 @@ export type Exec = (file: string, args: string[], opts: ExecOptions) => Promise<
 
 export const defaultExec: Exec = (file, args, opts) =>
   new Promise((resolve) => {
-    const child = nodeExecFile(
-      file,
-      args,
-      { timeout: opts.timeout, maxBuffer: opts.maxBuffer, env: opts.env, encoding: "utf8" },
-      (err, stdout, stderr) => {
-        if (!err) return resolve({ code: 0, stdout, stderr });
-        const e = err as NodeJS.ErrnoException & { killed?: boolean; code?: string | number };
-        if (e.killed || e.code === "ETIMEDOUT")
-          return resolve({ code: null, stdout, stderr, errorCode: "ETIMEDOUT" });
-        if (typeof e.code === "string")
-          return resolve({ code: null, stdout, stderr, errorCode: e.code });
-        resolve({ code: typeof e.code === "number" ? e.code : 1, stdout, stderr });
-      },
-    );
+    let child: ReturnType<typeof nodeExecFile>;
+    try {
+      child = nodeExecFile(
+        file,
+        args,
+        { timeout: opts.timeout, maxBuffer: opts.maxBuffer, env: opts.env, encoding: "utf8" },
+        (err, stdout, stderr) => {
+          if (!err) return resolve({ code: 0, stdout, stderr });
+          const e = err as NodeJS.ErrnoException & { killed?: boolean; code?: string | number };
+          if (e.killed || e.code === "ETIMEDOUT")
+            return resolve({ code: null, stdout, stderr, errorCode: "ETIMEDOUT" });
+          if (typeof e.code === "string")
+            return resolve({ code: null, stdout, stderr, errorCode: e.code });
+          resolve({ code: typeof e.code === "number" ? e.code : 1, stdout, stderr });
+        },
+      );
+    } catch (err) {
+      // e.g. ERR_INVALID_ARG_VALUE for NUL bytes: report, never throw.
+      const code = (err as NodeJS.ErrnoException).code;
+      return resolve({ code: null, stdout: "", stderr: String(err), errorCode: code ?? "EINVAL" });
+    }
     child.stdin?.on("error", () => {});
     child.stdin?.end(opts.input ?? "");
   });
@@ -238,7 +245,7 @@ export function createCliActions(options: CliActionsOptions = {}): CliActions {
           `${target.harness} agents cannot be answered; use send or answer in the pane`,
         );
       }
-      if (keys.length === 0 || keys.some((k) => k === "" || /[\r\n]/.test(k))) {
+      if (keys.length === 0 || keys.some((k) => k === "" || /[\r\n\0]/.test(k))) {
         return fail("usage", "give one or more non-empty single-line keys");
       }
       const args = [
@@ -259,7 +266,8 @@ export function createCliActions(options: CliActionsOptions = {}): CliActions {
         if (bad) return bad;
         const args = ["agent", "abort", "--json", "-w", target.workstream, target.agent];
         if (o.timeoutS !== undefined) {
-          if (!(o.timeoutS > 0)) return fail("usage", "timeout must be a positive number");
+          if (!Number.isFinite(o.timeoutS) || o.timeoutS <= 0)
+            return fail("usage", "timeout must be a positive number");
           args.push("--timeout", String(o.timeoutS));
         }
         const timeout = (o.timeoutS ?? ABORT_DEFAULT_S) * 1000 + 10_000;

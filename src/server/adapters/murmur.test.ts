@@ -1,9 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
-import { COLLECT_FLOOR_MS, createMurmurAdapter, stripAnsi } from "./murmur.js";
+import { COLLECT_FLOOR_MS, createMurmurAdapter } from "./murmur.js";
+import { stripAnsi } from "./session/glance.js";
 
 class TooNew extends Error {}
 const identity = { host_id: "h" } as never;
-const pane = { pane: "%1" } as never;
+const pane = { host_id: "h", server: { kind: "default" }, pane: "%1" } as never;
+const id = (pane: string, host_id = "h", kind = "default") =>
+  ({ host_id, server: { kind }, pane }) as never;
 const mk = (o: Record<string, unknown> = {}) => {
   const store = { close: vi.fn() };
   let t = 1_000_000;
@@ -68,11 +71,28 @@ describe("murmur adapter", () => {
     expect((await a.readStatus()).health).toEqual({ status: "io_error", message: "boom" });
   });
 
+  it("a status error drops the store so the next read reopens", async () => {
+    let fail = true;
+    const { a, deps, store } = mk({
+      localStatus: async () => {
+        if (fail) throw new Error("boom");
+        return { counts: {}, panes: [pane], peers: [] };
+      },
+    });
+    expect((await a.readStatus()).health.status).toBe("io_error");
+    expect(store.close).toHaveBeenCalledTimes(1);
+    fail = false;
+    expect((await a.readStatus()).health.status).toBe("ok");
+    expect(deps.openStore).toHaveBeenCalledTimes(2);
+  });
+
   it("glance preserves SGR color codes and returns null for unknown pane", async () => {
     const { a } = mk();
     await a.readStatus();
-    expect(a.readGlance("%1")).toBe("\u001b[1mhi\u001b[0m");
-    expect(a.readGlance("%9")).toBeNull();
+    expect(a.readGlance(id("%1"))).toBe("\u001b[1mhi\u001b[0m");
+    expect(a.readGlance(id("%9"))).toBeNull();
+    expect(a.readGlance(id("%1", "other"))).toBeNull();
+    expect(a.readGlance(id("%1", "h", "rex"))).toBeNull();
     expect(stripAnsi("\u001b[38;2;1;2;3mx\u001b[0m")).toBe("x");
   });
 

@@ -181,6 +181,8 @@ describe("root and deny-list hardening", () => {
   it("exposes only non-secret pi-agent and mu-state subtrees", async () => {
     expect((await info(join(tmp, "pi", "sessions", "s.jsonl"))).status).toBe(200);
     expect((await info(join(tmp, "pi", "auth.json"))).status).toBe(403);
+    writeFileSync(join(tmp, "pi", "AUTH.JSON"), "tok");
+    expect((await info(join(tmp, "pi", "AUTH.JSON"))).status).toBe(403);
     expect((await info(join(tmp, "state", "mu.db"))).status).toBe(403);
     expect((await info(join(tmp, "state", "worktrees", "w.txt"))).status).toBe(200);
   });

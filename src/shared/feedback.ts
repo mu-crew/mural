@@ -62,13 +62,13 @@ function anchorLines(a: CommentAnchor): string[] {
           ? `- Line: ${a.lines.start}`
           : `- Lines: ${a.lines.start}-${a.lines.end}`,
       );
-      out.push(`- Turn: ${a.turnId}`);
+      out.push(`- Turn: ${oneLine(a.turnId)}`);
       out.push(`- Anchor: diff${a.hunk ? ` hunk ${oneLine(a.hunk.header)}` : ""}`);
       return out;
     }
     case "prose":
     case "code": {
-      out.push(`- Turn: ${a.turnId}`);
+      out.push(`- Turn: ${oneLine(a.turnId)}`);
       const r = range("", a.range).trim();
       out.push(
         `- Anchor: ${a.type}${a.type === "code" && a.lang ? ` (${oneLine(a.lang)})` : ""}, block ${a.blockIndex}${r ? `, ${r}` : ""}`,
@@ -76,13 +76,13 @@ function anchorLines(a: CommentAnchor): string[] {
       return out;
     }
     case "artifact":
-      out.push(`- Turn: ${a.turnId}`);
+      out.push(`- Turn: ${oneLine(a.turnId)}`);
       out.push(
         `- Anchor: ${a.kind} artifact #${a.index}${a.title ? ` "${oneLine(a.title)}"` : ""}`,
       );
       return out;
     case "turn":
-      out.push(`- Turn: ${a.turnId}`);
+      out.push(`- Turn: ${oneLine(a.turnId)}`);
       out.push("- Anchor: turn");
       return out;
     case "worktree":

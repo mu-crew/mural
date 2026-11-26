@@ -43,7 +43,7 @@ const mk = (f: ReturnType<typeof fakes>) => createProjector(mkOpts(f));
 
 describe("projector merge", () => {
   it("dedupes a mu agent and its murmur pane by (host, pane) into one 'both' agent", async () => {
-    const p = pane({ pane: "%7", agent_name: "worker-1", workstream: "w", pi_session: "s1" });
+    const p = pane({ pane: "%7", agent_name: "worker-1", workstream: "w", pane_title: "s1" });
     const f = fakes({
       ov: muOverview({
         agents: [muAgent("worker-1")],
@@ -272,7 +272,7 @@ describe("projector lifecycle + actions", () => {
   });
 
   it("standalone local session takes sessionCwd from the transcript header cwd", async () => {
-    const f = fakes({ panes: [pane({ pane: "%2", pi_session: "sid", harness: "pi" })] });
+    const f = fakes({ panes: [pane({ pane: "%2", pane_title: "sid", harness: "pi" })] });
     const base = f.session.readSession;
     f.session.readSession = (src) => ({ ...base(src), cwd: "/work/standalone" });
     const p = createProjector({ ...mkOpts(f), resolveSessionFile: () => "/x.jsonl" });
@@ -388,6 +388,30 @@ describe("projector blob()", () => {
       "a1",
     );
     expect(r.ok && r.data.mime).toBe("image/png");
+    expect(r.ok && r.data.data.toString()).toBe("ABC");
+  });
+
+  it("serves pi toolResult images folded onto the owning assistant turn", async () => {
+    const r = await blobOf(
+      "pi",
+      jl(
+        {
+          type: "message",
+          id: "a1",
+          message: { role: "assistant", content: [{ type: "toolCall", id: "c1", name: "read" }] },
+        },
+        {
+          type: "message",
+          id: "t1",
+          message: {
+            role: "toolResult",
+            toolCallId: "c1",
+            content: [{ type: "image", data: "QUJD", mimeType: "image/png" }],
+          },
+        },
+      ),
+      "a1",
+    );
     expect(r.ok && r.data.data.toString()).toBe("ABC");
   });
 

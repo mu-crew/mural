@@ -15,7 +15,7 @@ export function buildProgram(): Command {
     .option("-p, --port <port>", "port to bind on 127.0.0.1", "4317")
     .option("--no-open", "do not open the browser")
     .action(async (opts: { port: string; open: boolean }) => {
-      const port = Number(opts.port);
+      const port = /^\d+$/.test(opts.port) ? Number(opts.port) : Number.NaN;
       if (!Number.isInteger(port) || port < 0 || port > 65535) {
         console.error(`mural: invalid port: ${opts.port}`);
         process.exitCode = 2;
@@ -48,8 +48,15 @@ export function buildProgram(): Command {
     });
 }
 
-const entry = process.argv[1] ? realpathSync(process.argv[1]) : "";
-if (fileURLToPath(import.meta.url) === entry) {
+const real = (p: string | undefined): string => {
+  try {
+    return p ? realpathSync(p) : "";
+  } catch {
+    return "";
+  }
+};
+const entry = real(process.argv[1]);
+if (entry && real(fileURLToPath(import.meta.url)) === entry) {
   buildProgram()
     .parseAsync()
     .catch((e) => {

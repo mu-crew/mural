@@ -291,7 +291,7 @@ describe("projector identity", () => {
     const keyFor = async (title: string) => {
       const f = fakes({
         ov,
-        panes: [pane({ pane: "%7", agent_name: "worker-1", workstream: "w", pi_session: title })],
+        panes: [pane({ pane: "%7", agent_name: "worker-1", workstream: "w", pane_title: title })],
       });
       const p = mkP(f);
       const snap = await p.snapshot();

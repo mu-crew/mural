@@ -140,7 +140,7 @@ function tally(calls: readonly DelegateRow[]): NonNullable<WorkNode["checksTally
     else if (c.state === "failed" || c.state === "cancelled") continue;
     else if (c.state === "done" && c.verdict === "CONFIRMED") t.confirmed++;
     else if (c.state === "done" && c.verdict === "REFUTED") t.refuted++;
-    else t.pending++;
+    else if (c.state !== "done") t.pending++;
   }
   return t;
 }
@@ -253,7 +253,7 @@ export function createMuAdapter(options: MuAdapterOptions = {}): MuAdapter {
           tasks.map((t) => ({ id: t.name, status: t.status })),
           rawEdges,
         );
-        const byTask = new Map(delegates.map((c) => [c.task, c]));
+        const byTask = new Map(own.map((c) => [c.task, c]));
         const judgedBy = new Map<string, DelegateRow[]>();
         const edges: WorkEdge[] = rawEdges.map((e) => ({
           from: key(e.from),
@@ -334,9 +334,16 @@ export function createMuAdapter(options: MuAdapterOptions = {}): MuAdapter {
         const t = listTasks(d, ws).find((x) => x.name === id);
         if (!t) return null;
         const calls = listDelegates(d).filter(
-          (c) => c.task === id || (c.record?.workstream === ws && c.record.task === id),
+          (c) =>
+            (c.workstream === ws && c.task === id) ||
+            (c.record?.workstream === ws && c.record.task === id),
         );
-        const judging = calls.filter((c) => c.record?.task === id && c.task !== id);
+        const judging = calls.filter(
+          (c) =>
+            c.record?.workstream === ws &&
+            c.record.task === id &&
+            !(c.workstream === ws && c.task === id),
+        );
         return {
           key: `${ws}/${id}`,
           workstream: ws,

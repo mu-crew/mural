@@ -3,7 +3,7 @@
 // and worktrees); roots are exposed only as per-process random ids, never raw paths. Roots that
 // are "/", $HOME or an ancestor of $HOME are dropped, and a deny-list hides secret-looking files.
 import { randomBytes } from "node:crypto";
-import { readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { readdirSync, readFileSync, realpathSync, type Stats, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { FileInfo } from "../shared/types.js";
@@ -116,10 +116,18 @@ const DENY_SEGMENT = new Set([".git", ".ssh"]);
 
 /** True when a resolved path hits the secret deny-list (by basename or any segment). */
 export function denied(p: string): boolean {
-  const parts = p.split(/[\\/]/).filter(Boolean);
+  const parts = p
+    .split(/[\\/]/)
+    .filter(Boolean)
+    .map((s) => s.toLowerCase());
   if (parts.some((s) => DENY_SEGMENT.has(s))) return true;
   const base = parts[parts.length - 1] ?? "";
   return DENY_NAME.some((re) => re.test(base));
+}
+
+/** Never expose "/", $HOME, or anything containing $HOME as a root. */
+export function isTooBroadRoot(r: string, home: string = homedir()): boolean {
+  return r === sep || inside(r, real(home) ?? home);
 }
 
 export interface FilesOptions {
@@ -154,7 +162,7 @@ export function createFiles(opts: FilesOptions = {}): Files {
   ];
   const realHome = real(home) ?? home;
   // Never expose "/", $HOME, or anything containing $HOME.
-  const tooBroad = (r: string) => r === sep || inside(r, realHome);
+  const tooBroad = (r: string) => isTooBroadRoot(r, realHome);
   // rootId -> realpath root, and back; random per process, only ever issued by us.
   const issued = new Map<string, string>();
   const ids = new Map<string, string>();
@@ -183,7 +191,12 @@ export function createFiles(opts: FilesOptions = {}): Files {
     const root = roots.find((r) => inside(r, rp));
     if (!root) return { ok: false, status: 403, message: "outside allowed roots" };
     if (denied(rp)) return { ok: false, status: 403, message: "denied" };
-    const st = statSync(rp);
+    let st: Stats;
+    try {
+      st = statSync(rp);
+    } catch {
+      return { ok: false, status: 404, message: "not found" };
+    }
     if (!st.isFile()) return { ok: false, status: 404, message: "not a regular file" };
     if (st.size > MAX_FILE_BYTES) return { ok: false, status: 403, message: "file too large" };
     return { ok: true, data: { real: rp, root, size: st.size } };

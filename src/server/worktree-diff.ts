@@ -22,7 +22,12 @@ function git(cwd: string, args: string[], maxBuffer: number): Promise<Run> {
     execFile(
       "git",
       ["-c", "core.quotepath=off", "-C", cwd, ...args],
-      { maxBuffer, encoding: "utf8", env: { ...process.env, GIT_OPTIONAL_LOCKS: "0" } },
+      {
+        maxBuffer,
+        timeout: 15_000,
+        encoding: "utf8",
+        env: { ...process.env, GIT_OPTIONAL_LOCKS: "0" },
+      },
       (err, stdout) => {
         if (!err) return res({ code: 0, stdout, overflow: false });
         const e = err as NodeJS.ErrnoException & { code?: string | number };
@@ -63,7 +68,8 @@ export async function readWorktreeDiff(
     opts.summary ? Promise.resolve(null) : git(cwd, base, maxBytes + 64 * 1024),
     git(cwd, ["ls-files", "--others", "--exclude-standard"], 4 * 1024 * 1024),
   ]);
-  if (meta.code !== 0) return { ok: false, status: 503, message: "git diff failed" };
+  if (meta.code !== 0 || (patch && patch.code !== 0 && !patch.overflow))
+    return { ok: false, status: 503, message: "git diff failed" };
 
   // `--raw` and `--numstat` list files in the same order.
   const raws: { status: string; oldPath?: string; path: string }[] = [];

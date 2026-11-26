@@ -46,6 +46,7 @@ import {
   resolveExact,
   resolveSessionByUuid,
 } from "./adapters/session/resolve.js";
+import { denied, isTooBroadRoot } from "./files.js";
 import { buildGoal, type GoalCandidate, rankGoals } from "./goals.js";
 
 // ---- Public types --------------------------------------------------------
@@ -222,9 +223,8 @@ function placementOf(pane: PaneView | undefined, muHost: string | null): AgentPl
   return { placement: "local", transport: "none", hostKind: "local" };
 }
 
+/** Optional telemetry a pane may carry; murmur 3.0's typed `PaneView` does not declare it. */
 type PaneTelemetryExt = {
-  cwd?: string | null;
-  resume_cwd?: string | null;
   model?: string | null;
   provider?: string | null;
   effort?: string | null;
@@ -238,8 +238,7 @@ type PaneTelemetryExt = {
   } | null;
 };
 
-const paneTitleOf = (p: PaneView | undefined): string | null =>
-  p?.pane_title ?? (p as { pi_session?: string | null } | undefined)?.pi_session ?? null;
+const paneTitleOf = (p: PaneView | undefined): string | null => p?.pane_title ?? null;
 
 /** Telemetry straight from a murmur pane (no extra reads); undefined when nothing is known. */
 export function telemetryOf(
@@ -248,7 +247,7 @@ export function telemetryOf(
 ): AgentTelemetry | undefined {
   const t: AgentTelemetry = {};
   const ext = pane as (PaneView & PaneTelemetryExt) | undefined;
-  const c = cwd ?? ext?.cwd ?? ext?.resume_cwd;
+  const c = cwd ?? pane?.cwd ?? pane?.resume_cwd;
   if (c) t.cwd = c;
   if (ext) {
     if (ext.model) t.model = ext.model;
@@ -268,9 +267,6 @@ export function telemetryOf(
 
 const iso = (ms: number | null | undefined, fallback: string): string =>
   ms === null || ms === undefined ? fallback : new Date(ms).toISOString();
-
-/** Pre-0.3 pane+title key; kept so existing links resolve (see identity.ts). */
-export const encodeSessionKey = legacySessionKey;
 
 const IMAGE_MIME: Record<string, string> = {
   ".png": "image/png",
@@ -347,7 +343,9 @@ function defaultResolveSessionFile(env: NodeJS.ProcessEnv): (id: string) => stri
     if (!key) return undefined;
     const hit = cache.get(key);
     if (hit && existsSync(hit)) return hit;
-    const root = join(env.PI_CODING_AGENT_DIR ?? join(homedir(), ".pi", "agent"), "sessions");
+    const root =
+      env.PI_SESSIONS_DIR ??
+      join(env.PI_CODING_AGENT_DIR ?? join(homedir(), ".pi", "agent"), "sessions");
     if (/^[A-Za-z0-9-]+$/.test(key)) {
       try {
         for (const dir of readdirSync(root)) {
@@ -407,13 +405,16 @@ interface BlobBlock {
   mimeType?: string;
   image_url?: string;
   source?: { data?: string; media_type?: string };
+  id?: string;
+  content?: BlobBlock[];
+  tool_use_id?: string;
 }
 interface BlobEntry {
   type?: string;
   id?: string;
   uuid?: string;
   ordinal?: number;
-  message?: { content?: BlobBlock[] };
+  message?: { id?: string; role?: string; toolCallId?: string; content?: BlobBlock[] };
   payload?: { id?: string; type?: string; content?: BlobBlock[] };
 }
 
@@ -492,11 +493,9 @@ export function createProjector(o: ProjectorOptions): Projector {
       const sessionId = paneTitleOf(pane) ?? "";
       const hostId = pane?.host_id ?? "local";
       const remote = Boolean((pane && !pane.local) || mu?.host || pane?.runs_on);
-      // Optional OSC 7577 fields on the murmur pane (absent on older murmur).
-      const ext = (pane ?? {}) as { resume_command?: string | null; cwd?: string | null };
-      const resumeCommand = ext.resume_command ?? null;
-      const cwd = mu?.cwd ?? ext.cwd ?? null;
-      // Precedence: ctl sessionFile -> 7577 resume_command -> verified cwd -> pi_session name
+      const resumeCommand = pane?.resume_command ?? null;
+      const cwd = mu?.cwd ?? pane?.cwd ?? null;
+      // Precedence: ctl sessionFile -> 7577 resume_command -> verified cwd -> pane title
       // -> unverified cwd. `how` records the stage that actually produced the file.
       let file: string | undefined;
       let how: SessionBinding["resolution"] = "heuristic";
@@ -556,11 +555,12 @@ export function createProjector(o: ProjectorOptions): Projector {
         // Lazy: glance only fires when GlanceFallbackReader runs (e.g. remote, pane_only, or pruned sessionFile).
         Object.defineProperty(src, "glance", {
           enumerable: false,
-          get: () => o.murmur.readGlance(pane.pane) ?? undefined,
+          get: () => o.murmur.readGlance(pane) ?? undefined,
         });
       }
       sources.set(sessionKey, src);
-      if (!remote && mu?.cwd) sessionCwds.set(sessionKey, mu.cwd);
+      const localCwd = mu?.cwd ?? pane?.cwd;
+      if (!remote && localCwd) sessionCwds.set(sessionKey, localCwd);
       sessionOfAgent.set(agentId, sessionKey);
     };
 
@@ -1015,7 +1015,8 @@ export function createProjector(o: ProjectorOptions): Projector {
     },
 
     async liveSession(key, opts) {
-      const c = opts?.refresh ? (await tick(), current as Computed) : await ensure();
+      if (opts?.refresh) await tick();
+      const c = await ensure();
       const src = lookup(c, key);
       if (!src) return { ok: false, status: 404, message: "unknown session" };
       const tool = c.snapshot.agents.find((a) => a.sessionKey === src.sessionKey)?.runningTool;
@@ -1031,7 +1032,8 @@ export function createProjector(o: ProjectorOptions): Projector {
 
     async getRunningTool(key) {
       await tick();
-      const tool = current?.snapshot.agents.find((a) => a.sessionKey === key)?.runningTool;
+      const canonical = current ? (lookup(current, key)?.sessionKey ?? key) : key;
+      const tool = current?.snapshot.agents.find((a) => a.sessionKey === canonical)?.runningTool;
       return tool ? { ...tool, elapsedMs: Math.max(0, now() - tool.since) } : undefined;
     },
 
@@ -1041,15 +1043,16 @@ export function createProjector(o: ProjectorOptions): Projector {
 
     async sessionCwd(key) {
       const snap = await ensure();
-      const known = snap.sessionCwds.get(key);
+      const src = lookup(snap, key);
+      const canonical = src?.sessionKey ?? key;
+      const known = snap.sessionCwds.get(canonical);
       if (known) return known;
       // Standalone / closed local session: fall back to the cwd recorded in the transcript header.
-      const src = lookup(snap, key);
       if (!src?.sessionFile) return null;
       try {
         const cwd = o.session.readSession(src).cwd;
         if (cwd && isAbsolute(cwd)) {
-          snap.sessionCwds.set(key, cwd);
+          snap.sessionCwds.set(canonical, cwd);
           return cwd;
         }
       } catch {
@@ -1066,6 +1069,9 @@ export function createProjector(o: ProjectorOptions): Projector {
       try {
         const lines = readFileSync(file, "utf8").split("\n");
         let codexId: string | undefined;
+        const owned = new Map<string, { mime?: string; data?: string }[]>();
+        const callNode = new Map<string, string>(); // tool call id -> owning turn node id
+        const claudeMsg = new Map<string, string>(); // claude message.id -> first uuid
         let idx = -1; // parsed-entry index, matches the codex reader's synthesized ids
         for (const line of lines) {
           if (!line.trim()) continue;
@@ -1077,7 +1083,6 @@ export function createProjector(o: ProjectorOptions): Projector {
           }
           idx++;
           if (!e || typeof e !== "object") continue;
-          let img: { mime?: string; data?: string } | undefined;
           if (e.type === "session_meta") codexId ??= e.payload?.id;
           if (e.type === "response_item" && e.payload?.type === "message") {
             if (`${codexId ?? "codex"}:${e.ordinal ?? idx}` !== nodeId) continue;
@@ -1085,27 +1090,57 @@ export function createProjector(o: ProjectorOptions): Projector {
               ?.filter((b) => b?.type === "input_image" && typeof b.image_url === "string")
               .map((b) => /^data:([^;,]+);base64,(.*)$/s.exec(b.image_url as string))
               .at(n);
-            if (m) img = { mime: m[1], data: m[2] };
-          } else if (e.uuid === nodeId && Array.isArray(e.message?.content)) {
-            const b = e.message.content
-              .filter((x) => x?.type === "image" && typeof x.source?.data === "string")
-              .at(n);
-            if (b) img = { mime: b.source?.media_type, data: b.source?.data };
-          } else if (e.id === nodeId && Array.isArray(e.message?.content)) {
-            const b = e.message.content
-              .filter((x) => x?.type === "image" && typeof x.data === "string")
-              .at(n);
-            if (b) img = { mime: b.mimeType, data: b.data };
+            if (m?.[2])
+              return {
+                ok: true,
+                data: {
+                  mime: m[1] ?? "application/octet-stream",
+                  data: Buffer.from(m[2], "base64"),
+                },
+              };
+            continue;
           }
-          if (img?.data)
-            return {
-              ok: true,
-              data: {
-                mime: img.mime ?? "application/octet-stream",
-                data: Buffer.from(img.data, "base64"),
-              },
-            };
+          const content = e.message?.content;
+          if (!Array.isArray(content)) continue;
+          // Images land on the turn node the reader folds them into: the entry itself, or the
+          // assistant turn owning the tool call a pi `toolResult` / claude `tool_result` answers.
+          const add = (owner: string | undefined, blocks: BlobBlock[]) => {
+            if (!owner) return;
+            const list = owned.get(owner) ?? [];
+            for (const x of blocks) {
+              if (x?.type !== "image") continue;
+              if (typeof x.source?.data === "string")
+                list.push({ mime: x.source.media_type, data: x.source.data });
+              else if (typeof x.data === "string") list.push({ mime: x.mimeType, data: x.data });
+            }
+            owned.set(owner, list);
+          };
+          if (e.message?.role === "toolResult") {
+            add(callNode.get(e.message.toolCallId ?? ""), content);
+          } else if (e.id && e.message?.role === "assistant") {
+            for (const x of content) if (x?.type === "toolCall" && x.id) callNode.set(x.id, e.id);
+          } else if (e.uuid && e.type === "assistant") {
+            const mid = e.message?.id;
+            const node = (mid ? claudeMsg.get(mid) : undefined) ?? e.uuid;
+            if (mid) claudeMsg.set(mid, node);
+            for (const x of content) if (x?.type === "tool_use" && x.id) callNode.set(x.id, node);
+          } else if (e.uuid) {
+            add(e.uuid, content);
+            for (const r of content) {
+              if (r?.type !== "tool_result" || !Array.isArray(r.content)) continue;
+              add(callNode.get(r.tool_use_id ?? ""), r.content);
+            }
+          } else if (e.id) add(e.id, content);
         }
+        const img = owned.get(nodeId)?.[n];
+        if (img?.data)
+          return {
+            ok: true,
+            data: {
+              mime: img.mime ?? "application/octet-stream",
+              data: Buffer.from(img.data, "base64"),
+            },
+          };
       } catch {
         // fall through
       }
@@ -1120,11 +1155,13 @@ export function createProjector(o: ProjectorOptions): Projector {
         if (!mime) return { ok: false, status: 404, message: "not an image" };
         const roots = c.roots.flatMap((r) => {
           try {
-            return [realpathSync(r)];
+            const rr = realpathSync(r);
+            return isTooBroadRoot(rr) ? [] : [rr];
           } catch {
             return [];
           }
         });
+        if (denied(real)) return { ok: false, status: 404, message: "denied" };
         if (!roots.some((r) => real === r || real.startsWith(r.endsWith(sep) ? r : r + sep)))
           return { ok: false, status: 404, message: "outside known roots" };
         const st = statSync(real);

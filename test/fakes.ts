@@ -22,7 +22,7 @@ export function pane(o: Record<string, unknown> = {}) {
     freshness: "live",
     agent_id: null,
     agent_name: null,
-    pi_session: null,
+    pane_title: null,
     workstream: null,
     role: null,
     cli: null,
@@ -96,7 +96,7 @@ export function fakes(init: { ov?: MuOverview | null; panes?: unknown[] } = {}) 
     close: () => {},
   };
   const murmur: MurmurAdapter = {
-    readStatus: () => ({ health: OK, status: { panes: state.panes, peers: [] } as never }),
+    readStatus: async () => ({ health: OK, status: { panes: state.panes, peers: [] } as never }),
     readGlance: () => "glance text",
     maybeCollect: async () => null,
     health: () => OK,

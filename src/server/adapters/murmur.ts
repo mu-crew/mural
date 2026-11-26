@@ -20,11 +20,15 @@ export interface MurmurDeps {
   now: () => number;
 }
 
+/** Murmur 3.0 pane identity; a bare `%N` is only unique within one tmux server. */
+export type GlanceTarget = Pick<sdk.PaneView, "host_id" | "server" | "pane">;
+
+const sameServer = (a: sdk.PaneView["server"], b: sdk.PaneView["server"]): boolean =>
+  JSON.stringify(a) === JSON.stringify(b);
+
 export interface MurmurAdapter {
-  readStatus():
-    | Promise<{ health: AdapterHealth; status: sdk.Status | null }>
-    | { health: AdapterHealth; status: sdk.Status | null };
-  readGlance(target: string, lines?: number): string | null;
+  readStatus(): Promise<{ health: AdapterHealth; status: sdk.Status | null }>;
+  readGlance(target: GlanceTarget, lines?: number): string | null;
   /** Resolves true when a collect ran, null when skipped (inactive, floored, or in flight). */
   maybeCollect(active?: boolean): Promise<true | null>;
   health(): AdapterHealth;
@@ -45,10 +49,6 @@ const defaults: MurmurDeps = {
   StoreTooNewError: sdk.StoreTooNewError,
   now: () => Date.now(),
 };
-
-// biome-ignore lint/suspicious/noControlCharactersInRegex: stripping ANSI escapes
-const ANSI_SGR = /\x1b\[[0-9;:]*m/g;
-export const stripAnsi = (s: string): string => s.replace(ANSI_SGR, "");
 
 export function createMurmurAdapter(overrides: Partial<MurmurDeps> = {}): MurmurAdapter {
   const d: MurmurDeps = { ...defaults, ...overrides };
@@ -82,7 +82,7 @@ export function createMurmurAdapter(overrides: Partial<MurmurDeps> = {}): Murmur
     }
   }
 
-  async function readStatus() {
+  async function readStatus(): Promise<{ health: AdapterHealth; status: sdk.Status | null }> {
     try {
       const identity = d.loadIdentity();
       if (!identity) {
@@ -104,6 +104,15 @@ export function createMurmurAdapter(overrides: Partial<MurmurDeps> = {}): Murmur
       return { health: lastHealth, status };
     } catch (e) {
       lastHealth = fail(e);
+      lastStatus = null;
+      // Drop a possibly broken handle so the next tick reopens cleanly.
+      const broken = store as (Store & { close?: () => void }) | null;
+      store = null;
+      try {
+        broken?.close?.();
+      } catch {
+        // already unusable
+      }
       return { health: lastHealth, status: null };
     }
   }
@@ -114,7 +123,12 @@ export function createMurmurAdapter(overrides: Partial<MurmurDeps> = {}): Murmur
       const status = lastStatus;
       const s = store;
       if (!status || !s) return null;
-      const pane = status.panes.find((p) => p.pane === target);
+      const pane = status.panes.find(
+        (p) =>
+          p.host_id === target.host_id &&
+          p.pane === target.pane &&
+          sameServer(p.server, target.server),
+      );
       if (!pane) return null;
       try {
         const out = d.glance(s, pane, lines);
