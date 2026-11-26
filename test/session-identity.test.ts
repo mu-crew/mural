@@ -110,6 +110,64 @@ describe("extractCallLinks", () => {
     ]);
   });
 
+  it("recognises mu-keep-driving settle deliveries (done lines), not running ones", () => {
+    const other = `${CALL}9`;
+    const [l, r] = extractCallLinks([
+      msg("a1", null, { role: "assistant", content: [call("tc1")] }),
+      msg("r1", "a1", result("tc1", CALL)),
+      {
+        type: "custom_message",
+        customType: "mu-keep-driving",
+        id: "k1",
+        parentId: "r1",
+        content: `[mu] keep driving\n- scratch/d1 (done, CONFIRMED; call ${CALL})\n- scratch/d2: running (call ${other})`,
+      },
+    ]).calls;
+    expect(l).toMatchObject({
+      callId: CALL,
+      returnEntryId: "k1",
+      returnKind: "delegate_settle",
+      verdict: "CONFIRMED",
+    });
+    expect(r?.returnEntryId).toBeUndefined();
+    const [d] = extractCallLinks([
+      {
+        type: "custom_message",
+        customType: "mu-keep-driving",
+        id: "k2",
+        content: `Delegate answer: call ${CALL} REFUTED`,
+      },
+    ]).calls;
+    expect(d).toMatchObject({ returnEntryId: "k2", verdict: "REFUTED" });
+  });
+
+  it("defaults workstream and splits ws/task records when omitted", () => {
+    const [l] = extractCallLinks([
+      msg("a1", null, {
+        role: "assistant",
+        content: [
+          {
+            type: "toolCall",
+            id: "tc1",
+            name: "mu_delegate",
+            arguments: { record: { task: "mural-030/foo" } },
+          },
+        ],
+      }),
+      msg("r1", "a1", { ...result("tc1", CALL), details: { call_id: CALL, workstream: "ws9" } }),
+    ]).calls;
+    expect(l?.workstream).toBe("ws9");
+    expect(l?.record).toEqual({ workstream: "mural-030", task: "foo" });
+    const [d] = extractCallLinks([
+      msg("a1", null, {
+        role: "assistant",
+        content: [{ type: "toolCall", id: "tc1", name: "mu_delegate", arguments: {} }],
+      }),
+      msg("r1", "a1", result("tc1", CALL)),
+    ]).calls;
+    expect(d?.workstream).toBe("scratch");
+  });
+
   it("does not count 'Interrupted ... dropped' notices as a return", () => {
     const [l] = extractCallLinks([
       msg("a1", null, { role: "assistant", content: [call("tc1")] }),

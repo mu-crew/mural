@@ -256,3 +256,42 @@ describe("GET /api/goals", () => {
     expect((await get("/api/goals/zz/root")).status).toBe(404);
   });
 });
+
+describe("buildGoal tally and forks", () => {
+  const base = { graph, id: "root", agents: [], linksOf: () => undefined };
+  it("keeps pending for unfinished calls; done+UNVERIFIED is not pending", () => {
+    const g = buildGoal({
+      ...base,
+      delegates: [
+        row(CALL(1), "d1", { verdict: "UNVERIFIED" }),
+        row(CALL(2), "d2", { verdict: null }),
+        row(CALL(3), "d3", { state: "running", verdict: null }),
+      ],
+      forkOf: () => undefined,
+    });
+    expect(g?.waves[0]?.tally).toMatchObject({ confirmed: 0, refuted: 0, pending: 1 });
+    expect(g?.waves[0]?.calls.find((c) => c.callId === CALL(1))?.verdict).toBe("UNVERIFIED");
+  });
+
+  it("forks only come from sessions that touched the cone", () => {
+    const inside = `pi:${U1}`;
+    const outside = "pi:11111111-2222-4333-8444-555555555555";
+    const g = buildGoal({
+      ...base,
+      delegates: [
+        row(CALL(1), "d1"),
+        row(CALL(9), "d9", {
+          caller: outside,
+          record: { workstream: "w", task: "x", label: null },
+        }),
+      ],
+      forkOf: (k) => ({
+        parentSessionKey: "pi:parent",
+        childSessionKey: k,
+        originEntryId: "e1",
+        receipt: { source: "t", precision: "entry", durability: "durable" },
+      }),
+    });
+    expect(g?.forks.map((f) => f.childSessionKey)).toEqual([inside]);
+  });
+});
