@@ -11,6 +11,7 @@ import {
   toSplit,
 } from "../lib/diff";
 import { useHighlight } from "../lib/highlight";
+import { CopyButton } from "./CopyButton";
 
 export interface DiffCommentRequest {
   path: string;
@@ -197,7 +198,8 @@ export function DiffViewer({
         <span className="text-green-400">+{stats.add}</span>
         <span className="text-red-400">-{stats.del}</span>
         {lang && <span className="text-zinc-500">{lang}</span>}
-        <span className="ml-auto flex gap-1">
+        <span className="ml-auto flex items-center gap-1">
+          <CopyButton text={hunks} label="Copy diff" />
           {(["unified", "split"] as const).map((m) => (
             <button
               type="button"

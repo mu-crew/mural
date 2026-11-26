@@ -8,6 +8,8 @@ export function CopyButton({
   getText,
   onCopy,
   label = "Copy",
+  showLabel = false,
+  role,
   className = "",
 }: {
   text?: string;
@@ -16,6 +18,9 @@ export function CopyButton({
   /** Custom copy action (e.g. image); resolves true on success. */
   onCopy?: () => Promise<boolean>;
   label?: string;
+  /** Render the label as visible text (menu items). */
+  showLabel?: boolean;
+  role?: "menuitem";
   className?: string;
 }) {
   const [copied, setCopied] = useState(false);
@@ -35,6 +40,7 @@ export function CopyButton({
     <button
       type="button"
       data-copy-button
+      role={role}
       title={copied ? "Copied" : label}
       aria-label={copied ? "Copied" : label}
       onClick={click}
@@ -60,7 +66,7 @@ export function CopyButton({
           </>
         )}
       </svg>
-      {copied && <span role="status">Copied</span>}
+      {copied ? <span role="status">Copied</span> : showLabel && <span>{label}</span>}
     </button>
   );
 }

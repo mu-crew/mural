@@ -7,6 +7,7 @@ import type { TaskRefMap } from "../lib/dag-context";
 import { useHighlight } from "../lib/highlight";
 import { type FileRef, parseFileRef, splitLinksAndTasks } from "../lib/links";
 import { assetSrc } from "../lib/thread";
+import { CopyButton } from "./CopyButton";
 import { DiffViewer } from "./DiffViewer";
 
 export interface TaskLinks {
@@ -124,34 +125,41 @@ export function CodeBlock({
   const toks = useHighlight(code, lang);
   const lines = code.replace(/\n$/, "").split("\n");
   return (
-    <pre
-      data-code-block
-      data-lang={lang}
-      className="my-2 overflow-x-auto rounded border border-zinc-700 bg-zinc-900 p-2 text-xs"
-    >
-      <code>
-        {lines.map((l, i) => (
-          <div
-            key={i}
-            data-line={lineNumbers ? i + 1 : undefined}
-            className={highlightLine === i + 1 ? "bg-yellow-500/20" : undefined}
-          >
-            {lineNumbers && (
-              <span className="mr-3 inline-block w-8 select-none text-right text-zinc-600">
-                {i + 1}
-              </span>
-            )}
-            {toks?.[i]?.length
-              ? toks[i]?.map((t, j) => (
-                  <span key={j} style={t.color ? { color: t.color } : undefined}>
-                    {t.content}
-                  </span>
-                ))
-              : l || " "}
-          </div>
-        ))}
-      </code>
-    </pre>
+    <div className="group/code relative">
+      <CopyButton
+        text={code.replace(/\n$/, "")}
+        label="Copy code"
+        className="absolute top-1 right-1 z-10 bg-zinc-900/90 opacity-0 group-hover/code:opacity-100 focus:opacity-100"
+      />
+      <pre
+        data-code-block
+        data-lang={lang}
+        className="my-2 overflow-x-auto rounded border border-zinc-700 bg-zinc-900 p-2 text-xs"
+      >
+        <code>
+          {lines.map((l, i) => (
+            <div
+              key={i}
+              data-line={lineNumbers ? i + 1 : undefined}
+              className={highlightLine === i + 1 ? "bg-yellow-500/20" : undefined}
+            >
+              {lineNumbers && (
+                <span className="mr-3 inline-block w-8 select-none text-right text-zinc-600">
+                  {i + 1}
+                </span>
+              )}
+              {toks?.[i]?.length
+                ? toks[i]?.map((t, j) => (
+                    <span key={j} style={t.color ? { color: t.color } : undefined}>
+                      {t.content}
+                    </span>
+                  ))
+                : l || " "}
+            </div>
+          ))}
+        </code>
+      </pre>
+    </div>
   );
 }
 

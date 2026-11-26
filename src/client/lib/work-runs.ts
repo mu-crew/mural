@@ -1,5 +1,5 @@
 // Pure thread grouping (Spike 0.2-A §1): collapse intermediate tool-calling turns into WorkRuns.
-import type { ToolCallDiff, TurnNode } from "../../shared/types";
+import type { ToolCall, ToolCallDiff, TurnNode } from "../../shared/types";
 
 /** Identity on every item: the v0.4.0+ Fork/Split seam. Pure data, no behaviour. */
 export interface ThreadAnchor {
@@ -260,4 +260,50 @@ export function buildOutline(items: ThreadItem[]): OutlineEntry[] {
       });
   }
   return out;
+}
+
+/** Row-level duration: `140 ms`, then `formatDuration` for ≥ 1 s. */
+export function rowDuration(ms: number): string {
+  return ms < 1000 ? `${Math.round(ms)} ms` : formatDuration(ms);
+}
+
+/** Added/removed line counts across a tool call's unified diffs. */
+export function diffStats(diffs: ToolCallDiff[] | undefined): { add: number; del: number } {
+  let add = 0;
+  let del = 0;
+  for (const d of diffs ?? [])
+    for (const l of d.hunks.split("\n")) {
+      if (l.startsWith("+") && !l.startsWith("+++")) add++;
+      else if (l.startsWith("-") && !l.startsWith("---")) del++;
+    }
+  return { add, del };
+}
+
+const VERBS: Record<string, string> = {
+  read: "read",
+  edit: "edit",
+  write: "write",
+  bash: "ran",
+  web_search: "search",
+  web_fetch: "fetch",
+  mu_delegate: "delegate",
+  codemode: "script",
+};
+
+/** Verb for a tool row; unknown names fall through to the raw name (never hidden). */
+export function toolVerb(name: string): string {
+  return VERBS[name.toLowerCase()] ?? name;
+}
+
+/** Row target: summary, else path from JSON input / first diff, else first input line. */
+export function toolTarget(tc: ToolCall): string {
+  if (tc.summary) return tc.summary;
+  try {
+    const i = JSON.parse(tc.input ?? "") as Record<string, unknown>;
+    const p = i.path ?? i.file_path ?? i.filePath ?? i.command ?? i.query ?? i.url;
+    if (typeof p === "string" && p) return p.split("\n")[0]?.slice(0, 120) ?? "";
+  } catch {
+    // non-JSON input
+  }
+  return tc.diffs?.[0]?.path ?? (tc.input ?? "").split("\n")[0]?.slice(0, 120) ?? "";
 }

@@ -1,9 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import type { CommentAnchor, InlineComment } from "../../shared/types";
 import { type FileInfo, type LoadedFile, loadFileInfo, type PreviewTarget } from "../lib/artifacts";
+import { copyImageFromUrl } from "../lib/clipboard";
 import { isTypingTarget } from "../lib/nav";
 import { CommentBox } from "./Composer";
+import { CopyButton } from "./CopyButton";
 import { CodeBlock, MarkdownBody } from "./Markdown";
+import { ResizablePanel } from "./ResizablePanel";
 
 const btn = "rounded border border-zinc-700 px-1.5 py-0.5 text-xs hover:bg-zinc-800";
 
@@ -230,99 +233,111 @@ export function ArtifactPreview({
       },
     });
   };
-  return (
-    <aside
-      data-artifact-preview
-      aria-label="Artifact preview"
-      className="flex min-h-0 w-[560px] max-w-[90vw] shrink-0 flex-col border-l border-zinc-700 bg-zinc-900"
-    >
-      <div className="flex items-center gap-2 border-b border-zinc-700 px-2 py-1 text-xs">
-        <span
-          data-preview-title
-          className="min-w-0 flex-1 truncate font-medium text-zinc-200"
-          title={title}
+  const copyItem =
+    okInfo?.kind === "image" && okInfo.rawUrl ? (
+      <CopyButton
+        role="menuitem"
+        label="Copy image"
+        showLabel
+        onCopy={() => copyImageFromUrl(okInfo.rawUrl)}
+        className="flex w-full !px-2 !py-1 !text-xs text-zinc-200"
+      />
+    ) : target.type === "html" || okInfo?.text !== undefined ? (
+      <CopyButton
+        role="menuitem"
+        label="Copy artifact"
+        showLabel
+        text={target.type === "html" ? target.html : (okInfo?.text ?? "")}
+        className="flex w-full !px-2 !py-1 !text-xs text-zinc-200"
+      />
+    ) : null;
+  const actions =
+    onAddComment || okInfo?.rawUrl || copyItem ? (
+      <div className="relative" data-thread-actions>
+        <button
+          type="button"
+          aria-label="Artifact actions"
+          aria-expanded={menuOpen}
+          onClick={() => setMenuOpen((o) => !o)}
+          className="rounded border border-zinc-700 px-1.5 py-0.5 text-xs text-zinc-300 hover:bg-zinc-800"
         >
-          {title}
-        </span>
-        {(onAddComment || okInfo?.rawUrl) && (
-          <div className="relative" data-thread-actions>
-            <button
-              type="button"
-              aria-label="Artifact actions"
-              aria-expanded={menuOpen}
-              onClick={() => setMenuOpen((o) => !o)}
-              className="rounded border border-zinc-700 px-1.5 py-0.5 text-xs text-zinc-300 hover:bg-zinc-800"
-            >
-              …
-            </button>
-            {menuOpen && (
-              <div
-                role="menu"
-                className="absolute right-0 z-30 mt-1 w-48 rounded border border-zinc-600 bg-zinc-900 p-1 text-xs shadow-xl"
+          …
+        </button>
+        {menuOpen && (
+          <div
+            role="menu"
+            className="absolute right-0 z-30 mt-1 w-48 rounded border border-zinc-600 bg-zinc-900 p-1 text-xs shadow-xl"
+          >
+            {onAddComment && (target.type === "html" || okInfo) && (
+              <button
+                type="button"
+                role="menuitem"
+                data-action="comment-artifact"
+                onClick={openArtifactComment}
+                className="mb-1 flex w-full items-center gap-1.5 rounded border border-amber-500/50 bg-amber-500/15 px-2 py-1 text-left font-medium text-amber-200 hover:bg-amber-500/25"
               >
-                {onAddComment && (target.type === "html" || okInfo) && (
-                  <button
-                    type="button"
-                    role="menuitem"
-                    data-action="comment-artifact"
-                    onClick={openArtifactComment}
-                    className="mb-1 flex w-full items-center gap-1.5 rounded border border-amber-500/50 bg-amber-500/15 px-2 py-1 text-left font-medium text-amber-200 hover:bg-amber-500/25"
-                  >
-                    <span aria-hidden="true">💬</span>
-                    <span>Comment</span>
-                  </button>
-                )}
-                {okInfo?.rawUrl && (
-                  <a
-                    role="menuitem"
-                    href={okInfo.rawUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    onClick={() => setMenuOpen(false)}
-                    className="block w-full rounded px-2 py-1 text-left text-zinc-200 hover:bg-zinc-800"
-                  >
-                    Open in new tab ↗
-                  </a>
-                )}
-              </div>
+                <span aria-hidden="true">💬</span>
+                <span>Comment</span>
+              </button>
+            )}
+            {copyItem}
+            {okInfo?.rawUrl && (
+              <a
+                role="menuitem"
+                href={okInfo.rawUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={() => setMenuOpen(false)}
+                className="block w-full rounded px-2 py-1 text-left text-zinc-200 hover:bg-zinc-800"
+              >
+                Open in new tab ↗
+              </a>
             )}
           </div>
         )}
-        <button
-          type="button"
-          aria-label="Close preview"
-          onClick={onClose}
-          className="text-zinc-400 hover:text-zinc-100"
-        >
-          ×
-        </button>
       </div>
-      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto p-2">
-        {target.type === "html" && <HtmlPreview html={target.html} title={title} />}
-        {target.type === "file" && !loaded && <p className="text-xs text-zinc-500">Loading…</p>}
-        {loaded?.state === "notice" && (
-          <p data-artifact-notice role="note" className="text-xs text-zinc-400">
-            {loaded.message}
-          </p>
-        )}
-        {loaded?.state === "ok" && target.type === "file" && (
-          <ArtifactPreviewBody
-            info={loaded.info}
-            line={target.line}
-            onComment={onAddComment ? setPending : undefined}
-          />
-        )}
-        {pending && (
-          <CommentBox
-            label={pending.label}
-            onCancel={() => setPending(null)}
-            onSave={(body, kind) => {
-              onAddComment?.(pending.anchor, pending.quote, body, kind);
-              setPending(null);
-            }}
-          />
-        )}
-      </div>
-    </aside>
+    ) : null;
+  return (
+    <div data-artifact-preview className="contents">
+      <ResizablePanel
+        label="Artifact preview"
+        storageKey="artifact-preview"
+        defaultWidth={560}
+        onClose={onClose}
+        headerActions={actions}
+        title={
+          <span data-preview-title className="font-medium" title={title}>
+            {title}
+          </span>
+        }
+      >
+        <div className="flex min-h-0 flex-1 flex-col overflow-y-auto p-2">
+          {target.type === "html" && <HtmlPreview html={target.html} title={title} />}
+          {target.type === "file" && !loaded && <p className="text-xs text-zinc-500">Loading…</p>}
+          {loaded?.state === "notice" && (
+            <p data-artifact-notice role="note" className="text-xs text-zinc-400">
+              {loaded.message}
+            </p>
+          )}
+          {loaded?.state === "ok" && target.type === "file" && (
+            <ArtifactPreviewBody
+              info={loaded.info}
+              line={target.line}
+              onComment={onAddComment ? setPending : undefined}
+            />
+          )}
+          {pending && (
+            <CommentBox
+              label={pending.label}
+              onCancel={() => setPending(null)}
+              onSave={(body, kind) => {
+                onAddComment?.(pending.anchor, pending.quote, body, kind);
+                setPending(null);
+              }}
+            />
+          )}
+        </div>
+      </ResizablePanel>
+    </div>
   );
 }

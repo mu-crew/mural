@@ -46,6 +46,7 @@ export function ResizablePanel({
   onClose,
   children,
   defaultWidth = DEFAULT_WIDTH,
+  label,
 }: {
   storageKey: string;
   title?: ReactNode;
@@ -53,6 +54,7 @@ export function ResizablePanel({
   onClose?: (() => void) | undefined;
   children: ReactNode;
   defaultWidth?: number;
+  label?: string;
 }) {
   const [saved, setSaved] = useState(() => loadWidth(storageKey, vw(), defaultWidth));
   const [expanded, setExpanded] = useState(false);
@@ -105,6 +107,7 @@ export function ResizablePanel({
   return (
     <aside
       data-resizable-panel={storageKey}
+      aria-label={label}
       style={{ width }}
       className="relative flex h-full max-w-[90vw] shrink-0 flex-col border-l border-zinc-800 bg-zinc-950"
     >

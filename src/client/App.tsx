@@ -640,6 +640,7 @@ export function App() {
             target={detail.target}
             jumpTarget={detail.jumpTarget}
             blocked={detail.blocked ?? false}
+            telemetry={findAgent(detail.sessionKey)?.telemetry}
             crumbs={
               detail.workstream && detail.current
                 ? {

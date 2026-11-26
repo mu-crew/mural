@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { AgentSummary, GoalData, ReturnPort, WorkNode } from "../../shared/types";
 import { FocusBar, type GoalPick } from "../components/FocusBar";
 import { GutterSvg } from "../components/GutterSvg";
+import { ResizablePanel } from "../components/ResizablePanel";
 import { TopologyStrip } from "../components/TopologyStrip";
 import {
   CheckChip,
@@ -691,38 +692,31 @@ export function GoalBody({
           </section>
         </div>
         {peek && (
-          <aside
-            data-peek
-            aria-label="Thread peek"
-            className="flex w-1/2 min-w-0 flex-col border-l border-zinc-800"
-          >
-            <header className="flex items-center gap-2 border-b border-zinc-800 px-2 py-1 text-xs text-zinc-400">
-              <span className="truncate font-mono">{peek.sessionKey}</span>
-              <button
-                type="button"
-                onClick={() => onOpenSession?.(peek.sessionKey, peek.turn)}
-                className="ml-auto rounded border border-zinc-700 px-1 hover:bg-zinc-800"
-              >
-                Open full
-              </button>
-              <button
-                type="button"
-                aria-label="Close peek"
-                onClick={() => setPeek(null)}
-                className="rounded border border-zinc-700 px-1 hover:bg-zinc-800"
-              >
-                ✕
-              </button>
-            </header>
-            <div className="min-h-0 flex-1">
+          <div data-peek className="contents">
+            <ResizablePanel
+              label="Thread peek"
+              storageKey="goal-peek"
+              defaultWidth={640}
+              title={<span className="font-mono text-xs text-zinc-400">{peek.sessionKey}</span>}
+              headerActions={
+                <button
+                  type="button"
+                  onClick={() => onOpenSession?.(peek.sessionKey, peek.turn)}
+                  className="rounded border border-zinc-700 px-1 text-xs text-zinc-400 hover:bg-zinc-800"
+                >
+                  Open full
+                </button>
+              }
+              onClose={() => setPeek(null)}
+            >
               <ThreadView
                 key={peek.sessionKey}
                 sessionKey={peek.sessionKey}
                 {...(peek.turn ? { turn: peek.turn } : {})}
                 onTurnChange={(t) => setPeek((p) => (p ? { ...p, turn: t } : p))}
               />
-            </div>
-          </aside>
+            </ResizablePanel>
+          </div>
         )}
       </div>
     </div>

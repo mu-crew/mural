@@ -5,7 +5,9 @@ import { buildLineage, type LineageNode, splitKey } from "../lib/dag-context";
 import { THREAD_ACTIONS, type ThreadActionContext } from "../lib/thread-actions";
 import { useJson } from "../lib/useJson";
 import type { OutlineEntry } from "../lib/work-runs";
+import { CopyButton } from "./CopyButton";
 import { MarkdownBody } from "./Markdown";
+import { ResizablePanel } from "./ResizablePanel";
 
 export type DrawerTab = "outline" | "task" | "lineage" | "artifacts";
 /** `diff` is the ephemeral 4th tab opened by the `± N files` pill. */
@@ -336,76 +338,70 @@ export function ThreadDrawer({
 }) {
   if (!open) return null;
   const wide = tab === "diff";
-  return (
-    <aside
-      data-thread-drawer
-      data-tab={tab}
-      aria-label="Thread drawer"
-      className={`flex min-h-0 shrink-0 flex-col border-l border-zinc-700 bg-zinc-900 ${wide ? "w-[560px]" : "w-[320px]"} max-w-[90vw]`}
-    >
-      <div
-        role="tablist"
-        className="flex items-center gap-1 border-b border-zinc-700 px-2 py-1 text-xs"
-      >
-        {wide ? (
-          <>
-            <span className="font-medium text-zinc-200">Diff</span>
+  const tabs = (
+    <div role="tablist" className="flex items-center gap-1 text-xs">
+      {wide ? (
+        <>
+          <span className="font-medium text-zinc-200">Diff</span>
+          <button
+            type="button"
+            onClick={() => onTab("outline")}
+            className="text-zinc-400 hover:underline"
+          >
+            ← back
+          </button>
+        </>
+      ) : (
+        DRAWER_TABS.map((t) => {
+          const disabled = (t.id === "task" || t.id === "lineage") && !taskKey;
+          return (
             <button
               type="button"
-              onClick={() => onTab("outline")}
-              className="text-zinc-400 hover:underline"
+              role="tab"
+              key={t.id}
+              aria-selected={tab === t.id}
+              disabled={disabled}
+              title={disabled ? "Not bound to a task" : `${t.label} (${t.key})`}
+              onClick={() => onTab(t.id)}
+              className={`rounded px-1.5 py-0.5 disabled:opacity-40 ${tab === t.id ? "bg-zinc-700 text-zinc-100" : "text-zinc-400 hover:bg-zinc-800"}`}
             >
-              ← back
+              {t.label}
             </button>
-          </>
-        ) : (
-          DRAWER_TABS.map((t) => {
-            const disabled = (t.id === "task" || t.id === "lineage") && !taskKey;
-            return (
-              <button
-                type="button"
-                role="tab"
-                key={t.id}
-                aria-selected={tab === t.id}
-                disabled={disabled}
-                title={disabled ? "Not bound to a task" : `${t.label} (${t.key})`}
-                onClick={() => onTab(t.id)}
-                className={`rounded px-1.5 py-0.5 disabled:opacity-40 ${tab === t.id ? "bg-zinc-700 text-zinc-100" : "text-zinc-400 hover:bg-zinc-800"}`}
-              >
-                {t.label}
-              </button>
-            );
-          })
-        )}
-        <button
-          type="button"
-          aria-label="Close drawer"
-          onClick={onClose}
-          className="ml-auto text-zinc-400 hover:text-zinc-100"
-        >
-          ×
-        </button>
-      </div>
-      <div className="min-h-0 flex-1 overflow-y-auto p-2">
-        {tab === "outline" && (
-          <OutlinePanel entries={outline} activeId={activeOutlineId} onJump={onJump} />
-        )}
-        {tab === "task" && taskKey && <TaskPanel taskKey={taskKey} onOpenTask={onOpenTask} />}
-        {tab === "lineage" && taskKey && (
-          <LineagePanel
-            graph={graph}
-            taskKey={taskKey}
-            branchCount={branchCount ?? 0}
-            onOpenTask={onOpenTask}
-            onOpenSession={onOpenSession}
-          />
-        )}
-        {tab === "artifacts" && (
-          <ArtifactsPanel artifacts={artifacts ?? []} onOpen={onOpenArtifact} />
-        )}
-        {tab === "diff" && diff}
-      </div>
-    </aside>
+          );
+        })
+      )}
+    </div>
+  );
+  return (
+    <div data-thread-drawer data-tab={tab} className="contents">
+      <ResizablePanel
+        label="Thread drawer"
+        storageKey={wide ? "worktree-diff" : "thread-drawer"}
+        defaultWidth={wide ? 560 : 360}
+        title={tabs}
+        onClose={onClose}
+      >
+        <div className="h-full min-h-0 overflow-y-auto p-2">
+          {tab === "outline" && (
+            <OutlinePanel entries={outline} activeId={activeOutlineId} onJump={onJump} />
+          )}
+          {tab === "task" && taskKey && <TaskPanel taskKey={taskKey} onOpenTask={onOpenTask} />}
+          {tab === "lineage" && taskKey && (
+            <LineagePanel
+              graph={graph}
+              taskKey={taskKey}
+              branchCount={branchCount ?? 0}
+              onOpenTask={onOpenTask}
+              onOpenSession={onOpenSession}
+            />
+          )}
+          {tab === "artifacts" && (
+            <ArtifactsPanel artifacts={artifacts ?? []} onOpen={onOpenArtifact} />
+          )}
+          {tab === "diff" && diff}
+        </div>
+      </ResizablePanel>
+    </div>
   );
 }
 
@@ -413,10 +409,13 @@ export function ThreadDrawer({
 export function ThreadActionsMenu({
   context,
   onComment,
+  copyText,
   defaultOpen = false,
 }: {
   context: ThreadActionContext;
   onComment?: (() => void) | undefined;
+  /** Markdown for the "Copy turn" item. */
+  copyText?: string | undefined;
   defaultOpen?: boolean;
 }) {
   const [open, setOpen] = useState(defaultOpen);
@@ -461,6 +460,15 @@ export function ThreadActionsMenu({
               <span aria-hidden="true">💬</span>
               <span>Comment</span>
             </button>
+          )}
+          {copyText !== undefined && (
+            <CopyButton
+              role="menuitem"
+              text={copyText}
+              label="Copy turn"
+              showLabel
+              className="mb-1 flex w-full !px-2 !py-1 !text-xs text-left text-zinc-200"
+            />
           )}
           {THREAD_ACTIONS.map((a) => {
             const en = a.enabled(context);

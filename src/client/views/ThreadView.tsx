@@ -10,10 +10,12 @@ import {
 } from "react";
 import type {
   ActionTarget,
+  AgentTelemetry,
   CommentAnchor,
   ConversationTree,
   RunningTool,
   SessionBinding,
+  ToolCall,
   ToolCallDiff,
   TurnNode,
   WorkGraph,
@@ -35,6 +37,7 @@ import {
   TaskLinksContext,
 } from "../components/Markdown";
 import { PromptRail } from "../components/PromptRail";
+import { TelemetryStrip } from "../components/TelemetryStrip";
 import {
   type ActiveTab,
   type DrawerTab,
@@ -53,6 +56,7 @@ import {
   resolveHtmlBlock,
   toolPath,
 } from "../lib/artifacts";
+import { formatTurnForCopy } from "../lib/clipboard";
 import { useComments } from "../lib/comments";
 import { buildDagContext, buildTaskRefMap, splitKey } from "../lib/dag-context";
 import { isTypingTarget } from "../lib/nav";
@@ -69,12 +73,16 @@ import type { ThreadActionContext } from "../lib/thread-actions";
 import { useJson } from "../lib/useJson";
 import {
   buildOutline,
+  diffStats,
   groupTurns,
   hoistedDiffs,
   type OutlineEntry,
   type Prominence,
+  rowDuration,
   type ThreadAnchor,
   type ThreadItem,
+  toolTarget,
+  toolVerb,
   type WorkRun,
 } from "../lib/work-runs";
 
@@ -104,14 +112,9 @@ export interface ThreadViewProps {
   /** `?turn=` — prompt/turn to scroll to (restored from history, Prompt Rail, Goal links). */
   turn?: string | undefined;
   onTurnChange?: (turnId: string) => void;
+  /** Live agent telemetry (model/context/cache/cost); `tree.cwd` fills the cwd. */
+  telemetry?: AgentTelemetry | undefined;
 }
-
-const ROLE_TONE: Record<TurnNode["role"], string> = {
-  user: "border-blue-400/40",
-  assistant: "border-zinc-700",
-  system: "border-zinc-600 text-zinc-400",
-  summary: "border-purple-400/40 bg-purple-500/5",
-};
 
 type StartComment = (p: PendingComment) => void;
 
@@ -129,7 +132,7 @@ function TurnImages({ node, tree }: { node: TurnNode; tree: ConversationTree }) 
             src={src}
             alt={img.alt ?? ""}
             loading="lazy"
-            className="my-2 max-h-96 rounded border border-zinc-700"
+            className="my-3 max-h-96 rounded-md ring-1 ring-zinc-800"
           />
         ) : null;
       })}
@@ -143,7 +146,7 @@ function TurnHtml({ node, startComment }: { node: TurnNode; startComment: StartC
     <>
       {node.htmlArtifacts?.map((a, i) => (
         // biome-ignore lint/suspicious/noArrayIndexKey: stable positional index
-        <div className="my-2" key={`${a.title ?? ""}-${i}`}>
+        <div className="my-3" key={`${a.title ?? ""}-${i}`}>
           <HtmlArtifactFrame
             html={a.html}
             title={a.title}
@@ -221,6 +224,87 @@ class TurnBoundary extends Component<{ text: string; children: ReactNode }, { fa
   }
 }
 
+const CLUSTER =
+  "absolute right-0 top-0 flex items-center gap-2 text-xs text-zinc-500 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-within:opacity-100 [@media(hover:none)]:opacity-100";
+
+function ToolRow({
+  tc,
+  ti,
+  node,
+  last,
+  solo,
+  startComment,
+}: {
+  tc: ToolCall;
+  ti: number;
+  node: TurnNode;
+  last: boolean;
+  solo: boolean;
+  startComment: StartComment;
+}) {
+  const files = useContext(FileLinksContext);
+  const tp = files ? toolPath(tc) : null;
+  const stats = diffStats(tc.diffs);
+  const hasDiff = !!tc.diffs?.length;
+  const open = hasDiff || (!!tc.isError && (last || solo));
+  const tone = tc.isError ? "text-red-400" : "text-zinc-300";
+  return (
+    <details data-tool-call={tc.name} open={open}>
+      <summary className="-mx-1 flex h-6 cursor-pointer list-none items-center gap-2 rounded px-1 font-mono text-[12px] text-zinc-400 hover:bg-zinc-900 [&::-webkit-details-marker]:hidden">
+        <span aria-hidden className={tc.isError ? "text-red-400" : "text-zinc-500"}>
+          ›
+        </span>
+        <span className={`shrink-0 ${tone}`}>{toolVerb(tc.name)}</span>
+        <span className="min-w-0 flex-1 truncate">{toolTarget(tc)}</span>
+        {tc.isError && (
+          <span className="shrink-0 rounded bg-red-500/15 px-1 text-red-300">failed</span>
+        )}
+        {(stats.add > 0 || stats.del > 0) && (
+          <span data-diff-chip className="shrink-0 text-[11px] tabular-nums">
+            <span className="text-emerald-400">+{stats.add}</span>{" "}
+            <span className="text-red-400">−{stats.del}</span>
+          </span>
+        )}
+        {tc.durationMs !== undefined && (
+          <span className="shrink-0 tabular-nums text-zinc-500">{rowDuration(tc.durationMs)}</span>
+        )}
+      </summary>
+      <div className="mt-1 mb-2 ml-5 space-y-2 border-l border-zinc-800 pl-3">
+        {tp && files && (
+          <div className="text-xs">
+            <FileLinkButton fileRef={{ path: tp.path }} files={files} />
+          </div>
+        )}
+        {tc.diffs?.map((d, di) => (
+          <ToolDiff
+            // biome-ignore lint/suspicious/noArrayIndexKey: stable positional index
+            key={`${d.path}-${di}`}
+            turnId={node.id}
+            toolCallIndex={ti}
+            diff={d}
+            startComment={startComment}
+          />
+        ))}
+        {tc.input && !hasDiff && (
+          <div>
+            <span className="text-[11px] text-zinc-500">input</span>
+            <CodeBlock code={tc.input} lang="json" />
+          </div>
+        )}
+        {tc.output && (
+          <div>
+            <span className="text-[11px] text-zinc-500">output</span>
+            <div className="max-h-80 overflow-auto">
+              <CodeBlock code={tc.output} />
+            </div>
+          </div>
+        )}
+        {tc.truncated && <p className="text-xs text-zinc-500">output truncated</p>}
+      </div>
+    </details>
+  );
+}
+
 function TurnCard({
   node,
   tree,
@@ -230,10 +314,13 @@ function TurnCard({
   cancelComment,
   prominence,
   actions,
+  narration = false,
 }: {
   node: TurnNode;
   prominence?: Prominence;
   actions?: React.ReactNode;
+  /** Inside an expanded work run: dim narration text, no header chrome. */
+  narration?: boolean;
   tree: ConversationTree;
   pending: PendingComment | null;
   startComment: (p: PendingComment) => void;
@@ -242,85 +329,140 @@ function TurnCard({
 }) {
   const mine =
     pending && "turnId" in pending.anchor && pending.anchor.turnId === node.id ? pending : null;
-  const files = useContext(FileLinksContext);
-  const title =
+  const divider = node.kind === "compaction" || node.kind === "branch_summary";
+  const dividerTitle =
     node.kind === "compaction"
       ? "Compaction summary"
       : node.kind === "branch_summary"
         ? "Branch summary"
-        : node.role;
+        : node.role === "summary"
+          ? "Summary"
+          : "System";
+  const cluster = (
+    <div className={CLUSTER}>
+      {node.retracted && <span className="rounded bg-zinc-800 px-1 opacity-100">retracted</span>}
+      <time title={node.timestamp}>{node.timestamp}</time>
+      {actions}
+    </div>
+  );
+  const common = {
+    "data-turn": node.id,
+    "data-role": node.role,
+    "data-retracted": node.retracted ? "true" : undefined,
+  } as const;
+  const retracted = node.retracted ? "opacity-40" : "";
+
+  if (divider || node.role === "system" || node.role === "summary") {
+    return (
+      <article {...common} className={`group relative mt-4 ${retracted}`}>
+        <details>
+          <summary
+            className={`flex cursor-pointer list-none items-center gap-3 text-xs [&::-webkit-details-marker]:hidden ${node.role === "summary" ? "text-purple-300" : "text-zinc-500"}`}
+          >
+            <span className="h-px flex-1 bg-zinc-800" />
+            <span>{dividerTitle}</span>
+            <span className="h-px flex-1 bg-zinc-800" />
+            <span aria-hidden>▸</span>
+          </summary>
+          <div className="mt-2 border-l border-purple-400/40 pl-3 text-sm text-zinc-400">
+            {node.text && (
+              <TurnBoundary text={node.text}>
+                <MarkdownBody text={node.text} />
+              </TurnBoundary>
+            )}
+          </div>
+        </details>
+        {cluster}
+        {mine && <CommentBox label={mine.label} onSave={saveComment} onCancel={cancelComment} />}
+      </article>
+    );
+  }
+
+  const tools = node.toolCalls.map((tc, ti) => (
+    <ToolRow
+      key={tc.id ?? ti}
+      tc={tc}
+      ti={ti}
+      node={node}
+      last={ti === node.toolCalls.length - 1}
+      solo={node.toolCalls.length === 1}
+      startComment={startComment}
+    />
+  ));
+  const delegate = node.settledDelegate && (
+    <p data-settled-delegate className="mt-2 border-l border-zinc-700 pl-3 text-xs text-zinc-400">
+      ⑂ delegate {node.settledDelegate.verdict ?? "settled"} · {node.settledDelegate.summary}
+    </p>
+  );
+  const comment = mine && (
+    <CommentBox label={mine.label} onSave={saveComment} onCancel={cancelComment} />
+  );
+
+  if (node.role === "user") {
+    return (
+      <article {...common} className={`group relative mt-8 mb-3 first:mt-0 ${retracted}`}>
+        <div className="whitespace-pre-wrap border-l-2 border-blue-400/60 py-0.5 pl-4 text-[15px] font-medium leading-7 text-zinc-50">
+          {node.text && (
+            <TurnBoundary text={node.text}>
+              <MarkdownBody text={node.text} />
+            </TurnBoundary>
+          )}
+        </div>
+        <div className="ml-4 flex flex-wrap gap-2">
+          <TurnImages node={node} tree={tree} />
+        </div>
+        {cluster}
+        {comment}
+      </article>
+    );
+  }
+
+  const isError = prominence === "error";
+  const aborted = node.stopReason === "aborted";
+  const frame = isError
+    ? aborted
+      ? "rounded-md border border-amber-500/40 border-l-4 border-l-amber-500 bg-amber-500/[0.06] px-4 py-3"
+      : "rounded-md border border-red-500/40 border-l-4 border-l-red-500 bg-red-500/[0.06] px-4 py-3"
+    : "";
+  const proseTone = isError
+    ? aborted
+      ? "text-[14px] leading-6 text-amber-200"
+      : "text-[14px] leading-6 text-red-100"
+    : narration
+      ? "text-[14px] leading-6 text-zinc-400"
+      : "text-[15px] leading-7 text-zinc-100";
   return (
     <article
-      data-turn={node.id}
-      data-role={node.role}
-      data-retracted={node.retracted ? "true" : undefined}
-      className={`rounded border p-3 ${prominence === "error" ? "border-red-500/60 bg-red-500/5" : ROLE_TONE[node.role]} ${node.retracted ? "opacity-40" : ""}`}
+      {...common}
+      {...(isError ? { role: "alert" } : {})}
+      className={`group relative ${narration ? "mt-1" : "mt-4"} ${frame} ${retracted}`}
     >
-      <header className="mb-1 flex items-center gap-2 text-[11px] uppercase tracking-wide text-zinc-500">
-        <span>{title}</span>
-        {node.retracted && <span>retracted</span>}
-        <time className="normal-case">{node.timestamp}</time>
-        <span className="ml-auto">{actions}</span>
-      </header>
+      {isError && (
+        <div
+          className={`mb-1 text-xs font-semibold uppercase tracking-wide ${aborted ? "text-amber-300" : "text-red-300"}`}
+        >
+          {aborted ? "Aborted" : "Error"}
+        </div>
+      )}
       {node.text && (
-        <TurnBoundary text={node.text}>
-          <MarkdownBody text={node.text} />
-        </TurnBoundary>
+        <div className={proseTone}>
+          <TurnBoundary text={node.text}>
+            <MarkdownBody text={node.text} />
+          </TurnBoundary>
+        </div>
       )}
 
-      <TurnImages node={node} tree={tree} />
+      <div className="flex flex-wrap gap-2">
+        <TurnImages node={node} tree={tree} />
+      </div>
 
       <TurnHtml node={node} startComment={startComment} />
 
-      {node.toolCalls.map((tc, ti) => {
-        const tp = files ? toolPath(tc) : null;
-        return (
-          <details
-            key={tc.id ?? ti}
-            data-tool-call={tc.name}
-            open={!!tc.diffs?.length}
-            className="my-2 rounded border border-zinc-700"
-          >
-            <summary
-              className={`cursor-pointer px-2 py-1 text-xs ${tc.isError ? "text-red-400" : "text-zinc-300"}`}
-            >
-              {tc.name}
-              {tc.summary ? ` — ${tc.summary}` : ""}
-              {tc.durationMs !== undefined ? ` (${tc.durationMs} ms)` : ""}
-            </summary>
-            {tp && files && (
-              <div className="px-2 pt-1 text-xs">
-                <FileLinkButton fileRef={{ path: tp.path }} files={files} />
-              </div>
-            )}
-            <div className="space-y-2 p-2">
-              {tc.diffs?.map((d, di) => (
-                <ToolDiff
-                  // biome-ignore lint/suspicious/noArrayIndexKey: stable positional index
-                  key={`${d.path}-${di}`}
-                  turnId={node.id}
-                  toolCallIndex={ti}
-                  diff={d}
-                  startComment={startComment}
-                />
-              ))}
-              {tc.input && !tc.diffs?.length && <CodeBlock code={tc.input} lang="json" />}
-              {tc.output && <CodeBlock code={tc.output} />}
-              {tc.truncated && <p className="text-xs text-zinc-500">output truncated</p>}
-            </div>
-          </details>
-        );
-      })}
+      {tools.length > 0 && <div className="mt-1">{tools}</div>}
 
-      {node.settledDelegate && (
-        <p
-          data-settled-delegate
-          className="mt-2 rounded bg-zinc-800 px-2 py-1 text-xs text-zinc-300"
-        >
-          delegate {node.settledDelegate.verdict ?? "settled"}: {node.settledDelegate.summary}
-        </p>
-      )}
-      {mine && <CommentBox label={mine.label} onSave={saveComment} onCancel={cancelComment} />}
+      {delegate}
+      {cluster}
+      {comment}
     </article>
   );
 }
@@ -384,6 +526,7 @@ function ThreadBody({
   initialBranchOpen,
   turn,
   onTurnChange,
+  telemetry,
 }: ThreadViewProps & {
   tree: ConversationTree;
   runningTool?: RunningTool | undefined;
@@ -537,6 +680,11 @@ function ThreadBody({
     if (turn) jumpToTurn(turn);
   }, [sessionKey, turn, branchSwitch]);
 
+  const strip = useMemo<AgentTelemetry | undefined>(() => {
+    const t = { ...(tree.cwd ? { cwd: tree.cwd } : {}), ...telemetry };
+    return Object.keys(t).length ? t : undefined;
+  }, [tree.cwd, telemetry]);
+
   const worktreeTarget = target?.kind === "mu" ? target : undefined;
   const pill = useWorktreeSummary(
     worktreeTarget && { workstream: worktreeTarget.workstream, agent: worktreeTarget.agent },
@@ -657,10 +805,12 @@ function ThreadBody({
     a: ThreadAnchor,
     item: ThreadActionContext["item"],
     onComment?: () => void,
+    copyText?: string,
   ) => (
     <ThreadActionsMenu
       context={{ ...a, item, capability: tree.capability, harness: tree.harness }}
       onComment={onComment}
+      copyText={copyText}
     />
   );
   const threadAnchor: ThreadAnchor = {
@@ -675,7 +825,12 @@ function ThreadBody({
     if (pending) add(pending.anchor, pending.quote, body, kind);
     setPending(null);
   };
-  const turnCard = (n: TurnNode, anchor: ThreadAnchor, prominence?: Prominence) => (
+  const turnCard = (
+    n: TurnNode,
+    anchor: ThreadAnchor,
+    prominence?: Prominence,
+    narration = false,
+  ) => (
     <TurnCard
       key={n.id}
       node={n}
@@ -685,12 +840,17 @@ function ThreadBody({
       cancelComment={() => setPending(null)}
       saveComment={saveComment}
       {...(prominence ? { prominence } : {})}
-      actions={actionContext({ ...anchor, turnId: n.id }, { kind: "turn", id: n.id }, () =>
-        setPending({
-          anchor: { type: "turn", turnId: n.id },
-          quote: n.text.slice(0, 200) || n.role,
-          label: `Comment on ${n.role} turn`,
-        }),
+      narration={narration}
+      actions={actionContext(
+        { ...anchor, turnId: n.id },
+        { kind: "turn", id: n.id },
+        () =>
+          setPending({
+            anchor: { type: "turn", turnId: n.id },
+            quote: n.text.slice(0, 200) || n.role,
+            label: `Comment on ${n.role} turn`,
+          }),
+        formatTurnForCopy(n),
       )}
     />
   );
@@ -722,9 +882,9 @@ function ThreadBody({
                 <p
                   key={`${t.id}-delegate`}
                   data-settled-delegate
-                  className="rounded bg-zinc-800 px-2 py-1 text-xs text-zinc-300"
+                  className="border-l border-zinc-700 pl-3 text-xs text-zinc-400"
                 >
-                  delegate {t.settledDelegate.verdict ?? "settled"}: {t.settledDelegate.summary}
+                  ⑂ delegate {t.settledDelegate.verdict ?? "settled"} · {t.settledDelegate.summary}
                 </p>,
               ]
             : [],
@@ -741,7 +901,7 @@ function ThreadBody({
         actions={actionContext(run.anchor, { kind: "work_run", id: run.id })}
         prominent={prominent}
       >
-        {shown.map((t) => turnCard(t, run.anchor))}
+        {shown.map((t) => turnCard(t, run.anchor, undefined, true))}
       </WorkRunCard>
     );
   };
@@ -818,6 +978,12 @@ function ThreadBody({
             {actionContext(threadAnchor, { kind: "thread", id: sessionKey })}
           </BreadcrumbBar>
 
+          {strip && (
+            <div className="border-b border-zinc-800 px-3 py-1">
+              <TelemetryStrip telemetry={strip} />
+            </div>
+          )}
+
           {taskKey && (
             <DagContextStrip
               ctx={dag}
@@ -870,16 +1036,18 @@ function ThreadBody({
                     setAtBottom(near);
                     if (near) setUnseen(0);
                   }}
-                  className="h-full space-y-3 overflow-y-auto overflow-x-hidden p-3"
+                  className="h-full overflow-y-auto overflow-x-hidden"
                 >
                   {tree.capability === "pane_only" ? (
-                    <AnsiText text={tree.fallbackGlance ?? "No transcript available."} />
+                    <div className="p-3">
+                      <AnsiText text={tree.fallbackGlance ?? "No transcript available."} />
+                    </div>
                   ) : (
-                    <>
+                    <div className="mx-auto w-full max-w-[46rem] px-4 pt-6 pb-24">
                       {hiddenCount > 0 && (
                         <div
                           data-load-earlier
-                          className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-zinc-800 bg-zinc-900/80 px-3 py-2 text-xs text-zinc-400"
+                          className="flex flex-wrap items-center justify-center gap-2 text-xs text-zinc-500"
                         >
                           <span>
                             Showing latest {rendered.length} of {items.length} items ({hiddenCount}{" "}
@@ -889,14 +1057,14 @@ function ThreadBody({
                             <button
                               type="button"
                               onClick={() => loadOlder(visibleCount + LOAD_MORE_STEP)}
-                              className="rounded border border-zinc-700 bg-zinc-800 px-2 py-0.5 text-zinc-200 hover:bg-zinc-700"
+                              className="rounded px-1 text-zinc-300 underline hover:text-zinc-100"
                             >
                               Load +{Math.min(LOAD_MORE_STEP, hiddenCount)}
                             </button>
                             <button
                               type="button"
                               onClick={() => loadOlder(items.length)}
-                              className="rounded border border-zinc-700 px-2 py-0.5 text-zinc-300 hover:bg-zinc-800"
+                              className="rounded px-1 text-zinc-300 underline hover:text-zinc-100"
                             >
                               Show all
                             </button>
@@ -906,7 +1074,7 @@ function ThreadBody({
                       {retractedCount > 0 && (
                         <button
                           type="button"
-                          className="text-xs text-zinc-500 underline"
+                          className="mt-2 text-xs text-zinc-500 underline"
                           onClick={() => setShowRetracted((s) => !s)}
                         >
                           {showRetracted ? "Hide" : "Show"} {retractedCount} retracted turn
@@ -914,16 +1082,16 @@ function ThreadBody({
                         </button>
                       )}
                       {rendered.map((it) => (
-                        <div key={it.id} data-item-id={it.id} className="rounded">
+                        <div key={it.id} data-item-id={it.id}>
                           {renderItem(it)}
                         </div>
                       ))}
                       {visible.length === 0 && (
-                        <p data-empty className="text-sm text-zinc-500">
+                        <p data-empty className="mt-4 text-sm text-zinc-500">
                           {query ? "No turns match." : "No turns yet."}
                         </p>
                       )}
-                    </>
+                    </div>
                   )}
                 </div>
                 {!atBottom && (

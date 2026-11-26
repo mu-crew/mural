@@ -714,7 +714,7 @@ describe("WorkRunCard", () => {
     expect(html).toContain('aria-expanded="false"');
     expect(html).toContain("Worked 8s · 1 read, 1 edit, 1 bash · 1 diff");
     expect(html).toContain("1 failed");
-    expect(html).toContain("border-red-500/50");
+    expect(html).toContain("text-red-400");
     expect(html).toContain("data-hoisted");
     expect(html).not.toContain("data-body");
   });
@@ -829,7 +829,7 @@ describe("ThreadDrawer", () => {
       <ThreadDrawer {...common} open tab="diff" diff={<i data-diff-content />} />,
     );
     expect(html).toContain("data-diff-content");
-    expect(html).toContain("w-[560px]");
+    expect(html).toContain("width:560px");
   });
   it("renders outline entries, task verdicts/notes/hints and lineage", () => {
     expect(renderToStaticMarkup(<OutlinePanel entries={outline} onJump={() => {}} />)).toContain(
