@@ -54,6 +54,9 @@ In `Next` (and anywhere both appear: Agents, Cmd+K, Graph side panels), task ite
 - **Task & Note Humanizer + `Beautify` button**:
   - **Best-effort heuristic humanizer (instant, default on, with `Formatted | Raw` toggle)**: turns terse agent-written `mu` task briefs, verdicts, and close evidence (`GOAL:`, `INTERFACES:`, `FILES:`, `DONE WHEN:`, `VERIFY:`, `VERDICT:`, `EVIDENCE:`, `CLOSE:`, semicolon-packed evidence lines) into readable sections, bullet lists, file-path chips, and key-value tables without mutating the underlying note.
   - **On-demand `Beautify` button (agent-powered)**: runs a fast agent pass over the whole task + all its notes, verdicts, and comments to produce a clean, human-readable report (summary, decision/verdict table, timeline, clickable file/turn links), cached per `(taskKey, latestNoteSeq)` with a `Beautified | Formatted | Raw` toggle.
+- **Harness / Model / Effort selector in Composer & Spawn/Fork modals**:
+  - **Mid-stream (Composer footer bar)**: read-only harness badge + interactive **model & effort selector** (populated from cached harness model list, e.g. `pi --list-models`, switching live via `pi` ctl / harness command where supported; read-only where a harness doesn't support mid-session switching).
+  - **New agent / Fork / Split modals**: full **harness + model + effort + 3-axis placement** (`local` / `remote workspace` / `remote loop`) selector.
 
 ### Resizable & Expandable Sidepanel (v0.3.1)
 - Every right-hand sidepanel (`ArtifactPreview`, `ThreadDrawer`, `WorktreeDiffPanel`, and Goal's docked Split Peek) gets:
