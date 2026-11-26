@@ -205,6 +205,14 @@ describe("BranchSwitcher", () => {
 });
 
 describe("Composer", () => {
+  it("shows one-click Abort & edit only right after a send", () => {
+    expect(renderToStaticMarkup(<Composer target={mu} />)).not.toContain("abort-edit");
+    const html = renderToStaticMarkup(<Composer target={mu} initialLastSent="do the thing" />);
+    expect(html).toContain('data-action="abort-edit"');
+    expect(
+      renderToStaticMarkup(<Composer target={mu} initialLastSent="x" historical />),
+    ).not.toContain("abort-edit");
+  });
   const mu = { kind: "mu", workstream: "w", agent: "a", harness: "claude" } as const;
   it("selects actions by target (spec §9)", () => {
     expect(composerMode(mu, true).answer).toBe(true);

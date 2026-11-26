@@ -111,6 +111,8 @@ interface Props {
   post?: (path: string, body: unknown) => Promise<ActionResult>;
   /** Test/initial-state hooks. */
   initialConfirmAbort?: boolean;
+  /** Test seam: start as if this prompt was just sent. */
+  initialLastSent?: string;
   initialTrayOpen?: boolean;
 }
 
@@ -127,9 +129,12 @@ export function Composer({
   onOpenDiff,
   post = postAction,
   initialConfirmAbort = false,
+  initialLastSent,
   initialTrayOpen = false,
 }: Props) {
   const [text, setText] = useState("");
+  /** The prompt just sent; enables one-click "Abort & edit" (no confirm) until the next send. */
+  const [lastSent, setLastSent] = useState<string | null>(initialLastSent ?? null);
   const [keys, setKeys] = useState("");
   const [confirmAbort, setConfirmAbort] = useState(initialConfirmAbort);
   const [trayOpen, setTrayOpen] = useState(initialTrayOpen);
@@ -152,13 +157,26 @@ export function Composer({
     return r;
   };
 
-  const send = () => run("send", { target, text }, () => setText(""));
+  const send = () => {
+    const sent = text;
+    return run("send", { target, text }, () => {
+      setText("");
+      setLastSent(sent);
+    });
+  };
+  /** Abort the run started by the last send and put that prompt back in the box for editing. */
+  const abortAndEdit = () => {
+    const sent = lastSent;
+    setConfirmAbort(false);
+    return run("abort", { target }, () => {
+      if (sent !== null) setText((cur) => (cur.trim() ? `${sent}\n\n${cur}` : sent));
+      setLastSent(null);
+    });
+  };
   const answer = () =>
     run("answer", { target, keys: keys.split(/\s+/).filter(Boolean) }, () => setKeys(""));
-  const abort = () => {
-    setConfirmAbort(false);
-    return run("abort", { target });
-  };
+  // Every abort puts the last sent prompt back in the box (if any), so abort -> edit -> resend is one flow.
+  const abort = () => abortAndEdit();
   const jump = (client?: string) => run("jump", { jumpTarget, ...(client ? { client } : {}) });
   const sendReview = () =>
     run("feedback", { target, comments: drafts }, () => onMarkSent?.(drafts.map((c) => c.id)));
@@ -257,6 +275,16 @@ export function Composer({
             value={text}
             disabled={locked || !mode.send}
             onChange={(e) => setText(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && text.trim() && !busy) {
+                e.preventDefault();
+                void send();
+              } else if (e.key === "Escape" && lastSent !== null && mode.abort && !busy) {
+                e.preventDefault();
+                e.stopPropagation();
+                void abortAndEdit();
+              }
+            }}
             className="flex-1 rounded border border-zinc-700 bg-zinc-950 px-2 py-1 text-sm text-zinc-200 disabled:opacity-50"
           />
         )}
@@ -291,6 +319,18 @@ export function Composer({
               className={`${btn} bg-blue-600 text-white`}
             >
               Send
+            </button>
+          )}
+          {lastSent !== null && mode.abort && !locked && (
+            <button
+              type="button"
+              data-action="abort-edit"
+              disabled={busy}
+              onClick={abortAndEdit}
+              title="Abort the run you just started and put your prompt back to edit (Esc in the box)"
+              className={`${btn} bg-red-700 text-white`}
+            >
+              ⏹ Abort &amp; edit
             </button>
           )}
           {confirmAbort ? (
