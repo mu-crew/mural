@@ -1,6 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it } from "vitest";
 import { enrichThread, routeToState, stateToRoute } from "../src/client/App";
+import { PromptRail, promptMarkers, stepPrompt } from "../src/client/components/PromptRail";
 import { TopBar } from "../src/client/components/TopBar";
 import {
   formatElapsed,
@@ -19,8 +20,9 @@ import {
   NAV_CAP,
   parseRoute,
   pushEntry,
+  updateEntry,
 } from "../src/client/lib/history";
-import type { WorkNode } from "../src/shared/types";
+import type { ConversationTree, WorkNode } from "../src/shared/types";
 
 describe("hash routes", () => {
   it("round-trips every route", () => {
@@ -175,5 +177,90 @@ describe("deep-linked thread enrichment", () => {
       current: "t1",
     });
     expect(enrichThread(d, [agent], [])).toBe(d);
+  });
+});
+
+describe("turn-preserving routes", () => {
+  it("round-trips ?turn and ?branch, and goal routes", () => {
+    for (const hash of [
+      "/thread/pi%3Aa?turn=t1",
+      "/thread/pi%3Aa?turn=t1&branch=leaf2",
+      "/goal/ws/g1",
+      "/goal/ws/g1?selected=ws%2Fa",
+    ]) {
+      expect(formatRoute(parseRoute(`#${hash}`))).toBe(hash);
+    }
+    expect(parseRoute("#/thread/k?turn=t1")).toEqual({
+      kind: "thread",
+      sessionKey: "k",
+      turn: "t1",
+    });
+    expect(parseRoute("#/goal/ws/g1")).toEqual({ kind: "goal", workstream: "ws", id: "g1" });
+  });
+  it("Back/Forward entries keep turn, branch, selection, scroll", () => {
+    let h = createHistory("/thread/k?turn=t1&branch=b");
+    expect(h.entries[0]).toMatchObject({ turnId: "t1", branchId: "b" });
+    h = updateEntry(h, { scrollTop: 120 });
+    h = pushEntry(h, "/goal/ws/g?selected=x");
+    expect(h.entries[1]?.selection).toBe("x");
+    h = back(h);
+    expect(h.entries[h.index]).toMatchObject({
+      route: "/thread/k?turn=t1&branch=b",
+      turnId: "t1",
+      scrollTop: 120,
+    });
+  });
+});
+
+describe("PromptRail", () => {
+  const n = (id: string, parentId: string | null, role: "user" | "assistant", text = id) => ({
+    id,
+    parentId,
+    role,
+    text,
+    headings: [],
+    toolCalls: [],
+    timestamp: "",
+  });
+  const tree = {
+    sessionKey: "k",
+    harness: "pi",
+    capability: "tree",
+    rootIds: ["u1"],
+    activeLeafId: "a3",
+    nodes: Object.fromEntries(
+      [
+        n("u1", null, "user", "first"),
+        n("a1", "u1", "assistant"),
+        n("u2", "a1", "user", "second"),
+        n("a2", "u2", "assistant"),
+        n("u3", "a1", "user", "alt second"),
+        n("a3", "u3", "assistant"),
+      ].map((x) => [x.id, x]),
+    ),
+    branchPoints: [{ nodeId: "a1", leafIds: ["a2", "a3"] }],
+  } as unknown as ConversationTree;
+  it("marks prompts, branch counts and active path", () => {
+    const m = promptMarkers(tree, "a2");
+    expect(m.map((x) => [x.id, x.branches, x.active])).toEqual([
+      ["u1", 0, true],
+      ["u2", 2, false],
+    ]);
+  });
+  it("steps prev/next with clamping", () => {
+    const m = promptMarkers(tree, "a3");
+    expect(stepPrompt(m, "u1", 1)).toBe("u3");
+    expect(stepPrompt(m, "u3", 1)).toBe("u3");
+    expect(stepPrompt(m, "u3", -1)).toBe("u1");
+    expect(stepPrompt(m, null, -1)).toBe("u3");
+    expect(stepPrompt([], null, 1)).toBeNull();
+  });
+  it("renders markers, ⎇ n and disabled fork seam", () => {
+    const html = renderToStaticMarkup(
+      <PromptRail tree={tree} viewLeafId="a2" currentTurnId="u2" onJump={() => {}} />,
+    );
+    expect(html).toContain("⎇ 2");
+    expect(html).toContain('aria-current="true"');
+    expect(html).toContain("second");
   });
 });
