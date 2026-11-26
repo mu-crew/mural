@@ -54,7 +54,7 @@ describe("telemetry strip", () => {
 
   // UPSTREAM GAP (src/client AnsiText FOOTER_USAGE_RE only matches `↑..$cost`): before the first
   // turn pi shows just the context gauge. Flips to a failure (remove `.fails`) once it is stripped.
-  it.fails("strips the pre-first-turn footer (0.0%/200k (auto))", () => {
+  it("strips the pre-first-turn footer (0.0%/200k (auto))", () => {
     expect(cleanGlanceForWeb("x\n~/r (main)\n0.0%/200k (auto)")).toBe("x");
   });
 });
