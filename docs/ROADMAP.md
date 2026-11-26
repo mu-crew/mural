@@ -8,7 +8,9 @@
 ### Commenting decisions (user-approved 2026-11-26)
 1. **Task comments go to both places:** always recorded as a `mu` task note (the durable record), and also sent to the task's owning agent when it is live.
 2. **Storage:** drafts stay in `localStorage`; **sent batches persist in `mu`** as a note on the bound task, marked as a review. `mu task note` has no `--kind review` today (only plain notes and `--report`), so add a `review` note kind upstream in `mu` (non-papering rule) and expose it via the SDK for mural to read back.
-3. **One shared review tray** across threads, tasks and artifacts; on send, comments are grouped by destination (agent and/or task) and each group goes out as one `# Review feedback` message.
+3. **One global Review Outbox ("Comment Closet")** across all threads, tasks, and artifacts (surfaced as an amber badge in `TopBar` whenever undelivered drafts/failed comments exist):
+   - Groups undelivered comments by intended destination, flagging dead/closed/missing agents clearly instead of letting comments die inside a closed session's `localStorage`.
+   - Any undelivered group can be **redirected to any live agent** (e.g. orchestrator or replacement worker), **filed as a `mu task note`** (durable even with 0 live agents), **copied as `# Review feedback` Markdown** (clipboard fallback), or (in `v0.4.0`) used to **spawn/fork** a fresh agent seeded with those comments.
 
 ### Thread rendering layout (v0.3.0)
 The current layout nests tool calls inside work-run cards inside turn cards. It reads as boxes in boxes and is hard to scan. Redesign it:
