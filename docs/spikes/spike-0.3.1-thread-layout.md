@@ -138,7 +138,7 @@ The row stays where it is; a body slides in under it, indented to the target col
 ```
 
 - Default `open`: **diffs only** (`open={!!tc.diffs?.length}`, as today) so edits show a diff immediately; everything else collapsed. Because a diff-bearing row is open, its summary row still reads as one line followed by the diff.
-- `A` ANSI/long output: `CodeBlock` gets `max-h-80 overflow-auto`; "Show full" is not needed because scroll is in place.
+- Long output: `CodeBlock` gets `max-h-80 overflow-auto`; "Show full" is not needed because scroll is in place.
 - Keyboard: rows are focusable by `summary` default; `j/k` is NOT claimed (reserved for the global audit); arrow-up/down moving between rows is out of scope.
 
 ### 6.4 Consecutive rows
