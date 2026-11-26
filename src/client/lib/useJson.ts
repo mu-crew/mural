@@ -9,20 +9,21 @@ export function useJson<T>(url: string | null): Loaded<T> {
   const [r, setR] = useState<Loaded<T>>({ state: "loading" });
   useEffect(() => {
     if (!url) return;
-    let live = true;
+    const ctl = new AbortController();
     setR({ state: "loading" });
-    fetch(url)
+    fetch(url, { signal: ctl.signal })
       .then(async (res) => {
         if (!res.ok) throw new Error(`${res.status} ${res.statusText}`);
         return (await res.json()) as T;
       })
-      .then((data) => live && setR({ state: "ok", data }))
+      .then((data) => !ctl.signal.aborted && setR({ state: "ok", data }))
       .catch(
         (e) =>
-          live && setR({ state: "error", message: e instanceof Error ? e.message : String(e) }),
+          !ctl.signal.aborted &&
+          setR({ state: "error", message: e instanceof Error ? e.message : String(e) }),
       );
     return () => {
-      live = false;
+      ctl.abort();
     };
   }, [url]);
   return r;

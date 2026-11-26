@@ -120,7 +120,8 @@ const RULE_LINE_RE = /^[\s─━═┄┅┈┉-]+$/;
 const WIDE_PAD_RE = / {8,}/g;
 
 // pi's bottom footer: a bare cwd line (optionally with a branch) above `↑in ↓out R.. W.. $cost ..`.
-const FOOTER_USAGE_RE = /^↑\S+.*\$\d/;
+// Before the first turn it is just the context gauge, e.g. `0.0%/200k (auto)`.
+const FOOTER_USAGE_RE = /^(?:↑\S+.*\$\d|\d+(?:\.\d+)?%\/\d+(?:\.\d+)?[kKmM]\b.*)/;
 const FOOTER_CWD_RE = /^~?\/\S*(?: \([^)]*\))?$/;
 
 function stripPiFooter(lines: string[]): string[] {

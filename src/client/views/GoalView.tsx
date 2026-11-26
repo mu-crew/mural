@@ -150,8 +150,8 @@ export function GoalBody({
   const [brushed, setBrushed] = useState<string>(selected ?? goalKey);
   // History (Alt+[ / Alt+]) can change `selected` while mounted: follow it.
   useEffect(() => {
-    if (selected) setBrushed(selected);
-  }, [selected]);
+    setBrushed(selected ?? goalKey);
+  }, [selected, goalKey]);
   const [peek, setPeek] = useState<Peek | null>(null);
   const [expanded, setExpanded] = useState(false);
   const [bundle, setBundle] = useState<{ name: string; members: Set<string> } | null>(null);
@@ -232,6 +232,9 @@ export function GoalBody({
     if (!keysEnabled) return;
     const onKey = (e: KeyboardEvent) => {
       if (isTypingTarget(e.target) || e.metaKey || e.ctrlKey || e.altKey) return;
+      // Keys pressed inside the docked Peek pane belong to it (Escape still closes it).
+      const inPeek = e.target instanceof Element && !!e.target.closest("[data-peek]");
+      if (inPeek && e.key !== "Escape") return;
       const i = rows.findIndex((r) => r.key === brushed);
       if (e.key === "j" || e.key === "ArrowDown") {
         e.preventDefault();

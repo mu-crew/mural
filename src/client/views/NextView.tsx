@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
-import type { NextItem, NextKind } from "../../shared/types";
+import type { ActionResult, NextItem, NextKind } from "../../shared/types";
 import { KindBadge, PlacementBadge, SourceBadge } from "../components/Badges";
 import { HarnessAvatar, harnessOfKey, TaskMark, ThreadMark } from "../components/Vocab";
+import { describeResult, type Tone } from "../lib/api";
 import { fuzzyFilter } from "../lib/fuzzy";
 import { isTypingTarget, navIndex } from "../lib/nav";
 
@@ -38,11 +39,22 @@ interface Props {
   items: NextItem[];
   /** Enter / click on an item. */
   onOpen: (item: NextItem) => void;
-  onAction?: (item: NextItem, action: NextItem["actions"][number]) => void;
+  /** Resolve with the ActionResult (if the action posted) so failures can be shown on the card. */
+  onAction?: (
+    item: NextItem,
+    action: NextItem["actions"][number],
+  ) => Promise<ActionResult | undefined> | undefined;
   /** Disable window key handling (e.g. while an overlay is open). */
   keysEnabled?: boolean;
   initialFilter?: NextFilter;
 }
+
+const TONE: Record<Tone, string> = {
+  success: "text-green-400",
+  warning: "text-yellow-400",
+  error: "text-red-400",
+  note: "text-zinc-400",
+};
 
 const SOURCES: NonNullable<NextFilter["source"]>[] = ["mu", "murmur"];
 
@@ -56,6 +68,10 @@ export function NextView({
   const [filter, setFilter] = useState<NextFilter>(initialFilter);
   const [index, setIndex] = useState(0);
   const search = useRef<HTMLInputElement>(null);
+  /** Item whose Abort awaits an explicit inline confirmation. */
+  const [confirmAbort, setConfirmAbort] = useState<string | null>(null);
+  const [status, setStatus] = useState<{ id: string; tone: Tone; text: string } | null>(null);
+  const [pending, setPending] = useState<string | null>(null);
   const shown = filterNext(items, filter);
   const sel = Math.min(index, Math.max(shown.length - 1, 0));
 
@@ -86,6 +102,20 @@ export function NextView({
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [keysEnabled, sel, shown, onOpen]);
+
+  const act = async (item: NextItem, a: NextItem["actions"][number]) => {
+    if (a === "abort") {
+      setConfirmAbort(null);
+    }
+    setPending(item.id);
+    setStatus(null);
+    try {
+      const r = await onAction?.(item, a);
+      if (r) setStatus({ id: item.id, ...describeResult(r, { jumpTarget: item.jumpTarget }) });
+    } finally {
+      setPending(null);
+    }
+  };
 
   const chip = (active: boolean) =>
     `rounded-full border px-2 py-0.5 text-xs ${active ? "border-blue-400 text-blue-300" : "border-zinc-700 text-zinc-400"}`;
@@ -159,18 +189,49 @@ export function NextView({
               </div>
               <p className="mt-1 text-sm text-zinc-400">{item.summary}</p>
               <div className="mt-2 flex gap-2">
-                {item.actions.map((a) => (
-                  <button
-                    key={a}
-                    type="button"
-                    data-action={a}
-                    onClick={() => onAction?.(item, a)}
-                    className="rounded border border-zinc-700 px-2 py-0.5 text-xs text-zinc-300"
-                  >
-                    {ACTION_LABEL[a]}
-                  </button>
-                ))}
+                {item.actions.map((a) =>
+                  a === "abort" && confirmAbort === item.id ? (
+                    <span key={a} className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        data-action="abort-confirm"
+                        disabled={pending === item.id}
+                        onClick={() => void act(item, a)}
+                        className="rounded bg-red-700 px-2 py-0.5 text-xs font-medium text-white hover:bg-red-600 disabled:opacity-40"
+                      >
+                        Confirm abort
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmAbort(null)}
+                        className="rounded px-1.5 py-0.5 text-xs text-zinc-400 hover:text-zinc-200"
+                      >
+                        Cancel
+                      </button>
+                    </span>
+                  ) : (
+                    <button
+                      key={a}
+                      type="button"
+                      data-action={a}
+                      disabled={pending === item.id}
+                      onClick={() => (a === "abort" ? setConfirmAbort(item.id) : void act(item, a))}
+                      className="rounded border border-zinc-700 px-2 py-0.5 text-xs text-zinc-300 disabled:opacity-40"
+                    >
+                      {ACTION_LABEL[a]}
+                    </button>
+                  ),
+                )}
               </div>
+              {status?.id === item.id && (
+                <div
+                  role="status"
+                  data-status={status.tone}
+                  className={`mt-2 text-xs ${TONE[status.tone]}`}
+                >
+                  {status.text}
+                </div>
+              )}
             </li>
           ))}
         </ul>

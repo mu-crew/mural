@@ -1,6 +1,6 @@
 import { Handle, type NodeProps, Position } from "@xyflow/react";
 import { useEffect, useState } from "react";
-import type { WorkNode } from "../../shared/types";
+import type { RunningTool, WorkNode } from "../../shared/types";
 import { CARD_H, CARD_W } from "../lib/graph-layout";
 import { PlacementBadge } from "./Badges";
 import { BranchMark, CHECK_GLYPH, CHECK_TONE, GLYPH, TaskMark } from "./Vocab";
@@ -13,14 +13,10 @@ export interface WorkNodeData extends Record<string, unknown> {
   onBranch?: ((n: WorkNode) => void) | undefined;
 }
 
-export interface RunningTool {
-  name: string;
-  elapsedMs: number;
-}
+export type { RunningTool };
 
-/** `node.runningTool` may not exist in shared types yet; read it defensively. */
 export const runningToolOf = (node: WorkNode): RunningTool | undefined => {
-  const t = (node as WorkNode & { runningTool?: RunningTool | null }).runningTool;
+  const t = node.runningTool;
   return t && typeof t.name === "string" ? t : undefined;
 };
 
@@ -31,7 +27,7 @@ export function formatElapsed(ms: number): string {
   return `${m}m ${String(s % 60).padStart(2, "0")}s`;
 }
 
-/** Live pill: elapsed ticks locally each second from the snapshot's elapsedMs. */
+/** Live pill: ticks locally each second from the snapshot's elapsedMs, or from `since` when it is omitted. */
 export function RunningToolPill({ tool }: { tool: RunningTool }) {
   const [now, setNow] = useState(() => Date.now());
   const [base, setBase] = useState(() => Date.now());
@@ -57,7 +53,9 @@ export function RunningToolPill({ tool }: { tool: RunningTool }) {
       />
       <span className="truncate">{tool.name}</span>
       <span data-field="elapsed" className="shrink-0 tabular-nums">
-        {formatElapsed(tool.elapsedMs + (now - base))}
+        {formatElapsed(
+          tool.elapsedMs !== undefined ? tool.elapsedMs + (now - base) : now - tool.since,
+        )}
       </span>
     </span>
   );

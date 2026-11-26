@@ -61,7 +61,6 @@ export function ResizablePanel({
   const [dragWidth, setDragWidth] = useState<number | null>(null);
   const cleanup = useRef<(() => void) | null>(null);
   useEffect(() => () => cleanup.current?.(), []);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: reload only when the key/default change
   useEffect(() => {
     setSaved(loadWidth(storageKey, vw(), defaultWidth));
   }, [storageKey, defaultWidth]);

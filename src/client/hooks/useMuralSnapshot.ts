@@ -11,6 +11,7 @@ export interface SnapshotState {
 }
 
 type Source = Pick<EventSource, "addEventListener" | "close"> & {
+  removeEventListener?: EventSource["removeEventListener"];
   onopen: ((e: Event) => void) | null;
   onmessage: ((e: MessageEvent) => void) | null;
   onerror: ((e: Event) => void) | null;
@@ -45,6 +46,10 @@ export function subscribeSnapshots(
   };
   return () => {
     clearTimeout(timer);
+    es.removeEventListener?.(SNAPSHOT_EVENT, onFrame as EventListener);
+    es.onopen = null;
+    es.onmessage = null;
+    es.onerror = null;
     es.close();
   };
 }

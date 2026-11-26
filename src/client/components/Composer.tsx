@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { ActionResult, ActionTarget, CommentAnchor, InlineComment } from "../../shared/types";
 import { describeResult, postAction, type Tone } from "../lib/api";
+import type { PastedImage } from "../lib/clipboard";
 import { PastedImagePills, usePastedImages, withImageRefs } from "./PastedImages";
 
 export const HISTORICAL_BANNER =
@@ -125,6 +126,16 @@ interface Props {
   /** Test seam: start as if this prompt was just sent. */
   initialLastSent?: string;
   initialTrayOpen?: boolean;
+  /** Agent state; a busy -> idle transition ends the "Abort & edit" window. */
+  agentState?: string | undefined;
+}
+
+const WORKING = /^(busy|working|running|starting)$/i;
+
+/** The prompt (text + attachments) just sent. */
+interface SentPrompt {
+  text: string;
+  images: PastedImage[];
 }
 
 export function Composer({
@@ -142,10 +153,13 @@ export function Composer({
   initialConfirmAbort = false,
   initialLastSent,
   initialTrayOpen = false,
+  agentState,
 }: Props) {
   const [text, setText] = useState("");
   /** The prompt just sent; enables one-click "Abort & edit" (no confirm) until the next send. */
-  const [lastSent, setLastSent] = useState<string | null>(initialLastSent ?? null);
+  const [lastSent, setLastSent] = useState<SentPrompt | null>(
+    initialLastSent === undefined ? null : { text: initialLastSent, images: [] },
+  );
   const [keys, setKeys] = useState("");
   const [confirmAbort, setConfirmAbort] = useState(initialConfirmAbort);
   const [trayOpen, setTrayOpen] = useState(initialTrayOpen);
@@ -156,6 +170,25 @@ export function Composer({
   );
   const mode = composerMode(target, blocked, jumpTarget);
   const locked = historical || !target;
+
+  // A different target/branch, or the agent finishing, ends every abort affordance: Esc or a
+  // stale confirmation must never stop an unrelated run.
+  const scope = `${JSON.stringify(target ?? null)}|${historical}`;
+  const [seenScope, setSeenScope] = useState(scope);
+  if (seenScope !== scope) {
+    setSeenScope(scope);
+    setLastSent(null);
+    setConfirmAbort(false);
+  }
+  const working = !!agentState && WORKING.test(agentState);
+  const [wasWorking, setWasWorking] = useState(working);
+  if (wasWorking !== working) {
+    setWasWorking(working);
+    if (!working) {
+      setLastSent(null);
+      setConfirmAbort(false);
+    }
+  }
   const drafts = comments.filter((c) => c.state === "draft");
 
   const run = async (path: string, body: unknown, after?: (r: ActionResult) => void) => {
@@ -170,7 +203,7 @@ export function Composer({
   };
 
   const send = () => {
-    const sent = text;
+    const sent: SentPrompt = { text, images: paste.images };
     return run("send", { target, text: withImageRefs(text, paste.images) }, () => {
       setText("");
       paste.clear();
@@ -178,18 +211,22 @@ export function Composer({
     });
   };
   /** Abort the run started by the last send and put that prompt back in the box for editing. */
-  const abortAndEdit = () => {
-    const sent = lastSent;
+  const abortAndEdit = async () => {
     setConfirmAbort(false);
-    return run("abort", { target }, () => {
-      if (sent !== null) setText((cur) => (cur.trim() ? `${sent}\n\n${cur}` : sent));
+    if (locked || busy || !mode.abort) return;
+    const sent = lastSent;
+    await run("abort", { target }, () => {
+      if (sent !== null) {
+        setText((cur) => (cur.trim() ? `${sent.text}\n\n${cur}` : sent.text));
+        paste.restore(sent.images);
+      }
       setLastSent(null);
     });
   };
   const answer = () =>
     run("answer", { target, keys: keys.split(/\s+/).filter(Boolean) }, () => setKeys(""));
   // Every abort puts the last sent prompt back in the box (if any), so abort -> edit -> resend is one flow.
-  const abort = () => abortAndEdit();
+  const abort = abortAndEdit;
   const jump = (client?: string) => run("jump", { jumpTarget, ...(client ? { client } : {}) });
   const sendReview = () =>
     run("feedback", { target, comments: drafts }, () => onMarkSent?.(drafts.map((c) => c.id)));
@@ -292,8 +329,10 @@ export function Composer({
               rows={2}
               value={text}
               disabled={locked || !mode.send}
+              // Read-only while a request is pending so success only clears what was submitted.
+              readOnly={busy}
               onChange={(e) => setText(e.target.value)}
-              onPaste={paste.onPaste}
+              onPaste={busy ? (e) => e.preventDefault() : paste.onPaste}
               onKeyDown={(e) => {
                 if (
                   e.key === "Enter" &&
