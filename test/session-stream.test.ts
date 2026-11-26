@@ -86,7 +86,7 @@ describe("projector: runningTool + sessionFile wiring", () => {
   it("carries runningTool to AgentSummary, WorkNode (with elapsedMs) and live session", async () => {
     const file = join(mkdtempSync(join(tmpdir(), "mural-ss-")), "s.jsonl");
     writeFileSync(file, "{}\n");
-    const { projector, f } = setup({ file, tool: true });
+    const { projector } = setup({ file, tool: true });
     const snap = await projector.snapshot();
     expect(snap.agents[0]?.runningTool).toEqual({ name: "bash", since: 1000 });
     const g = await projector.graph("w");
