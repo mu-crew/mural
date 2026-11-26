@@ -452,8 +452,8 @@ export function createProjector(o: ProjectorOptions): Projector {
       };
       bindings.push(b);
       const src: SessionSource = { ...b, ...(file ? { sessionFile: file } : {}) };
-      if (!file && pane) {
-        // Lazy: glance shells out per read, only needed when the session is opened.
+      if (pane) {
+        // Lazy: glance only fires when GlanceFallbackReader runs (e.g. remote, pane_only, or pruned sessionFile).
         Object.defineProperty(src, "glance", {
           enumerable: false,
           get: () => o.murmur.readGlance(pane.pane) ?? undefined,
