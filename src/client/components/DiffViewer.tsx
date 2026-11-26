@@ -201,14 +201,13 @@ export function DiffViewer({
       }`}
     >
       <div className="flex shrink-0 items-center gap-2 border-b border-zinc-700 bg-zinc-800 px-2 py-1">
-        <span className="font-mono text-zinc-200">{path}</span>
-        <span className="text-green-400">+{stats.add}</span>
-        <span className="text-red-400">-{stats.del}</span>
-        {lang && <span className="text-zinc-500">{lang}</span>}
-        {onComment && (
-          <span className="text-[11px] text-amber-300/80">· click line # to comment</span>
-        )}
-        <span className="ml-auto flex items-center gap-1">
+        <span className="min-w-0 truncate font-mono text-zinc-200" title={path}>
+          {path}
+        </span>
+        <span className="shrink-0 text-green-400">+{stats.add}</span>
+        <span className="shrink-0 text-red-400">-{stats.del}</span>
+        {lang && <span className="shrink-0 text-zinc-500">{lang}</span>}
+        <span className="ml-auto flex shrink-0 items-center gap-1">
           <CopyButton text={hunks} label="Copy diff" />
           {(["unified", "split"] as const).map((m) => (
             <button
