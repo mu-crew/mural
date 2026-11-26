@@ -2,6 +2,18 @@
 
 **Status:** Exploration (2026-11-26). Target: `v0.3.0`. Not approved; read the open questions first.
 
+## Guiding idea: the mural workflow
+
+The human holds **one goal** (a task, or a question) in mind and gets there by **weaving through tasks and agent threads**: dipping into a thread, forking it to try something, splitting work out to other agents, joining results back, dropping dead ends, and keeping going. The task graph and the thread graph together are the map of that journey. Everything in this doc serves that loop:
+
+1. **Stay anchored on the goal.** The goal is always visible and one key away (a pinned "focus" task/track). Everything else is shown relative to it: what serves it, what blocks it, what was tried for it.
+2. **Move freely.** Task -> the thread working on it -> the turn where a decision was made -> the fork that explored an alternative -> the task that fork produced -> back to the goal. Every hop is one click or key, reversible (`Alt+[` / `Alt+]`), and keeps context (viewport, scroll, selection).
+3. **Fork and join are first-class.** Trying things is cheap: fork a thread at a turn, split a question into parallel delegates, spawn a task from a branch. Joining is explicit: a fork's result, a delegate verdict, or a closed task flows back to where it was asked, visibly.
+4. **Dead ends are fine but stay out of the way.** Abandoned branches and rejected tasks are collapsed by default but never lost, so "we tried that" is always answerable.
+5. **Show the relation, not two pictures.** The value is the correlation: which conversation turned into which work, and which work came back into which conversation.
+
+A design choice that doesn't make this loop faster or clearer doesn't belong in `v0.3.0`.
+
 ## Why this matters
 
 `mu` already shows *what* is being worked on (the task DAG). Each agent session already holds *how* the work was thought through (turns, `/tree` branches, `/fork`s, delegate calls). No tool shows how the two relate: which conversation, at which turn, created, dispatched, judged or closed which task, and which discussion branch led to which piece of work. Showing that relation is what `mural` can do that a terminal can't, and the reason the user works in "tracks": jumping between a task, the threads that touched it, and the agent input.
@@ -67,6 +79,8 @@ Recommendation: ship **A + B** in `v0.3.0`, **C as a focus mode** (one task or o
 
 ## Interaction rules
 
+- **Focus track.** The human pins a goal (task or session). The graphs then default to that goal's neighbourhood: ancestors, descendants, the sessions that touched them, and their forks and delegates. Everything else is dimmed or hidden, with one key to widen back out.
+
 - **One selection model** across Graph, Thread and the thread graph. A selected entity (task, session, turn) is highlighted wherever it appears; `Alt+[` / `Alt+]` history includes selections.
 - Opening a correlation **jumps to the turn** (`#/thread/<key>?turn=<id>`), not just the session.
 - **Inferred links** are dashed and labelled "inferred"; exact ones are solid. Never present a heuristic as fact.
@@ -82,6 +96,8 @@ Recommendation: ship **A + B** in `v0.3.0`, **C as a focus mode** (one task or o
 All three must emit the same `Correlation` / `ThreadEdge` records the read side uses, so writes show up in the graph without special cases.
 
 ## Open questions (need the user's call)
+
+0. **What is a "goal" in data terms?** A pinned `mu` task (its subtree is the track), a pinned session (its forks and spawns are the track), or a new lightweight `track` entity that groups both? Options are ordered from least to most new state; the first two need no upstream change.
 
 1. **Upstream provenance scope.** Is adding `actor_session` (+ optional turn anchor) to every `mu` op acceptable? It touches `mu`'s op schema and sync. Without it, the orchestrator's bash-issued ops stay unattributed.
 2. **Turn-level precision.** Is session-level correlation good enough for `v0.3.0`, with turn anchors later? Or is jumping to the exact turn a must from day one?
