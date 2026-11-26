@@ -870,6 +870,11 @@ function ThreadBody({
     const expanded = isExpanded(run);
     const tail = run.live && toggled[run.id] === undefined && allRuns === null && !searching;
     const shown = tail ? run.turns.slice(-LIVE_TAIL_TURNS) : run.turns;
+    const runTurnIds = new Set(run.turns.map((t) => t.id));
+    const runPending =
+      !expanded && pending && "turnId" in pending.anchor && runTurnIds.has(pending.anchor.turnId)
+        ? pending
+        : null;
     const prominent = (
       <>
         {run.turns.map((t) => (
@@ -887,6 +892,13 @@ function ThreadBody({
             startComment={setPending}
           />
         ))}
+        {runPending && (
+          <CommentBox
+            label={runPending.label}
+            onSave={saveComment}
+            onCancel={() => setPending(null)}
+          />
+        )}
         {run.turns.flatMap((t) =>
           t.settledDelegate
             ? [
