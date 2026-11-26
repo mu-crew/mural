@@ -17,7 +17,7 @@ The current layout nests tool calls inside work-run cards inside turn cards. It 
 - Keep everything the current view does: work-run collapsing, inline diffs, artifacts, comments, live streaming, `/tree` branches.
 - **User-input anchors (t3code pattern):** a slim rail beside the scrollback with one marker per user prompt. Hover shows a preview, click jumps there, and keys step to the previous/next prompt. Markers show existing `/tree` branches at that prompt (`⎇ 2`) and the current path.
 - **Every user input is a fork point.** pi's `/tree` branches by re-asking from an earlier user message, and Claude/Codex `/fork` start from a turn. So the anchor is where fork lives in the UI: `⋯ → Fork from here` (`v0.4.0+` write action), while `v0.3.0` already shows the anchors and existing branches read-only.
-- **Bug (fix soon):** delegates in `scratch` that judge tasks in another workstream are dropped from that workstream's graph (`src/server/adapters/mu.ts`).
+- ~~**Bug:** delegates in `scratch` that judge tasks in another workstream are dropped from that workstream's graph (`src/server/adapters/mu.ts`).~~ Fixed in v0.2.1.
 - **Thread identity:** switch `sessionKey` from pane-based to `<harness>:<sessionId>`; resolve closed sessions from disk.
 - **Upstream `mu` provenance:** `actor_session` / `actor_anchor` on every op (see `docs/design/thread-task-graph.md`, "Revised v0.3.0 plan").
 
