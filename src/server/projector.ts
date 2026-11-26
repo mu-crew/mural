@@ -41,8 +41,8 @@ import {
 } from "./adapters/session/identity.js";
 import type { SessionSource, SessionTreeReader } from "./adapters/session/index.js";
 import {
+  resolveByCwdDetailed,
   resolveExact,
-  resolveHarnessSessionFile,
   resolveSessionByUuid,
 } from "./adapters/session/resolve.js";
 import { buildGoal, type GoalCandidate, rankGoals } from "./goals.js";
@@ -449,12 +449,37 @@ export function createProjector(o: ProjectorOptions): Projector {
       const ext = (pane ?? {}) as { resume_command?: string | null; cwd?: string | null };
       const resumeCommand = ext.resume_command ?? null;
       const cwd = mu?.cwd ?? ext.cwd ?? null;
-      // Precedence: ctl sessionFile -> 7577 resume_command -> pi_session name -> cwd fallback.
-      const file = !remote
-        ? (resolveExact({ harness, sessionFile: mu?.sessionFile ?? null, resumeCommand, env }) ??
-          (harness === "pi" && sessionId ? resolveFile(sessionId) : undefined) ??
-          resolveHarnessSessionFile({ harness, cwd, env }))
-        : undefined;
+      // Precedence: ctl sessionFile -> 7577 resume_command -> verified cwd -> pi_session name
+      // -> unverified cwd. `how` records the stage that actually produced the file.
+      let file: string | undefined;
+      let how: SessionBinding["resolution"] = "heuristic";
+      if (!remote) {
+        const ctl = mu?.sessionFile
+          ? resolveExact({
+              harness,
+              sessionFile: mu.sessionFile,
+              env,
+              delegateSessionsDir: delegateRoot,
+              cwd,
+            })
+          : undefined;
+        const viaResume =
+          ctl ??
+          (resumeCommand
+            ? resolveExact({ harness, resumeCommand, env, delegateSessionsDir: delegateRoot, cwd })
+            : undefined);
+        if (ctl) [file, how] = [ctl, "ctl"];
+        else if (viaResume) [file, how] = [viaResume, "resume_command"];
+        else {
+          const byCwd = cwd ? resolveByCwdDetailed(harness, cwd, env) : undefined;
+          if (byCwd?.verified) [file, how] = [byCwd.file, "cwd"];
+          else {
+            const byName = harness === "pi" && sessionId ? resolveFile(sessionId) : undefined;
+            if (byName) file = byName;
+            else if (byCwd) [file, how] = [byCwd.file, "cwd"];
+          }
+        }
+      }
       // Stable identity: `<harness>:<uuid>` for local sessions with a known UUID; the pane
       // key only for remote / pane_only / unresolved-UUID panes.
       const uuid =
@@ -470,13 +495,7 @@ export function createProjector(o: ProjectorOptions): Projector {
         harness,
         host: pane?.host ?? "local",
         placement: placementOf(pane, mu?.host ?? null),
-        resolution: remote
-          ? "remote"
-          : mu?.sessionFile
-            ? "ctl"
-            : resumeCommand && file
-              ? "route_facts"
-              : "heuristic",
+        resolution: remote ? "remote" : how,
         paneId,
         taskKey,
         role,

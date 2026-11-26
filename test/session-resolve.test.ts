@@ -1,4 +1,11 @@
-import { mkdirSync, mkdtempSync, utimesSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  symlinkSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -6,9 +13,10 @@ import {
   parseResumeCommand,
   resolveByCwd,
   resolveHarnessSessionFile,
+  shellSplit,
 } from "../src/server/adapters/session/resolve.js";
 
-const tmp = () => mkdtempSync(join(tmpdir(), "mural-res-"));
+const tmp = () => realpathSync(mkdtempSync(join(tmpdir(), "mural-res-")));
 const touch = (f: string, content = "", mtimeSec?: number) => {
   mkdirSync(join(f, ".."), { recursive: true });
   writeFileSync(f, content);
@@ -59,9 +67,12 @@ describe("resolveHarnessSessionFile precedence", () => {
   it("exact sessionFile beats resume_command beats cwd", () => {
     const root = tmp();
     const exact = touch(join(root, "exact.jsonl"));
-    const viaResume = touch(join(root, "resume.jsonl"));
+    const viaResume = touch(join(root, "pi", "--r--", "resume.jsonl"));
     const env = { PI_SESSIONS_DIR: join(root, "pi") };
-    touch(join(root, "pi", "--w-x--", "2026_cwd.jsonl"));
+    touch(
+      join(root, "pi", "--w-x--", "2026_cwd.jsonl"),
+      `${JSON.stringify({ type: "session", cwd: "/w/x" })}\n`,
+    );
     const base = { harness: "pi", cwd: "/w/x", env };
     const resumeCommand = `pi --session ${viaResume}`;
     expect(resolveHarnessSessionFile({ ...base, sessionFile: exact, resumeCommand })).toBe(exact);
@@ -157,5 +168,130 @@ describe("resolveByCwd", () => {
 
   it("unknown harness", () => {
     expect(resolveByCwd("x", "/w", {})).toBeUndefined();
+  });
+});
+
+describe("shell tokenizer + executable checks", () => {
+  it("shellSplit handles quotes, escapes and concatenation", () => {
+    expect(shellSplit(`a --s="/work dir/a.jsonl" 'b c'd e\\ f`)).toEqual([
+      "a",
+      "--s=/work dir/a.jsonl",
+      "b cd",
+      "e f",
+    ]);
+    expect(shellSplit(`a "unterminated`)).toBeUndefined();
+    expect(shellSplit(`a ""`)).toEqual(["a", ""]);
+  });
+  it('pi --session="quoted path"', () => {
+    expect(parseResumeCommand("pi", `pi --session="/work dir/a.jsonl"`)).toEqual({
+      sessionFile: "/work dir/a.jsonl",
+    });
+  });
+  it("skips env assignments; flags only after the executable", () => {
+    expect(parseResumeCommand("codex", `NOTE="use resume stale" codex resume current`)).toEqual({
+      sessionId: "current",
+    });
+    expect(parseResumeCommand("claude", `A=1 B='x y' /usr/bin/claude --resume u1`)).toEqual({
+      sessionId: "u1",
+    });
+    expect(parseResumeCommand("codex", `echo resume sid`)).toBeUndefined();
+    expect(parseResumeCommand("pi", `X="--session /etc/passwd" pi`)).toBeUndefined();
+  });
+  it("codex id must match exactly, not as a suffix", () => {
+    const root = tmp();
+    const f = touch(join(root, "sessions/2026/01/02/rollout-2026-01-02T00-00-00-abc-123.jsonl"));
+    const env = { CODEX_HOME: root };
+    const r = (id: string) =>
+      resolveHarnessSessionFile({ harness: "codex", resumeCommand: `codex resume ${id}`, env });
+    expect(r("abc-123")).toBe(f);
+    expect(r("123")).toBeUndefined();
+    expect(r("c-123")).toBeUndefined();
+  });
+});
+
+describe("pi --session path safety", () => {
+  const setup = () => {
+    const root = tmp();
+    const env = { PI_SESSIONS_DIR: join(root, "pi") };
+    const inRoot = touch(join(root, "pi", "--a--", "s.jsonl"));
+    const outside = touch(join(root, "outside.jsonl"));
+    return { root, env, inRoot, outside };
+  };
+  const run = (resumeCommand: string, env: NodeJS.ProcessEnv, cwd?: string) =>
+    resolveHarnessSessionFile({
+      harness: "pi",
+      resumeCommand,
+      env,
+      cwd,
+      delegateSessionsDir: "/nonexistent",
+    });
+  it("accepts a file inside the sessions root, rejects outside", () => {
+    const { env, inRoot, outside, root } = setup();
+    expect(run(`pi --session ${inRoot}`, env)).toBe(inRoot);
+    expect(run(`pi --session ${outside}`, env)).toBeUndefined();
+    expect(run(`pi --session ${root}/pi/../outside.jsonl`, env)).toBeUndefined();
+  });
+  it("rejects non-.jsonl and symlink escapes", () => {
+    const { root, env } = setup();
+    const txt = touch(join(root, "pi", "--a--", "s.txt"));
+    expect(run(`pi --session ${txt}`, env)).toBeUndefined();
+    const ln = join(root, "pi", "--a--", "link.jsonl");
+    symlinkSync(join(root, "outside.jsonl"), ln);
+    expect(run(`pi --session ${ln}`, env)).toBeUndefined();
+  });
+  it("relative paths resolve against pane cwd only", () => {
+    const { root, env, inRoot } = setup();
+    expect(run("pi --session s.jsonl", env)).toBeUndefined();
+    expect(run("pi --session s.jsonl", env, join(root, "pi", "--a--"))).toBe(inRoot);
+    expect(run("pi --session ../outside.jsonl", env, join(root, "pi", "--a--"))).toBeUndefined();
+  });
+  it("accepts delegate sessions dir", () => {
+    const root = tmp();
+    const f = touch(join(root, "del", "ws", "t.jsonl"));
+    expect(
+      resolveHarnessSessionFile({
+        harness: "pi",
+        resumeCommand: `pi --session ${f}`,
+        env: { PI_SESSIONS_DIR: join(root, "pi") },
+        delegateSessionsDir: join(root, "del"),
+      }),
+    ).toBe(f);
+  });
+});
+
+describe("cwd verification + bounded reads", () => {
+  it("pi: /x/y vs /x-y collision verifies recorded cwd", () => {
+    const root = tmp();
+    const env = { PI_SESSIONS_DIR: root };
+    const hdr = (c: string) => `${JSON.stringify({ type: "session", cwd: c })}\n`;
+    touch(join(root, "--x-y--", "other.jsonl"), hdr("/x-y"), 3000);
+    const mine = touch(join(root, "--x-y--", "mine.jsonl"), hdr("/x/y"), 1000);
+    expect(resolveByCwd("pi", "/x/y", env)).toBe(mine);
+    expect(resolveByCwd("pi", "/x-y", env)).toContain("other.jsonl");
+  });
+  it("claude: rejects a recorded-cwd mismatch", () => {
+    const root = tmp();
+    const env = { CLAUDE_CONFIG_DIR: root };
+    touch(join(root, "projects/-x-y/a.jsonl"), `${JSON.stringify({ cwd: "/x-y" })}\n`);
+    expect(resolveByCwd("claude", "/x/y", env)).toBeUndefined();
+  });
+  it("reads only a bounded head (huge first line does not matter)", () => {
+    const root = tmp();
+    const env = { CODEX_HOME: root };
+    const f = join(root, "sessions/2026/01/02/rollout-z.jsonl");
+    touch(f, `${JSON.stringify({ payload: { cwd: "/w" }, pad: "x".repeat(100_000) })}\n`);
+    // cwd lies past the 4KB bound only if the line is truncated; the line is incomplete -> no match
+    expect(resolveByCwd("codex", "/w", env)).toBeUndefined();
+    touch(f, `${JSON.stringify({ payload: { cwd: "/w" } })}\n${"y".repeat(1_000_000)}`);
+    expect(resolveByCwd("codex", "/w", env)).toBe(f);
+  });
+  it("codex: mtime across days beats newer calendar dir", () => {
+    const root = tmp();
+    const env = { CODEX_HOME: root };
+    const m = `${JSON.stringify({ payload: { cwd: "/w" } })}\n`;
+    const older = touch(join(root, "sessions/2026/01/02/rollout-a.jsonl"), m, 1000);
+    const newer = touch(join(root, "sessions/2026/01/01/rollout-b.jsonl"), m, 5000);
+    expect(older).not.toBe(newer);
+    expect(resolveByCwd("codex", "/w", env)).toBe(newer);
   });
 });

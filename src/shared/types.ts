@@ -1,6 +1,13 @@
 // Shared API / domain types. Source of truth: docs/specs/2026-11-26-mural.md §5.
 
-export type Resolution = "ctl" | "hook_session_id" | "route_facts" | "heuristic" | "remote";
+export type Resolution =
+  | "ctl"
+  | "hook_session_id"
+  | "route_facts"
+  | "resume_command"
+  | "cwd"
+  | "heuristic"
+  | "remote";
 
 // ---- Actions -------------------------------------------------------------
 

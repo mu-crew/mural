@@ -436,3 +436,31 @@ describe("projector blob()", () => {
     ).toBe(false);
   });
 });
+
+describe("projector resolution provenance", () => {
+  it("labels a cwd hit as cwd, a resume hit as resume_command", async () => {
+    const home = mkdtempSync(join(tmpdir(), "mural-prov-"));
+    const d = join(home, "sessions/2026/01/02");
+    mkdirSync(d, { recursive: true });
+    writeFileSync(
+      join(d, "rollout-2026-01-02T00-00-00-sid-a.jsonl"),
+      `${JSON.stringify({ payload: { cwd: "/w" } })}\n`,
+    );
+    const mk = async (cwd: string | null, resume?: string) => {
+      const f = fakes({
+        ov: muOverview({
+          agents: [muAgent("worker-1", { harness: "codex" })],
+          panes: { "mu:w/worker-1": { paneId: "%7", host: null, cwd } },
+        }),
+        panes: [pane({ pane: "%7", agent_name: "worker-1", resume_command: resume })],
+      });
+      const p = createProjector({ ...mkOpts(f), env: { CODEX_HOME: home } });
+      const key = (await p.snapshot()).agents[0]?.sessionKey as string;
+      const t = await p.session(key);
+      return t.ok ? t.data.resolution : undefined;
+    };
+    expect(await mk("/w")).toBe("cwd");
+    expect(await mk(null, "codex resume sid-a")).toBe("resume_command");
+    expect(await mk("/nowhere")).toBe("heuristic");
+  });
+});
