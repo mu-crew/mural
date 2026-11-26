@@ -214,6 +214,9 @@ export function ThreadView(props: ThreadViewProps) {
   return <ThreadBody {...props} tree={fetched.data} />;
 }
 
+const DEFAULT_VISIBLE_TURNS = 12;
+const LOAD_MORE_STEP = 20;
+
 function ThreadBody({
   tree,
   sessionKey,
@@ -234,15 +237,49 @@ function ThreadBody({
   const [query, setQuery] = useState(initialQuery);
   const [pending, setPending] = useState<PendingComment | null>(null);
   const [showRetracted, setShowRetracted] = useState(false);
+  const [visibleCount, setVisibleCount] = useState(DEFAULT_VISIBLE_TURNS);
+  const [atBottom, setAtBottom] = useState(true);
   const search = useRef<HTMLInputElement>(null);
+  const scroller = useRef<HTMLDivElement>(null);
   const { comments, add, remove, markSent } = useComments(sessionKey, viewLeaf ?? undefined);
 
-  useEffect(() => setViewLeaf(initialLeafId ?? defaultLeaf(tree)), [tree, initialLeafId]);
+  useEffect(() => {
+    setViewLeaf(initialLeafId ?? defaultLeaf(tree));
+    setVisibleCount(DEFAULT_VISIBLE_TURNS);
+  }, [tree, initialLeafId]);
+
+  const scrollToBottom = (behavior: ScrollBehavior = "auto") => {
+    const el = scroller.current;
+    if (!el) return;
+    el.scrollTo({ top: el.scrollHeight, behavior });
+    setAtBottom(true);
+  };
+
+  // Land at the latest turn when opening a session or switching branch.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: scroll on session/branch change
+  useEffect(() => {
+    const el = scroller.current;
+    if (!el) return;
+    el.scrollTop = el.scrollHeight;
+    setAtBottom(true);
+  }, [sessionKey, viewLeaf, tree.capability]);
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "/" && !isTypingTarget(e.target) && !e.metaKey && !e.ctrlKey) {
+      if (isTypingTarget(e.target) || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.key === "/") {
         e.preventDefault();
         search.current?.focus();
+      } else if (e.key === "G") {
+        e.preventDefault();
+        const el = scroller.current;
+        if (el) {
+          el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
+          setAtBottom(true);
+        }
+      } else if (e.key === "g") {
+        e.preventDefault();
+        scroller.current?.scrollTo({ top: 0, behavior: "smooth" });
       }
     };
     window.addEventListener("keydown", onKey);
@@ -252,8 +289,21 @@ function ThreadBody({
   const historical = viewLeaf !== defaultLeaf(tree) && viewLeaf !== null;
   const path = useMemo(() => pathTo(tree, viewLeaf), [tree, viewLeaf]);
   const visible = path.filter((n) => (showRetracted || !n.retracted) && turnMatches(n, query));
+  const hiddenCount = query.trim() ? 0 : Math.max(0, visible.length - visibleCount);
+  const rendered = hiddenCount > 0 ? visible.slice(-visibleCount) : visible;
   const retractedCount = path.filter((n) => n.retracted).length;
   const taskKey = binding?.taskKey ?? undefined;
+
+  const loadOlder = (nextCount: number) => {
+    const el = scroller.current;
+    const prevHeight = el?.scrollHeight ?? 0;
+    const prevTop = el?.scrollTop ?? 0;
+    setVisibleCount(nextCount);
+    requestAnimationFrame(() => {
+      if (!el) return;
+      el.scrollTop = prevTop + (el.scrollHeight - prevHeight);
+    });
+  };
 
   return (
     <section
@@ -333,41 +383,86 @@ function ThreadBody({
         </div>
       )}
 
-      <div className="min-h-0 flex-1 space-y-3 overflow-y-auto overflow-x-hidden p-3">
-        {tree.capability === "pane_only" ? (
-          <AnsiText text={tree.fallbackGlance ?? "No transcript available."} />
-        ) : (
-          <>
-            {retractedCount > 0 && (
-              <button
-                type="button"
-                className="text-xs text-zinc-500 underline"
-                onClick={() => setShowRetracted((s) => !s)}
-              >
-                {showRetracted ? "Hide" : "Show"} {retractedCount} retracted turn
-                {retractedCount === 1 ? "" : "s"}
-              </button>
-            )}
-            {visible.map((n) => (
-              <TurnCard
-                key={n.id}
-                node={n}
-                tree={tree}
-                pending={pending}
-                startComment={setPending}
-                cancelComment={() => setPending(null)}
-                saveComment={(body, kind) => {
-                  if (pending) add(pending.anchor, pending.quote, body, kind);
-                  setPending(null);
-                }}
-              />
-            ))}
-            {visible.length === 0 && (
-              <p data-empty className="text-sm text-zinc-500">
-                {query ? "No turns match." : "No turns yet."}
-              </p>
-            )}
-          </>
+      <div className="relative min-h-0 flex-1">
+        <div
+          ref={scroller}
+          onScroll={(e) => {
+            const el = e.currentTarget;
+            setAtBottom(el.scrollHeight - el.scrollTop - el.clientHeight < 64);
+          }}
+          className="h-full space-y-3 overflow-y-auto overflow-x-hidden p-3"
+        >
+          {tree.capability === "pane_only" ? (
+            <AnsiText text={tree.fallbackGlance ?? "No transcript available."} />
+          ) : (
+            <>
+              {hiddenCount > 0 && (
+                <div
+                  data-load-earlier
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-zinc-800 bg-zinc-900/80 px-3 py-2 text-xs text-zinc-400"
+                >
+                  <span>
+                    Showing latest {rendered.length} of {visible.length} turns ({hiddenCount} older
+                    hidden)
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => loadOlder(visibleCount + LOAD_MORE_STEP)}
+                      className="rounded border border-zinc-700 bg-zinc-800 px-2 py-0.5 text-zinc-200 hover:bg-zinc-700"
+                    >
+                      Load +{Math.min(LOAD_MORE_STEP, hiddenCount)}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => loadOlder(visible.length)}
+                      className="rounded border border-zinc-700 px-2 py-0.5 text-zinc-300 hover:bg-zinc-800"
+                    >
+                      Show all
+                    </button>
+                  </div>
+                </div>
+              )}
+              {retractedCount > 0 && (
+                <button
+                  type="button"
+                  className="text-xs text-zinc-500 underline"
+                  onClick={() => setShowRetracted((s) => !s)}
+                >
+                  {showRetracted ? "Hide" : "Show"} {retractedCount} retracted turn
+                  {retractedCount === 1 ? "" : "s"}
+                </button>
+              )}
+              {rendered.map((n) => (
+                <TurnCard
+                  key={n.id}
+                  node={n}
+                  tree={tree}
+                  pending={pending}
+                  startComment={setPending}
+                  cancelComment={() => setPending(null)}
+                  saveComment={(body, kind) => {
+                    if (pending) add(pending.anchor, pending.quote, body, kind);
+                    setPending(null);
+                  }}
+                />
+              ))}
+              {visible.length === 0 && (
+                <p data-empty className="text-sm text-zinc-500">
+                  {query ? "No turns match." : "No turns yet."}
+                </p>
+              )}
+            </>
+          )}
+        </div>
+        {!atBottom && (
+          <button
+            type="button"
+            onClick={() => scrollToBottom("smooth")}
+            className="absolute right-5 bottom-3 rounded-full border border-zinc-700 bg-zinc-900/95 px-3 py-1 text-xs text-zinc-200 shadow-lg hover:bg-zinc-800"
+          >
+            ↓ Latest (G)
+          </button>
         )}
       </div>
 
