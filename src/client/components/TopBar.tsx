@@ -72,6 +72,14 @@ export function TopBar({
     : "no snapshot yet";
   return (
     <header className="flex items-center gap-2 border-b border-zinc-800 bg-[#0e0f12]/90 px-3 py-1">
+      <button
+        type="button"
+        title="mural (mu-crew)"
+        onClick={() => onView("next")}
+        className="flex shrink-0 items-center gap-1.5 rounded px-1 py-0.5 hover:bg-zinc-800/70"
+      >
+        <img src="/mu-crew.svg" alt="mu-crew" className="h-6 w-6 rounded" />
+      </button>
       <div className="flex">
         {arrow("Back", "←", "Back (Alt+[)", canBack, onBack)}
         {arrow("Forward", "→", "Forward (Alt+])", canForward, onForward)}
