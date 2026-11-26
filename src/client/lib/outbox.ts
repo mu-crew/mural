@@ -1,0 +1,339 @@
+// Global Review Outbox ("Comment Closet"): localStorage-backed, delivery state machine.
+// Rules: never mark `sent` without a confirmed `ok`; never auto-resend `indeterminate`.
+import { useCallback, useEffect, useRef, useState } from "react";
+import { renderFeedback } from "../../shared/feedback";
+import type { ActionResult, AgentSummary, InlineComment } from "../../shared/types";
+import { postAction } from "./api";
+
+export type DeliveryState = "draft" | "sending" | "sent" | "indeterminate" | "failed";
+
+export interface OutboxItem extends Omit<InlineComment, "state"> {
+  state: DeliveryState;
+  /** Intended destination task, when known. */
+  taskKey?: string;
+  /** Last failure / uncertainty reason. */
+  error?: string;
+  /** How a `sent` item was delivered. */
+  via?: "agent" | "note";
+  /** Original destination when redirected. */
+  redirectedFrom?: string;
+}
+
+export const OUTBOX_KEY = "mural:outbox:v1";
+/** Per-session draft stores written by `useComments` (and the briefed `mural:comments:` alias). */
+export const LEGACY_PREFIXES = ["mural:review:", "mural:comments:"];
+
+const DEAD_STATES = new Set(["dead", "closed", "exited", "crashed", "error", "gone"]);
+
+// ---- persistence ----------------------------------------------------------
+
+const store = () => globalThis.localStorage;
+
+function parseItems(raw: string | null | undefined): OutboxItem[] {
+  try {
+    const v = JSON.parse(raw ?? "[]") as unknown;
+    return Array.isArray(v) ? (v as OutboxItem[]).filter((x) => x && typeof x.id === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+/** A message that was `sending` when the page went away may or may not have arrived. */
+export function recoverInterrupted(items: OutboxItem[]): OutboxItem[] {
+  return items.map((i) =>
+    i.state === "sending"
+      ? { ...i, state: "indeterminate", error: "Interrupted while sending; delivery unknown" }
+      : i,
+  );
+}
+
+export function loadOutbox(): OutboxItem[] {
+  try {
+    return recoverInterrupted(parseItems(store()?.getItem(OUTBOX_KEY)));
+  } catch {
+    return [];
+  }
+}
+
+export function saveOutbox(items: OutboxItem[]): boolean {
+  try {
+    store()?.setItem(OUTBOX_KEY, JSON.stringify(items));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Move undelivered per-session drafts into the outbox (idempotent by id). Legacy keys are removed
+ * only after the outbox write succeeded, so nothing is lost on a failing store.
+ */
+export function migrateLegacy(items: OutboxItem[]): OutboxItem[] {
+  const s = store();
+  if (!s) return items;
+  const keys: string[] = [];
+  for (let i = 0; i < s.length; i++) {
+    const k = s.key(i);
+    if (k && LEGACY_PREFIXES.some((p) => k.startsWith(p))) keys.push(k);
+  }
+  if (keys.length === 0) return items;
+  const seen = new Set(items.map((i) => i.id));
+  const next = [...items];
+  for (const k of keys) {
+    const prefix = LEGACY_PREFIXES.find((p) => k.startsWith(p)) as string;
+    for (const c of parseItems(s.getItem(k)) as unknown as InlineComment[]) {
+      if (c.state === "sent" || seen.has(c.id)) continue;
+      seen.add(c.id);
+      next.push({ ...c, sessionKey: c.sessionKey || k.slice(prefix.length), state: "draft" });
+    }
+  }
+  if (!saveOutbox(next)) return items;
+  for (const k of keys) {
+    try {
+      s.removeItem(k);
+    } catch {}
+  }
+  return next;
+}
+
+// ---- pure state machine ---------------------------------------------------
+
+const mapIds = (
+  items: OutboxItem[],
+  ids: string[],
+  fn: (i: OutboxItem) => OutboxItem,
+): OutboxItem[] => items.map((i) => (ids.includes(i.id) ? fn(i) : i));
+
+export const isPending = (i: OutboxItem) => i.state !== "sent";
+
+export function addDraft(items: OutboxItem[], c: OutboxItem): OutboxItem[] {
+  return items.some((i) => i.id === c.id) ? items : [...items, { ...c, state: "draft" }];
+}
+
+export function removeItems(items: OutboxItem[], ids: string[]): OutboxItem[] {
+  return items.filter((i) => !ids.includes(i.id));
+}
+
+/**
+ * draft|failed -> sending. `indeterminate` only moves when `confirmed` (explicit human retry);
+ * `sent` and already-`sending` items never move.
+ */
+export function beginSend(
+  items: OutboxItem[],
+  ids: string[],
+  opts: { confirmed?: boolean } = {},
+): OutboxItem[] {
+  return mapIds(items, ids, (i) => {
+    const ok =
+      i.state === "draft" ||
+      i.state === "failed" ||
+      (i.state === "indeterminate" && opts.confirmed === true);
+    if (!ok) return i;
+    const { error: _e, ...rest } = i;
+    return { ...rest, state: "sending" };
+  });
+}
+
+/** Classify a send result. Only `ok` is confirmed delivery. */
+export function classifyResult(r: ActionResult): { state: DeliveryState; error?: string } {
+  if (r.ok && r.code === "ok") return { state: "sent" };
+  const why = `${r.code}${r.message ? `: ${r.message}` : ""}`;
+  // Unknown whether the agent received it: must not be resent automatically.
+  if (r.code === "unconfirmed" || r.code === "timeout")
+    return { state: "indeterminate", error: why };
+  return { state: "failed", error: why };
+}
+
+/** Apply a send result to items currently `sending`. */
+export function resolveSend(
+  items: OutboxItem[],
+  ids: string[],
+  r: ActionResult,
+  via: "agent" | "note" = "agent",
+): OutboxItem[] {
+  const c = classifyResult(r);
+  return mapIds(items, ids, (i) => {
+    if (i.state !== "sending") return i;
+    const { error: _e, ...rest } = i;
+    return c.state === "sent"
+      ? { ...rest, state: "sent", via, sentAt: new Date().toISOString() }
+      : { ...rest, state: c.state, ...(c.error ? { error: c.error } : {}) };
+  });
+}
+
+/** Re-point items at another agent. State is kept, so `indeterminate` still needs confirmation. */
+export function redirect(
+  items: OutboxItem[],
+  ids: string[],
+  to: { sessionKey: string; taskKey?: string },
+): OutboxItem[] {
+  return mapIds(items, ids, (i) => {
+    if (i.state === "sent" || i.state === "sending") return i;
+    const { taskKey: _t, ...rest } = i;
+    return {
+      ...rest,
+      redirectedFrom: i.redirectedFrom ?? i.sessionKey,
+      sessionKey: to.sessionKey,
+      ...(to.taskKey ? { taskKey: to.taskKey } : {}),
+    };
+  });
+}
+
+// ---- destinations ---------------------------------------------------------
+
+export interface OutboxGroup {
+  key: string;
+  sessionKey: string;
+  taskKey?: string;
+  items: OutboxItem[];
+  /** Live agent for this destination, if any. */
+  agent?: AgentSummary;
+  live: boolean;
+}
+
+export const isLiveAgent = (a: AgentSummary) => !DEAD_STATES.has(a.state.toLowerCase());
+
+export function findDestinationAgent(
+  d: { sessionKey: string; taskKey?: string },
+  agents: AgentSummary[],
+): AgentSummary | undefined {
+  const bySession = agents.find((a) => a.sessionKey === d.sessionKey);
+  if (bySession) return isLiveAgent(bySession) ? bySession : undefined;
+  return undefined;
+}
+
+/** Group undelivered items by destination, flagging gone ones. `sent` items are excluded. */
+export function groupOutbox(items: OutboxItem[], agents: AgentSummary[]): OutboxGroup[] {
+  const groups = new Map<string, OutboxGroup>();
+  for (const i of items.filter(isPending)) {
+    const key = `${i.sessionKey}\u0000${i.taskKey ?? ""}`;
+    let g = groups.get(key);
+    if (!g) {
+      const agent = findDestinationAgent(i, agents);
+      g = {
+        key,
+        sessionKey: i.sessionKey,
+        ...(i.taskKey ? { taskKey: i.taskKey } : {}),
+        items: [],
+        ...(agent ? { agent } : {}),
+        live: !!agent,
+      };
+      groups.set(key, g);
+    }
+    g.items.push(i);
+  }
+  return [...groups.values()];
+}
+
+/** Agents a group can be redirected to: live, addressable, and with a session identity. */
+export const redirectTargets = (agents: AgentSummary[]) =>
+  agents.filter((a) => isLiveAgent(a) && a.target && a.sessionKey);
+
+export const pendingCount = (items: OutboxItem[]) => items.filter(isPending).length;
+
+// ---- rendering + delivery -------------------------------------------------
+
+export const toInline = ({
+  state: _s,
+  error: _e,
+  via: _v,
+  redirectedFrom: _r,
+  taskKey: _t,
+  ...c
+}: OutboxItem): InlineComment => ({ ...c, state: "draft" });
+
+export function groupMarkdown(g: Pick<OutboxGroup, "items" | "taskKey">): string {
+  return renderFeedback(g.items.map(toInline), g.taskKey ? { taskKey: g.taskKey } : {});
+}
+
+export type Poster = (path: string, body: unknown) => Promise<ActionResult>;
+
+/** Send items to an agent. Marks `sending` first, and only `ok` becomes `sent`. */
+export async function sendToAgent(
+  get: () => OutboxItem[],
+  set: (items: OutboxItem[]) => void,
+  ids: string[],
+  agent: AgentSummary,
+  opts: { confirmed?: boolean; post?: Poster } = {},
+): Promise<ActionResult | null> {
+  if (!agent.target) return null;
+  const before = get();
+  const begun = beginSend(before, ids, opts);
+  const sendable = begun.filter((i) => ids.includes(i.id) && i.state === "sending");
+  if (sendable.length === 0) return null;
+  set(begun);
+  const sentIds = sendable.map((i) => i.id);
+  const post = opts.post ?? postAction;
+  const r = await post("feedback", {
+    target: agent.target,
+    comments: sendable.map(toInline),
+  }).catch(
+    (e): ActionResult => ({
+      ok: false,
+      code: "timeout",
+      message: e instanceof Error ? e.message : String(e),
+    }),
+  );
+  set(resolveSend(get(), sentIds, r));
+  return r;
+}
+
+/** File items as a durable review note on a task (works with zero live agents). */
+export async function fileAsNote(
+  get: () => OutboxItem[],
+  set: (items: OutboxItem[]) => void,
+  ids: string[],
+  taskKey: string,
+  opts: { workstream?: string; confirmed?: boolean; post?: Poster } = {},
+): Promise<ActionResult | null> {
+  const begun = beginSend(get(), ids, opts);
+  const sendable = begun.filter((i) => ids.includes(i.id) && i.state === "sending");
+  if (sendable.length === 0) return null;
+  set(begun);
+  const post = opts.post ?? postAction;
+  const r = await post("task-note", {
+    taskKey,
+    ...(opts.workstream ? { workstream: opts.workstream } : {}),
+    text: renderFeedback(sendable.map(toInline), { taskKey }),
+    review: true,
+  }).catch(
+    (e): ActionResult => ({
+      ok: false,
+      code: "timeout",
+      message: e instanceof Error ? e.message : String(e),
+    }),
+  );
+  set(
+    resolveSend(
+      get(),
+      sendable.map((i) => i.id),
+      r,
+      "note",
+    ),
+  );
+  return r;
+}
+
+// ---- hook -----------------------------------------------------------------
+
+/** Global outbox state, persisted on every change. Call once near the app root. */
+export function useOutbox() {
+  const [items, setItems] = useState<OutboxItem[]>(() => migrateLegacy(loadOutbox()));
+  const latest = useRef(items);
+  useEffect(() => {
+    const onStorage = (e: StorageEvent) => {
+      if (e.key !== OUTBOX_KEY) return;
+      latest.current = loadOutbox();
+      setItems(latest.current);
+    };
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
+  }, []);
+  const set = useCallback((next: OutboxItem[]) => {
+    latest.current = next;
+    saveOutbox(next);
+    setItems(next);
+  }, []);
+  const get = useCallback(() => latest.current, []);
+  return { items, get, set };
+}
