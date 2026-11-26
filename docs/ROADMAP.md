@@ -9,3 +9,9 @@
 1. **Task comments go to both places:** always recorded as a `mu` task note (the durable record), and also sent to the task's owning agent when it is live.
 2. **Storage:** drafts stay in `localStorage`; **sent batches persist in `mu`** as a note on the bound task, marked as a review. `mu task note` has no `--kind review` today (only plain notes and `--report`), so add a `review` note kind upstream in `mu` (non-papering rule) and expose it via the SDK for mural to read back.
 3. **One shared review tray** across threads, tasks and artifacts; on send, comments are grouped by destination (agent and/or task) and each group goes out as one `# Review feedback` message.
+
+### Thread rendering layout (v0.3.0)
+The current layout nests tool calls inside work-run cards inside turn cards. It reads as boxes in boxes and is hard to scan. Redesign it:
+- **Spike first:** study how t3code, the Codex app, Claude.ai, Cursor and Zed render agent turns and tool activity, and capture screenshots and the patterns they share.
+- **Direction to evaluate:** one flat timeline column with no card chrome per turn. Tool calls become single quiet lines (icon · verb · target · duration) that expand in place. Edits show a compact `+n −m` chip that opens the diff, and errors stand out. Assistant prose gets the most space.
+- Keep everything the current view does: work-run collapsing, inline diffs, artifacts, comments, live streaming, `/tree` branches.
