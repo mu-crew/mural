@@ -227,11 +227,14 @@ function Canvas(props: GraphViewProps) {
       } else if (e.key === "-") {
         e.preventDefault();
         zoomOut({ duration: 150 });
+      } else if (e.key === "Enter" && selected) {
+        e.preventDefault();
+        selectNodeByKey(graph, selected, onOpen);
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [keysEnabled, getViewport, fitView, zoomIn, zoomOut, zoomTo]);
+  }, [keysEnabled, getViewport, fitView, zoomIn, zoomOut, zoomTo, selected, graph, onOpen]);
 
   const onNodeClick: NodeMouseHandler = (_e, n) => {
     setSelected(n.id);
@@ -291,6 +294,16 @@ function Canvas(props: GraphViewProps) {
             −
           </button>
         </div>
+        {selected && (
+          <button
+            type="button"
+            data-action="open-selected-node"
+            onClick={() => selectNodeByKey(graph, selected, onOpen)}
+            className="rounded border border-blue-500/60 bg-blue-500/15 px-2 py-0.5 text-blue-200 hover:bg-blue-500/25"
+          >
+            Open {selected} (Enter)
+          </button>
+        )}
         <label className="flex items-center gap-1 text-zinc-400">
           <input
             type="checkbox"
