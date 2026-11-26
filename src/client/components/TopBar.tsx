@@ -26,6 +26,9 @@ interface Props {
   onForward?: () => void;
   uiScale?: number;
   onUiScale?: (delta: number) => void;
+  workstreams?: string[];
+  wsFilter?: string | null;
+  onWsFilter?: (ws: string | null) => void;
 }
 
 export function TopBar({
@@ -43,6 +46,9 @@ export function TopBar({
   onForward,
   uiScale = 110,
   onUiScale,
+  workstreams = [],
+  wsFilter = null,
+  onWsFilter,
 }: Props) {
   const arrow = (label: string, glyph: string, title: string, on: boolean, fn?: () => void) => (
     <button
@@ -91,6 +97,38 @@ export function TopBar({
         {tab("goal", "Goal")}
       </nav>
       <div className="ml-auto flex items-center gap-3">
+        {onWsFilter && (
+          <span className="flex items-center text-xs">
+            <select
+              aria-label="Workstream filter"
+              title="Workstream filter"
+              value={wsFilter ?? ""}
+              onChange={(e) => onWsFilter(e.target.value || null)}
+              className={`rounded-full border bg-transparent px-2 py-0.5 ${wsFilter ? "border-blue-400 text-blue-300" : "border-zinc-700 text-zinc-400"}`}
+            >
+              <option value="">All workstreams</option>
+              {(wsFilter && !workstreams.includes(wsFilter)
+                ? [wsFilter, ...workstreams]
+                : workstreams
+              ).map((w) => (
+                <option key={w} value={w}>
+                  {w}
+                </option>
+              ))}
+            </select>
+            {wsFilter && (
+              <button
+                type="button"
+                aria-label="Clear workstream filter"
+                title="Clear workstream filter"
+                onClick={() => onWsFilter(null)}
+                className="ml-1 rounded px-1 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-200"
+              >
+                ×
+              </button>
+            )}
+          </span>
+        )}
         {reconnecting && (
           <span
             role="status"

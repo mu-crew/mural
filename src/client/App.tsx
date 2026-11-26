@@ -29,6 +29,13 @@ import {
 import { CHORD_MS, chordStep, IDLE_CHORD } from "./lib/keys";
 import { isTypingTarget } from "./lib/nav";
 import { useJson } from "./lib/useJson";
+import {
+  filterAgentsByWs,
+  filterGoalsByWs,
+  filterNextByWs,
+  loadWsFilter,
+  saveWsFilter,
+} from "./lib/workstream-filter";
 import { AgentsView } from "./views/AgentsView";
 import { GoalPicker, GoalView } from "./views/GoalView";
 import { GraphView } from "./views/GraphView";
@@ -275,8 +282,17 @@ export function App() {
   const { snapshot, reconnecting } = useMuralSnapshot();
   const initial = useMemo(() => routeToState(parseRoute(window.location.hash)), []);
   const [view, setView] = useState<View>(initial.view);
-  const [activeWorkstream, setActiveWorkstream] = useState<string | undefined>(initial.workstream);
+  const [activeWorkstream, setActiveWorkstream] = useState<string | undefined>(
+    () => initial.workstream ?? loadWsFilter() ?? undefined,
+  );
   const [detail, setDetail] = useState<DetailTarget | null>(initial.detail);
+  const [wsFilter, setWsFilterState] = useState<string | null>(loadWsFilter);
+  const setWsFilter = useCallback((ws: string | null) => {
+    setWsFilterState(ws);
+    saveWsFilter(ws);
+    if (ws) setActiveWorkstream(ws);
+  }, []);
+
   const [goal, setGoal] = useState<GoalPin | null>(() => initial.goal ?? loadGoal());
   const route = formatRoute(stateToRoute(view, activeWorkstream, detail, goal));
   const goalPicks = useJson<GoalPick[]>("/api/goals");
@@ -290,7 +306,11 @@ export function App() {
     goal && goalRes.state === "ok" && goalRes.data.goalKey === `${goal.workstream}/${goal.id}`
       ? goalRes.data
       : undefined;
-  const candidates = goalPicks.state === "ok" ? goalPicks.data : [];
+  const allCandidates = goalPicks.state === "ok" ? goalPicks.data : [];
+  const candidates = useMemo(
+    () => filterGoalsByWs(allCandidates, wsFilter),
+    [allCandidates, wsFilter],
+  );
   useEffect(() => {
     if (goal) saveGoal(goal);
   }, [goal]);
@@ -355,8 +375,10 @@ export function App() {
     return () => window.removeEventListener("keydown", onKey);
   }, [help, detail]);
 
-  const next = snapshot?.next ?? [];
-  const agents = snapshot?.agents ?? [];
+  const allNext = snapshot?.next ?? [];
+  const allAgents = snapshot?.agents ?? [];
+  const next = useMemo(() => filterNextByWs(allNext, wsFilter), [allNext, wsFilter]);
+  const agents = useMemo(() => filterAgentsByWs(allAgents, wsFilter), [allAgents, wsFilter]);
   const workstreams = snapshot?.workstreams ?? [];
   const graphCount = workstreams.length;
 
@@ -366,7 +388,7 @@ export function App() {
     setDetail((d) => (d?.kind === "thread" ? enrichThread(d, snapshot.agents, snapshot.next) : d));
   }, [snapshot]);
 
-  const findAgent = useCallback((idOrKey?: string) => lookupAgent(agents, idOrKey), [agents]);
+  const findAgent = useCallback((idOrKey?: string) => lookupAgent(allAgents, idOrKey), [allAgents]);
 
   const openSession = useCallback(
     (
@@ -606,6 +628,22 @@ export function App() {
         keywords: c.title,
         run: () => openGoal(c.workstream, c.id),
       })),
+      ...workstreams.map((w) => ({
+        id: `wf:${w.name}`,
+        label: `Filter workstream: ${w.name}`,
+        hint: "filter",
+        run: () => setWsFilter(w.name),
+      })),
+      ...(wsFilter
+        ? [
+            {
+              id: "wf:clear",
+              label: "Clear workstream filter",
+              hint: "filter",
+              run: () => setWsFilter(null),
+            },
+          ]
+        : []),
       { id: "help", label: "Show keyboard shortcuts", hint: "?", run: () => setDialog("help") },
       ...workstreams.map((w) => ({
         id: `ws:${w.name}`,
@@ -638,6 +676,8 @@ export function App() {
       onOpenNext,
       openSession,
       openGoal,
+      wsFilter,
+      setWsFilter,
     ],
   );
 
@@ -660,13 +700,16 @@ export function App() {
         onForward={goForward}
         uiScale={uiScale}
         onUiScale={adjustUiScale}
+        workstreams={workstreams.map((w) => w.name)}
+        wsFilter={wsFilter}
+        onWsFilter={setWsFilter}
       />
       {goal && (view !== "goal" || detail) && (
         <FocusBar
           workstream={goal.workstream}
           id={goal.id}
           data={goalData}
-          candidates={candidates}
+          candidates={allCandidates}
           onPick={openGoal}
           onReturn={returnToGoal}
         />
@@ -716,8 +759,8 @@ export function App() {
               workstream={goal.workstream}
               id={goal.id}
               selected={goal.selected}
-              candidates={candidates}
-              agents={agents}
+              candidates={allCandidates}
+              agents={allAgents}
               keysEnabled={keysEnabled}
               onSelect={(selected) => setGoal((g) => (g ? { ...g, selected } : g))}
               onPick={openGoal}
@@ -746,8 +789,11 @@ export function App() {
           <GraphView
             workstreams={workstreams}
             agents={agents}
-            {...(activeWorkstream ? { workstream: activeWorkstream } : {})}
-            onWorkstreamChange={setActiveWorkstream}
+            {...(wsFilter || activeWorkstream ? { workstream: wsFilter ?? activeWorkstream } : {})}
+            onWorkstreamChange={(ws) => {
+              setActiveWorkstream(ws);
+              if (wsFilter) setWsFilter(ws);
+            }}
             onOpen={onOpenNode}
             onBranch={onOpenNode}
             keysEnabled={keysEnabled}
