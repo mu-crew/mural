@@ -1,7 +1,7 @@
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it } from "vitest";
 import {
   findDelegateSessionFile,
   legacySessionKey,
@@ -17,6 +17,9 @@ import {
 } from "../src/server/adapters/session/pi-jsonl.js";
 import { createProjector } from "../src/server/projector.js";
 import { fakes, muOverview, pane } from "./fakes.js";
+import { cleanupTmp, mkTmp } from "./tmp.js";
+
+afterAll(cleanupTmp);
 
 const U1 = "01a216a7-30ad-71c7-a551-ffc2af6e74de";
 const U2 = "01a216a7-30ad-71c7-a551-ffc2af6e74df";
@@ -209,7 +212,7 @@ describe("extractCallLinks", () => {
 
 describe("pi fork origin", () => {
   it("is the last entry id the child shares with the parent file", () => {
-    const dir = mkdtempSync(join(tmpdir(), "fork-"));
+    const dir = mkTmp("fork-");
     const parentFile = join(dir, `2026-01-01T00-00-00-000Z_${U1}.jsonl`);
     const childFile = join(dir, `2026-01-02T00-00-00-000Z_${U2}.jsonl`);
     const shared = [
@@ -281,7 +284,7 @@ describe("projector identity", () => {
   };
 
   it("keys a local pi session by uuid, unchanged by rename; old pane links still resolve", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "id-"));
+    const dir = mkTmp("id-");
     const file = join(dir, `2026-01-01T00-00-00-000Z_${U1}.jsonl`);
     writeFileSync(file, jl([{ type: "session", id: U1 }]));
     const ov = muOverview({
@@ -306,7 +309,7 @@ describe("projector identity", () => {
   });
 
   it("resolves closed local and delegate sessions by uuid on demand", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "closed-"));
+    const dir = mkTmp("closed-");
     const piDir = join(dir, "pi");
     mkdirSync(join(piDir, "sessions", "--x--"), { recursive: true });
     writeFileSync(join(piDir, "sessions", "--x--", `2026-01-01T00-00-00-000Z_${U1}.jsonl`), "");
@@ -348,5 +351,16 @@ describe("projector identity", () => {
     const snap = await mkP(f).snapshot();
     expect(snap.agents[0]?.sessionKey).toBe("pane:h1:default:%3");
     expect(await mkP(f).session("pane:h1:default:%3")).toMatchObject({ ok: true });
+  });
+
+  it("names the tmux server in pane: keys (rex, label)", async () => {
+    const rex = fakes({
+      panes: [pane({ pane: "%3", server: { kind: "rex" }, harness: "cursor" })],
+    });
+    expect((await mkP(rex).snapshot()).agents[0]?.sessionKey).toBe("pane:h1:rex:%3");
+    const lab = fakes({
+      panes: [pane({ pane: "%3", server: { kind: "label", value: "x" }, harness: "cursor" })],
+    });
+    expect((await mkP(lab).snapshot()).agents[0]?.sessionKey).toBe("pane:h1:label:x:%3");
   });
 });

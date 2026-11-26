@@ -72,6 +72,7 @@ describe("mu adapter", () => {
   it("not_initialized when the DB is missing", async () => {
     const a = createMuAdapter({ dbPath: join(dir, "nope.db") });
     const r = await a.readOverview();
+    a.close();
     expect(r.health.status).toBe("not_initialized");
     expect(r.data).toBeNull();
   });
@@ -83,7 +84,9 @@ describe("mu adapter", () => {
         throw new SchemaTooNewError(99, 13);
       },
     });
-    for (const r of [await a.readOverview(), await a.readWorkstreamGraph("w")]) {
+    const rs = [await a.readOverview(), await a.readWorkstreamGraph("w")];
+    a.close();
+    for (const r of rs) {
       expect(r.health.status).toBe("version_mismatch");
       expect(r.data).toBeNull();
     }
@@ -92,7 +95,9 @@ describe("mu adapter", () => {
   it("io_error on a corrupt file", async () => {
     const bad = join(dir, "bad.db");
     writeFileSync(bad, "not a sqlite database at all, just text".repeat(50));
-    const r = await createMuAdapter({ dbPath: bad }).readOverview();
+    const a = createMuAdapter({ dbPath: bad });
+    const r = await a.readOverview();
+    a.close();
     expect(r.health.status).toBe("io_error");
   });
 

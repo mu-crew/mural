@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
 import { request as httpRequest } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -66,6 +66,7 @@ beforeAll(async () => {
 afterAll(async () => {
   projector.close();
   await server.close();
+  rmSync(dir, { recursive: true, force: true });
 });
 
 describe("http server", () => {
@@ -117,7 +118,8 @@ describe("http server", () => {
     const r = await json(`/api/assets?path=${encodeURIComponent(join(dir, "evil.png"))}`);
     expect(r.status).toBe(404);
     expect(await r.text()).not.toContain("SECRET");
-    writeFileSync(join(dir, "big.png"), Buffer.alloc(20 * 1024 * 1024 + 1));
+    writeFileSync(join(dir, "big.png"), "");
+    truncateSync(join(dir, "big.png"), 20 * 1024 * 1024 + 1); // sparse
     expect(
       (await json(`/api/assets?path=${encodeURIComponent(join(dir, "big.png"))}`)).status,
     ).toBe(404);

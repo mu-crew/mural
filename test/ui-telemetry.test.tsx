@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { cleanGlanceForWeb } from "../src/client/components/AnsiText";
 import { fmtTokens, shortCwd, TelemetryStrip } from "../src/client/components/TelemetryStrip";
 import { telemetryOf } from "../src/server/projector";
+import { pane } from "./fakes";
 
 describe("telemetry strip", () => {
   it("shortens cwd and tokens", () => {
@@ -34,32 +35,26 @@ describe("telemetry strip", () => {
     expect(renderToStaticMarkup(<TelemetryStrip />)).toBe("");
   });
 
-  it("projects pane fields", () => {
-    const pane = {
-      model: "m",
-      provider: "p",
-      effort: null,
-      context_pct: 10,
-      context_tokens: null,
-      context_window: 1000,
-      usage: { cache_read: 1, cache_write: 2, cost_total: 0.5 },
-    } as never;
-    expect(telemetryOf(pane, "/w")).toEqual({
-      cwd: "/w",
-      model: "m",
-      provider: "p",
-      contextPct: 10,
-      contextWindow: 1000,
-      cacheRead: 1,
-      cacheWrite: 2,
-      costTotal: 0.5,
-    });
+  it("projects murmur 3.0 pane fields", () => {
+    expect(telemetryOf(pane({ resume_cwd: "/r" }), null)).toEqual({ cwd: "/r" });
+    expect(telemetryOf(pane({ cwd: "/c", resume_cwd: "/r" }), null)).toEqual({ cwd: "/c" });
+    expect(telemetryOf(pane({ cwd: "/c" }), "/w")).toEqual({ cwd: "/w" });
+    expect(telemetryOf(pane(), null)).toBeUndefined();
     expect(telemetryOf(undefined, null)).toBeUndefined();
   });
 
   it("strips pi's footer from glance", () => {
     const g = "hello\nworld\n\n~/repo (main)\n↑12k ↓3k R45k W2k $0.123 12.3%/200k\n";
     expect(cleanGlanceForWeb(g)).toBe("hello\nworld");
+    // SGR-coloured footer, as pi paints it.
+    const sgr = "hello\n\x1b[2m~/repo (main)\x1b[0m\n\x1b[2m↑12k ↓3k R45k $0.123 12.3%/200k\x1b[0m";
+    expect(cleanGlanceForWeb(sgr)).toBe("hello");
     expect(cleanGlanceForWeb("~/keep\nplain")).toBe("~/keep\nplain");
+  });
+
+  // UPSTREAM GAP (src/client AnsiText FOOTER_USAGE_RE only matches `↑..$cost`): before the first
+  // turn pi shows just the context gauge. Flips to a failure (remove `.fails`) once it is stripped.
+  it.fails("strips the pre-first-turn footer (0.0%/200k (auto))", () => {
+    expect(cleanGlanceForWeb("x\n~/r (main)\n0.0%/200k (auto)")).toBe("x");
   });
 });

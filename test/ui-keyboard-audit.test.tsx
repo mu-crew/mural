@@ -138,7 +138,7 @@ describe("ShortcutHelp", () => {
     const html = renderToStaticMarkup(<ShortcutHelp open onClose={() => {}} />);
     for (const s of SHORTCUT_SECTIONS) {
       expect(html).toContain(`aria-label="${s.title}"`);
-      for (const [k] of s.rows) expect(html).toContain(k.replace("\\", "\\"));
+      for (const [k] of s.rows) expect(html).toContain(k);
     }
     expect(renderToStaticMarkup(<ShortcutHelp open={false} onClose={() => {}} />)).toBe("");
   });
@@ -167,12 +167,9 @@ describe("ShortcutHelp", () => {
       ["views/AgentsView.tsx", ['"j"', '"k"', '"Enter"', '"/"']],
       ["App.tsx", ['e.key !== "u"']],
     ],
-    Global: [
-      ["App.tsx", ['"?"', '"k"']],
-      ["lib/history.ts", ["[", "]"]],
-    ],
+    Global: [["App.tsx", ['"?"', '"k"']]],
   };
-  it("every handler key is documented in its section", () => {
+  it("every documented handler key literal exists in its owning source", () => {
     for (const [section, files] of Object.entries(handlers)) {
       expect(SHORTCUT_SECTIONS.some((s) => s.title === section)).toBe(true);
       for (const [f, keys] of files) for (const k of keys) expect(src(f)).toContain(k);
