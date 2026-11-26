@@ -33,7 +33,7 @@ export function chordStep(
 }
 
 const MODAL =
-  '[role="dialog"][aria-label="Keyboard shortcuts"], [role="dialog"][aria-label="Command palette"], [data-write-modal]';
+  '[role="dialog"][aria-label="Keyboard shortcuts"], [role="dialog"][aria-label="Command palette"], [data-write-modal], [data-review-outbox]';
 /** True while the help, palette or write modal is mounted: view/drawer handlers (capture phase) must stand down. */
 export function modalOpen(doc: Pick<Document, "querySelector"> = document): boolean {
   return !!doc.querySelector(MODAL);

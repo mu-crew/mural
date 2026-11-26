@@ -9,7 +9,7 @@ export async function postAction(path: string, body: unknown): Promise<ActionRes
     });
     return (await res.json()) as ActionResult;
   } catch (e) {
-    return { ok: false, code: "failed", message: e instanceof Error ? e.message : String(e) };
+    return { ok: false, code: "timeout", message: e instanceof Error ? e.message : String(e) };
   }
 }
 

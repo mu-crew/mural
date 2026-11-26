@@ -74,15 +74,20 @@ export function escapeOverlay(o: {
   return null;
 }
 
+/** Provenance anchors are `<entryId>` or `<entryId>:<toolCallId>`; the entry id names the turn. */
+export const entryIdOf = (turnOrAnchor: string): string =>
+  turnOrAnchor.split(":")[0] ?? turnOrAnchor;
+
 /**
  * `?turn=` on a non-viewed `/tree` branch: a leaf whose path contains `turnId`, or null when
  * the turn is unknown or already on the viewed path. Prefers the active leaf, else the latest.
  */
 export function leafForTurn(
   tree: ConversationTree,
-  turnId: string,
+  anchor: string,
   viewLeaf: string | null,
 ): string | null {
+  const turnId = entryIdOf(anchor);
   if (!tree.nodes[turnId] || pathTo(tree, viewLeaf).some((n) => n.id === turnId)) return null;
   const ids = Object.keys(tree.nodes);
   const parents = new Set(ids.map((id) => tree.nodes[id]?.parentId));

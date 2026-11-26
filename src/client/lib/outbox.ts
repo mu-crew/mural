@@ -20,6 +20,8 @@ export interface OutboxItem extends Omit<InlineComment, "state"> {
 }
 
 export const OUTBOX_KEY = "mural:outbox:v1";
+/** Fired on `window` after every outbox write so same-tab readers (TopBar badge, threads) refresh. */
+export const OUTBOX_EVENT = "mural:outbox-change";
 /** Per-session draft stores written by `useComments` (and the briefed `mural:comments:` alias). */
 export const LEGACY_PREFIXES = ["mural:review:", "mural:comments:"];
 
@@ -29,7 +31,7 @@ const DEAD_STATES = new Set(["dead", "closed", "exited", "crashed", "error", "go
 
 const store = () => globalThis.localStorage;
 
-function parseItems(raw: string | null | undefined): OutboxItem[] {
+export function parseItems(raw: string | null | undefined): OutboxItem[] {
   try {
     const v = JSON.parse(raw ?? "[]") as unknown;
     return Array.isArray(v) ? (v as OutboxItem[]).filter((x) => x && typeof x.id === "string") : [];
@@ -58,6 +60,7 @@ export function loadOutbox(): OutboxItem[] {
 export function saveOutbox(items: OutboxItem[]): boolean {
   try {
     store()?.setItem(OUTBOX_KEY, JSON.stringify(items));
+    globalThis.dispatchEvent?.(new Event(OUTBOX_EVENT));
     return true;
   } catch {
     return false;
@@ -373,8 +376,19 @@ export function useOutbox() {
       latest.current = loadOutbox();
       setItems(latest.current);
     };
+    // Same-tab writes by other stores (thread comments): raw read, never `sending` recovery.
+    const onChange = () => {
+      const next = parseItems(store()?.getItem(OUTBOX_KEY));
+      if (JSON.stringify(next) === JSON.stringify(latest.current)) return;
+      latest.current = next;
+      setItems(next);
+    };
     window.addEventListener("storage", onStorage);
-    return () => window.removeEventListener("storage", onStorage);
+    window.addEventListener(OUTBOX_EVENT, onChange);
+    return () => {
+      window.removeEventListener("storage", onStorage);
+      window.removeEventListener(OUTBOX_EVENT, onChange);
+    };
   }, []);
   const set = useCallback((next: OutboxItem[]) => {
     latest.current = next;

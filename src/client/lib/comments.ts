@@ -1,38 +1,58 @@
 import { useCallback, useEffect, useState } from "react";
 import type { CommentAnchor, InlineComment } from "../../shared/types";
+import {
+  migrateLegacy,
+  OUTBOX_EVENT,
+  OUTBOX_KEY,
+  type OutboxItem,
+  parseItems,
+  saveOutbox,
+  toInline,
+} from "./outbox";
 
-const key = (sessionKey: string) => `mural:review:${sessionKey}`;
+const readAll = (): OutboxItem[] =>
+  migrateLegacy(parseItems(globalThis.localStorage?.getItem(OUTBOX_KEY)));
 
-function load(sessionKey: string): InlineComment[] {
-  try {
-    return JSON.parse(globalThis.localStorage?.getItem(key(sessionKey)) ?? "[]") as InlineComment[];
-  } catch {
-    return [];
-  }
-}
+/** Thread tray view of an outbox item: delivered is `sent`, everything else is still a draft. */
+export const asComment = (i: OutboxItem): InlineComment => ({
+  ...toInline(i),
+  state: i.state === "sent" ? "sent" : "draft",
+});
 
-/** Review tray state, persisted in localStorage per sessionKey. */
+/**
+ * Review tray state for one session. Backed by the global outbox store (`mural:outbox:v1`), so
+ * drafts show in the TopBar badge and Review Outbox at once, and survive closing the thread.
+ */
 export function useComments(sessionKey: string, branchHeadId?: string) {
-  const [comments, setComments] = useState<InlineComment[]>(() => load(sessionKey));
-  useEffect(() => setComments(load(sessionKey)), [sessionKey]);
+  const read = useCallback(
+    () => readAll().filter((i) => i.sessionKey === sessionKey),
+    [sessionKey],
+  );
+  const [items, setItems] = useState<OutboxItem[]>(read);
+  useEffect(() => {
+    const sync = () => setItems(read());
+    sync();
+    window.addEventListener(OUTBOX_EVENT, sync);
+    window.addEventListener("storage", sync);
+    return () => {
+      window.removeEventListener(OUTBOX_EVENT, sync);
+      window.removeEventListener("storage", sync);
+    };
+  }, [read]);
   const commit = useCallback(
-    (fn: (c: InlineComment[]) => InlineComment[]) =>
-      setComments((prev) => {
-        const next = fn(prev);
-        try {
-          globalThis.localStorage?.setItem(key(sessionKey), JSON.stringify(next));
-        } catch {
-          // storage unavailable: tray stays in memory
-        }
-        return next;
-      }),
+    (fn: (mine: OutboxItem[]) => OutboxItem[]) => {
+      const all = readAll();
+      const next = fn(all.filter((i) => i.sessionKey === sessionKey));
+      const merged = [...all.filter((i) => i.sessionKey !== sessionKey), ...next];
+      if (!saveOutbox(merged)) setItems(next); // storage unavailable: tray stays in memory
+    },
     [sessionKey],
   );
   const add = (anchor: CommentAnchor, quote: string, body: string, kind: InlineComment["kind"]) =>
     commit((c) => [
       ...c,
       {
-        id: `c${Date.now().toString(36)}${c.length}`,
+        id: `c${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`,
         sessionKey,
         ...(branchHeadId ? { branchHeadId } : {}),
         anchor,
@@ -47,8 +67,10 @@ export function useComments(sessionKey: string, branchHeadId?: string) {
   const markSent = (ids: string[]) =>
     commit((c) =>
       c.map((x) =>
-        ids.includes(x.id) ? { ...x, state: "sent", sentAt: new Date().toISOString() } : x,
+        ids.includes(x.id)
+          ? { ...x, state: "sent", via: "agent", sentAt: new Date().toISOString() }
+          : x,
       ),
     );
-  return { comments, add, remove, markSent };
+  return { comments: items.map(asComment), add, remove, markSent };
 }

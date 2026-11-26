@@ -27,7 +27,7 @@ import {
   pushEntry,
   type Route,
 } from "./lib/history";
-import { CHORD_MS, chordStep, IDLE_CHORD } from "./lib/keys";
+import { CHORD_MS, chordStep, IDLE_CHORD, modalOpen } from "./lib/keys";
 import { isTypingTarget } from "./lib/nav";
 import {
   addDraft,
@@ -376,7 +376,7 @@ export function App() {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
         setDialog((d) => (d === "palette" ? null : "palette"));
-      } else if (e.key === "?" && !isTypingTarget(e.target)) {
+      } else if (e.key === "?" && !isTypingTarget(e.target) && (help || !modalOpen())) {
         setDialog((d) => (d === "help" ? null : "help"));
       } else if (e.key === "Escape" && !isTypingTarget(e.target)) {
         if (help) setDialog(null);
@@ -596,7 +596,15 @@ export function App() {
   // `u`: back to the pinned Goal from anywhere (GoalView binds `u`/`g` itself).
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "u" || e.metaKey || e.ctrlKey || e.altKey || isTypingTarget(e.target)) return;
+      if (
+        e.key !== "u" ||
+        e.metaKey ||
+        e.ctrlKey ||
+        e.altKey ||
+        isTypingTarget(e.target) ||
+        modalOpen()
+      )
+        return;
       if (palette || help || !canReturnToGoal(goal, view, detail)) return;
       returnToGoal();
     };
@@ -610,7 +618,7 @@ export function App() {
     let timer: ReturnType<typeof setTimeout> | undefined;
     const onKey = (e: KeyboardEvent) => {
       if (e.metaKey || e.ctrlKey || e.altKey || e.repeat || isTypingTarget(e.target)) return;
-      if (e.key.length !== 1 || palette || help) {
+      if (e.key.length !== 1 || palette || help || modalOpen()) {
         chord = IDLE_CHORD;
         return;
       }

@@ -11,18 +11,26 @@ import { useJson } from "../lib/useJson";
 const sel =
   "max-w-[11rem] rounded border border-zinc-700 bg-zinc-950 px-1 py-0.5 text-xs text-zinc-200 disabled:opacity-40";
 
+/** `@mu-crew/mu`'s ctl channel only accepts new/reload/compact; `/model` is rejected upstream. */
+export const MID_STREAM_SWITCH_SUPPORTED = false;
+export const MID_STREAM_TOOLTIP =
+  "Mid-stream /model switching awaits mu ctl support; use Promote/Split to pick model for new agents";
+
 /** Composer footer `harness · model · effort`: harness is read-only, model/effort switch a mu pi agent. */
 export function ModelSelector({
   target,
   telemetry,
   models,
   post = postAction,
+  disabled = false,
 }: {
   target: ActionTarget | undefined;
   telemetry?: AgentTelemetry | undefined;
   /** Test seam; otherwise fetched from `GET /api/models`. */
   models?: ModelsResponse | undefined;
   post?: (path: string, body: unknown) => Promise<ActionResult>;
+  /** Locked composer (historical branch, no target): never switch. */
+  disabled?: boolean;
 }) {
   const switchable = target?.kind === "mu" && target.harness === "pi";
   const fetched = useJson<ModelsResponse>(switchable && !models ? "/api/models" : null);
@@ -38,11 +46,12 @@ export function ModelSelector({
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   if (!target) return null;
 
+  const frozen = disabled || !MID_STREAM_SWITCH_SUPPORTED;
   const harness = target.kind === "mu" ? target.harness : "murmur";
   const chosen = model || current;
   const dirty = (model !== "" && model !== current) || effort !== "";
   const apply = async () => {
-    if (!chosen) return;
+    if (!chosen || frozen) return;
     setBusy(true);
     const r = await post("model", { target, model: chosen, ...(effort ? { effort } : {}) });
     setBusy(false);
@@ -69,7 +78,8 @@ export function ModelSelector({
             aria-label="Model"
             className={sel}
             value={chosen}
-            disabled={busy || !catalog}
+            disabled={frozen || busy || !catalog}
+            title={frozen ? MID_STREAM_TOOLTIP : undefined}
             onChange={(e) => setModel(e.target.value)}
           >
             {!chosen && <option value="">model…</option>}
@@ -86,7 +96,8 @@ export function ModelSelector({
             aria-label="Effort"
             className={sel}
             value={effort || telemetry?.effort || ""}
-            disabled={busy || !catalog}
+            disabled={frozen || busy || !catalog}
+            title={frozen ? MID_STREAM_TOOLTIP : undefined}
             onChange={(e) => setEffort(e.target.value)}
           >
             {!effort && !telemetry?.effort && <option value="">effort…</option>}
@@ -99,7 +110,8 @@ export function ModelSelector({
           <button
             type="button"
             data-action="apply-model"
-            disabled={busy || !dirty || !chosen}
+            disabled={frozen || busy || !dirty || !chosen}
+            title={frozen ? MID_STREAM_TOOLTIP : undefined}
             onClick={() => void apply()}
             className="rounded border border-zinc-700 px-1.5 py-0.5 text-xs text-zinc-300 hover:bg-zinc-800 disabled:opacity-40"
           >

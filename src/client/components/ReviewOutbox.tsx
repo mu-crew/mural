@@ -13,6 +13,7 @@ import {
   removeItems,
   sendToAgent,
 } from "../lib/outbox";
+import { useEscapeCapture } from "../lib/useEscapeCapture";
 import { ResizablePanel } from "./ResizablePanel";
 
 const STATE_TONE: Record<OutboxItem["state"], string> = {
@@ -44,6 +45,7 @@ export function ReviewOutbox({
   /** Test seam; defaults to the real action client. */
   post?: Poster;
 }) {
+  useEscapeCapture(true, () => onClose?.());
   const groups = groupOutbox(items, agents);
   return (
     <ResizablePanel

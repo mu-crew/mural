@@ -380,7 +380,13 @@ export function Composer({
                 ± {diffPill.files} file{diffPill.files === 1 ? "" : "s"}
               </button>
             )}
-            <ModelSelector target={target} telemetry={telemetry} models={models} post={post} />
+            <ModelSelector
+              target={target}
+              telemetry={telemetry}
+              models={models}
+              post={post}
+              disabled={locked || historical || busy}
+            />
             <span className="ml-auto flex items-center gap-1.5">
               <button
                 type="button"

@@ -63,6 +63,7 @@ import { modalOpen } from "../lib/keys";
 import { isTypingTarget } from "../lib/nav";
 import {
   defaultLeaf,
+  entryIdOf,
   escapeOverlay,
   focusSearchOnSlash,
   imageSrc,
@@ -741,7 +742,8 @@ function ThreadBody({
     }
   };
 
-  function jumpToTurn(id: string) {
+  function jumpToTurn(anchor: string) {
+    const id = entryIdOf(anchor);
     const find = () =>
       scroller.current?.querySelector<HTMLElement>(`[data-turn="${CSS.escape(id)}"]`) ?? null;
     const reveal = (el: HTMLElement) => {

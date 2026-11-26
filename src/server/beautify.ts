@@ -35,12 +35,14 @@ export function buildPrompt(d: TaskDetail): string {
 
 export const piRunner: BeautifyRunner = (prompt) =>
   new Promise((resolve, reject) => {
-    execFile(
+    const child = execFile(
       "pi",
       ["--print", "--no-session", "--no-tools", prompt],
       { timeout: BEAUTIFY_TIMEOUT_MS, maxBuffer: 1024 * 1024, encoding: "utf8" },
       (err, stdout) => (err ? reject(err) : resolve(stdout)),
     );
+    // `pi --print` waits for stdin EOF; nobody will write to it.
+    child.stdin?.end();
   });
 
 export async function beautifyTask(

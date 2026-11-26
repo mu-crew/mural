@@ -211,11 +211,15 @@ function useBeautify(detail: TaskDetail) {
     try {
       const res = await fetch(
         `/api/tasks/${encodeURIComponent(detail.workstream)}/${encodeURIComponent(detail.id)}/beautify`,
-        { method: "POST" },
+        { method: "POST", headers: { "content-type": "application/json" }, body: "{}" },
       );
-      const j = (await res.json().catch(() => ({}))) as { markdown?: string; message?: string };
+      const j = (await res.json().catch(() => ({}))) as {
+        markdown?: string;
+        error?: string;
+        message?: string;
+      };
       if (!res.ok || typeof j.markdown !== "string")
-        throw new Error(j.message ?? `${res.status} ${res.statusText}`);
+        throw new Error(j.error ?? j.message ?? `${res.status} ${res.statusText}`);
       setMarkdown(j.markdown);
       setMode("beautified");
     } catch (e) {
