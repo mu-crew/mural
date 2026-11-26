@@ -1,24 +1,13 @@
-import type { ConversationTree, ToolCall, TurnNode } from "../../shared/types";
+import type {
+  ArtifactRef,
+  ConversationTree,
+  FileInfo,
+  ToolCall,
+  TurnNode,
+} from "../../shared/types";
 import { type FileRef, splitLinks } from "./links";
 
-// Local until the server worker's shared types land; reconcile at merge.
-export interface FileInfo {
-  path: string;
-  kind: "markdown" | "html" | "code" | "image" | "binary";
-  lang?: string;
-  size: number;
-  mime: string;
-  text?: string;
-  truncated: boolean;
-  rawUrl: string;
-}
-
-export interface ArtifactRef {
-  path: string;
-  kind: FileInfo["kind"];
-  source: "write" | "edit" | "read" | "link" | "html_block";
-  turnId: string;
-}
+export type { ArtifactRef, FileInfo };
 
 export type PreviewTarget =
   | ({ type: "file" } & FileRef)
