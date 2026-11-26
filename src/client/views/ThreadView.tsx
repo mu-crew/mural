@@ -1,4 +1,13 @@
-import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  Component,
+  type ReactNode,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import type {
   ActionTarget,
   CommentAnchor,
@@ -183,6 +192,23 @@ function ToolDiff({
   );
 }
 
+/** One bad block must never blank the thread: falls back to the raw text. */
+class TurnBoundary extends Component<{ text: string; children: ReactNode }, { failed: boolean }> {
+  override state = { failed: false };
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+  override render() {
+    return this.state.failed ? (
+      <pre data-turn-fallback className="whitespace-pre-wrap text-sm text-zinc-300">
+        {this.props.text}
+      </pre>
+    ) : (
+      this.props.children
+    );
+  }
+}
+
 function TurnCard({
   node,
   tree,
@@ -237,7 +263,11 @@ function TurnCard({
         </button>
         {actions}
       </header>
-      {node.text && <MarkdownBody text={node.text} />}
+      {node.text && (
+        <TurnBoundary text={node.text}>
+          <MarkdownBody text={node.text} />
+        </TurnBoundary>
+      )}
 
       <TurnImages node={node} tree={tree} />
 
@@ -407,6 +437,9 @@ function ThreadBody({
     }),
     [],
   );
+  const remote =
+    binding?.resolution === "remote" ||
+    (binding?.placement && binding.placement.placement !== "local");
   const artifacts = useMemo(() => collectArtifacts(tree), [tree]);
   const openArtifact = (a: ArtifactRef) => {
     const block = resolveHtmlBlock(tree, a.path);
@@ -493,13 +526,18 @@ function ThreadBody({
   );
 
   const openTab = (t: ActiveTab) => {
+    setPreview(null);
     setTab(t);
     setDrawerOpen(true);
     if (t !== "diff") saveDrawerTab(t);
   };
-  const toggleTab = (t: DrawerTab) => (drawerOpen && tab === t ? setDrawerOpen(false) : openTab(t));
+  const closeDrawer = () => {
+    setPreview(null);
+    setDrawerOpen(false);
+  };
+  const toggleTab = (t: DrawerTab) => (drawerOpen && tab === t ? closeDrawer() : openTab(t));
   const toggleDrawer = () =>
-    drawerOpen ? setDrawerOpen(false) : openTab(tab === "diff" ? loadDrawerTab() : tab);
+    drawerOpen ? closeDrawer() : openTab(tab === "diff" ? loadDrawerTab() : tab);
 
   const loadOlder = (nextCount: number) => {
     const el = scroller.current;
@@ -659,7 +697,7 @@ function ThreadBody({
 
   return (
     <TaskLinksContext.Provider value={taskLinks.refs.tokens.size ? taskLinks : null}>
-      <FileLinksContext.Provider value={fileLinks}>
+      <FileLinksContext.Provider value={remote ? null : fileLinks}>
         <section
           data-thread-view
           className="flex h-full min-h-0 w-full flex-col bg-zinc-950 text-zinc-200"

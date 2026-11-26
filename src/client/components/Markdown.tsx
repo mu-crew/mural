@@ -216,7 +216,12 @@ export function MarkdownBody({ text }: { text: string }) {
           a: ({ href, children }) => {
             if (href && /^https?:\/\//i.test(href))
               return <ExternalLink href={href}>{children}</ExternalLink>;
-            const f = href ? parseFileRef(decodeURI(href)) : null;
+            let f: FileRef | null = null;
+            try {
+              f = href ? parseFileRef(decodeURI(href)) : null;
+            } catch {
+              // malformed escape: plain text
+            }
             if (f && files) return <FileLinkButton fileRef={f} text={children} files={files} />;
             return <span>{children}</span>; // unresolvable / unsafe href: plain text, no dead link
           },
