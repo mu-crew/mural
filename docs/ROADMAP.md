@@ -11,6 +11,12 @@
 3. **One global Review Outbox ("Comment Closet")** across all threads, tasks, and artifacts (surfaced as an amber badge in `TopBar` whenever undelivered drafts/failed comments exist):
    - Groups undelivered comments by intended destination, flagging dead/closed/missing agents clearly instead of letting comments die inside a closed session's `localStorage`.
    - Any undelivered group can be **redirected to any live agent** (e.g. orchestrator or replacement worker), **filed as a `mu task note`** (durable even with 0 live agents), **copied as `# Review feedback` Markdown** (clipboard fallback), or (in `v0.4.0`) used to **spawn/fork** a fresh agent seeded with those comments.
+   - **Explicit delivery state machine & failure-mode handling** (`draft | sending | sent | indeterminate | failed` — never mark `sent` unless confirmed):
+     - *Agent gone/closed* (`not_found`): flag destination dead → one-click Redirect / File as task note / Copy.
+     - *Agent busy or blocked on permission* (`undelivered` / gate error): offer Queue-after-turn (`--steer` on pi) or Keep in Outbox.
+     - *Agent ran `--fresh` or switched tasks*: warn that context changed before sending, include frozen quote + source task/turn ref.
+     - *Timed out / `ack: unknown`* (`indeterminate`): **never auto-resend** (prevents duplicate reviews); surface `mu agent check` status and require explicit human retry.
+     - *Remote SSH down / oversized payload*: keep in Outbox; for large batches, offer filing as a `mu task note` and sending a short pointer.
 
 ### Thread rendering layout (v0.3.0)
 The current layout nests tool calls inside work-run cards inside turn cards. It reads as boxes in boxes and is hard to scan. Redesign it:
