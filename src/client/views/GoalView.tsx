@@ -270,6 +270,15 @@ export function GoalBody({
     setPeek({ sessionKey: r.targetSessionKey, turn: r.targetEntryId });
 
   const cone = new Set(data.nodes.map((n) => n.key));
+  const liveOwnerList = Object.entries(data.liveOwners).map(([taskKey, info]) => {
+    const node = data.nodes.find((n) => n.key === taskKey);
+    const liveAgent = agents.find(
+      (a) =>
+        (info.sessionKey && a.sessionKey === info.sessionKey) ||
+        (a.name === info.agent && a.workstream === workstream),
+    );
+    return { taskKey, taskId: node?.id ?? taskKey, info, liveAgent };
+  });
   const context = agents.filter(
     (a) => a.workstream === workstream && !(a.taskKey && cone.has(a.taskKey)),
   );
@@ -347,6 +356,46 @@ export function GoalBody({
             onOpenBundle={(members, name) => setBundle({ name, members: new Set(members) })}
             onToggleExpand={() => setExpanded((x) => !x)}
           />
+          {liveOwnerList.length > 0 && (
+            <section
+              aria-label="Active agents"
+              data-active-agents
+              className="flex flex-wrap items-center gap-2 border-b border-zinc-800 bg-sky-950/20 px-3 py-2 text-xs"
+            >
+              <span className="font-medium text-sky-300">
+                Active agents ({liveOwnerList.length})
+              </span>
+              {liveOwnerList.map(({ taskKey, taskId, info, liveAgent }) => (
+                <button
+                  key={`${taskKey}:${info.agent}`}
+                  type="button"
+                  data-active-agent={info.agent}
+                  title={`${info.receipt.source} · ${info.receipt.durability}`}
+                  onClick={() => {
+                    select(taskKey);
+                    if (info.sessionKey) setPeek({ sessionKey: info.sessionKey });
+                    else openRow(taskKey);
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-sky-500/60 bg-sky-950/60 px-2.5 py-1 text-xs font-medium text-sky-100 hover:bg-sky-900/70"
+                >
+                  <span
+                    aria-hidden="true"
+                    className="h-2 w-2 shrink-0 animate-pulse rounded-full bg-sky-400"
+                  />
+                  <span className="font-mono">
+                    {GLYPH.thread}
+                    {harnessMark(liveAgent?.harness ?? "pi")} {info.agent}
+                  </span>
+                  <span className="text-sky-300/80">→ {taskId}</span>
+                  {liveAgent?.state && (
+                    <span className="rounded bg-sky-500/20 px-1 text-[10px] uppercase text-sky-200">
+                      {liveAgent.state}
+                    </span>
+                  )}
+                </button>
+              ))}
+            </section>
+          )}
           <section aria-label="Goal outline" data-outline className="border-b border-zinc-800">
             <header className="flex items-center gap-2 px-3 py-1 text-[11px] text-zinc-500">
               <span>
@@ -469,9 +518,13 @@ export function GoalBody({
                           <span
                             data-live-owner
                             title={`${owner.receipt.source} · ${owner.receipt.durability}`}
-                            className="text-zinc-500"
+                            className="inline-flex items-center gap-1 rounded-full border border-sky-500/50 bg-sky-950/60 px-2 py-0.5 font-mono text-xs text-sky-200"
                           >
-                            {owner.agent} · live_only
+                            <span
+                              aria-hidden="true"
+                              className="h-1.5 w-1.5 animate-pulse rounded-full bg-sky-400"
+                            />
+                            {owner.agent}
                           </span>
                         )}
                       </button>
