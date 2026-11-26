@@ -73,3 +73,32 @@ export function escapeOverlay(o: {
   if (o.drawerOpen) return o.tab === "diff" ? "diff" : "drawer";
   return null;
 }
+
+/**
+ * `?turn=` on a non-viewed `/tree` branch: a leaf whose path contains `turnId`, or null when
+ * the turn is unknown or already on the viewed path. Prefers the active leaf, else the latest.
+ */
+export function leafForTurn(
+  tree: ConversationTree,
+  turnId: string,
+  viewLeaf: string | null,
+): string | null {
+  if (!tree.nodes[turnId] || pathTo(tree, viewLeaf).some((n) => n.id === turnId)) return null;
+  const ids = Object.keys(tree.nodes);
+  const parents = new Set(ids.map((id) => tree.nodes[id]?.parentId));
+  const leaves = ids.filter(
+    (id) => !parents.has(id) && pathTo(tree, id).some((n) => n.id === turnId),
+  );
+  const active = tree.activeLeafId;
+  return active && leaves.includes(active) ? active : (leaves[leaves.length - 1] ?? null);
+}
+
+/** `/` focuses the thread search and keeps the key from reaching outer (Goal roster) handlers. */
+export function focusSearchOnSlash(
+  e: { preventDefault(): void; stopPropagation(): void },
+  input: { focus(): void } | null,
+) {
+  e.preventDefault();
+  e.stopPropagation();
+  input?.focus();
+}

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type {
   ActionTarget,
   AgentSummary,
+  GoalData,
   NextItem,
   SessionBinding,
   WorkNode,
@@ -45,6 +46,7 @@ type DetailTarget =
       current?: string;
       unblocks?: number;
       turn?: string;
+      branch?: string;
     }
   | {
       kind: "task";
@@ -183,7 +185,12 @@ export function routeToState(r: Route): {
     case "thread":
       return {
         view: "agents",
-        detail: { kind: "thread", sessionKey: r.sessionKey, ...(r.turn ? { turn: r.turn } : {}) },
+        detail: {
+          kind: "thread",
+          sessionKey: r.sessionKey,
+          ...(r.turn ? { turn: r.turn } : {}),
+          ...(r.branch ? { branch: r.branch } : {}),
+        },
       };
     case "goal":
       return {
@@ -213,6 +220,7 @@ export function stateToRoute(
       kind: "thread",
       sessionKey: detail.sessionKey,
       ...(detail.turn ? { turn: detail.turn } : {}),
+      ...(detail.branch ? { branch: detail.branch } : {}),
     };
   if (detail?.kind === "task")
     return { kind: "task", workstream: detail.workstream, id: detail.id };
@@ -225,6 +233,15 @@ export function stateToRoute(
     };
   if (view === "graph") return workstream ? { kind: "graph", workstream } : { kind: "graph" };
   return view === "goal" ? { kind: "next" } : { kind: view };
+}
+
+/** `u` returns to the pinned Goal from anywhere except the Goal board itself. */
+export function canReturnToGoal(
+  goal: GoalPin | null,
+  view: View,
+  detail: DetailTarget | null,
+): boolean {
+  return !!goal && !(view === "goal" && !detail);
 }
 
 const GOAL_KEY = "mural.goal";
@@ -254,6 +271,16 @@ export function App() {
   const [goal, setGoal] = useState<GoalPin | null>(() => initial.goal ?? loadGoal());
   const route = formatRoute(stateToRoute(view, activeWorkstream, detail, goal));
   const goalPicks = useJson<GoalPick[]>("/api/goals");
+  // Feeds the persistent FocusBar (status + progress) while outside the Goal board.
+  const goalRes = useJson<GoalData>(
+    goal
+      ? `/api/goals/${encodeURIComponent(goal.workstream)}/${encodeURIComponent(goal.id)}`
+      : null,
+  );
+  const goalData =
+    goal && goalRes.state === "ok" && goalRes.data.goalKey === `${goal.workstream}/${goal.id}`
+      ? goalRes.data
+      : undefined;
   const candidates = goalPicks.state === "ok" ? goalPicks.data : [];
   useEffect(() => {
     if (goal) saveGoal(goal);
@@ -309,7 +336,7 @@ export function App() {
     (
       sessionKey: string,
       given?: SessionBinding,
-      extra?: { workstream?: string; current?: string; turn?: string },
+      extra?: { workstream?: string; current?: string; turn?: string; branch?: string },
     ) => {
       const agent = findAgent(sessionKey);
       const target = agent ? actionTargetForAgent(agent) : undefined;
@@ -328,6 +355,7 @@ export function App() {
           : {}),
         ...(extra?.current || parsed ? { current: extra?.current ?? (parsed?.id as string) } : {}),
         ...(extra?.turn ? { turn: extra.turn } : {}),
+        ...(extra?.branch ? { branch: extra.branch } : {}),
       });
     },
     [findAgent],
@@ -349,6 +377,7 @@ export function App() {
       if (st.detail?.kind === "thread")
         openSession(st.detail.sessionKey, undefined, {
           ...(st.detail.turn ? { turn: st.detail.turn } : {}),
+          ...(st.detail.branch ? { branch: st.detail.branch } : {}),
         });
       else setDetail(st.detail);
       bump((n) => n + 1);
@@ -475,12 +504,12 @@ export function App() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "u" || e.metaKey || e.ctrlKey || e.altKey || isTypingTarget(e.target)) return;
-      if (palette || help || !goal || view === "goal") return;
+      if (palette || help || !canReturnToGoal(goal, view, detail)) return;
       returnToGoal();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [palette, help, goal, view, returnToGoal]);
+  }, [palette, help, goal, view, detail, returnToGoal]);
 
   const onOpenGraph = useCallback(
     (ws: string, focus?: string) => {
@@ -568,6 +597,7 @@ export function App() {
         <FocusBar
           workstream={goal.workstream}
           id={goal.id}
+          data={goalData}
           candidates={candidates}
           onPick={openGoal}
           onReturn={returnToGoal}
@@ -596,6 +626,7 @@ export function App() {
             onOpenGraph={onOpenGraph}
             onOpenSession={openSession}
             turn={detail.turn}
+            {...(detail.branch ? { initialLeafId: detail.branch } : {})}
             onTurnChange={(turn) => setDetail((d) => (d?.kind === "thread" ? { ...d, turn } : d))}
             onBack={() => (canBack(nav.current) ? goBack() : setDetail(null))}
           />

@@ -56,7 +56,15 @@ import {
 import { useComments } from "../lib/comments";
 import { buildDagContext, buildTaskRefMap, splitKey } from "../lib/dag-context";
 import { isTypingTarget } from "../lib/nav";
-import { defaultLeaf, escapeOverlay, imageSrc, pathTo, turnMatches } from "../lib/thread";
+import {
+  defaultLeaf,
+  escapeOverlay,
+  focusSearchOnSlash,
+  imageSrc,
+  leafForTurn,
+  pathTo,
+  turnMatches,
+} from "../lib/thread";
 import type { ThreadActionContext } from "../lib/thread-actions";
 import { useJson } from "../lib/useJson";
 import {
@@ -525,11 +533,22 @@ function ThreadBody({
     setUnseen(0);
   }, [sessionKey, picked, tree.capability]);
 
+  // `?turn=` on another `/tree` branch: switch to a leaf that contains it, then jump.
+  const [branchSwitch, setBranchSwitch] = useState(0);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: only when the requested turn changes
+  useEffect(() => {
+    const leaf = turn ? leafForTurn(tree, turn, viewLeaf) : null;
+    if (leaf) {
+      setPicked(leaf);
+      setBranchSwitch((n) => n + 1);
+    }
+  }, [sessionKey, turn]);
+
   // Scroll to `?turn=` (after the land-at-latest effect above, so it wins on mount).
   // biome-ignore lint/correctness/useExhaustiveDependencies: jump when the requested turn changes
   useEffect(() => {
     if (turn) jumpToTurn(turn);
-  }, [sessionKey, turn]);
+  }, [sessionKey, turn, branchSwitch]);
 
   const worktreeTarget = target?.kind === "mu" ? target : undefined;
   const pill = useWorktreeSummary(
@@ -621,8 +640,7 @@ function ThreadBody({
         else if (which === "drawer") setDrawerOpen(false);
         if (which && which !== "menu") e.stopImmediatePropagation();
       } else if (e.key === "/") {
-        e.preventDefault();
-        search.current?.focus();
+        focusSearchOnSlash(e, search.current);
       } else if (e.key === "G") {
         e.preventDefault();
         scrollToBottom("smooth");

@@ -1,11 +1,13 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
+import { FocusBar } from "../src/client/components/FocusBar";
 import {
   buildOutline,
   buildStrip,
   GUTTER_LANES,
   pageRows,
   reduceBlocks,
+  rosterBucket,
   rosterRows,
   waveSummary,
 } from "../src/client/lib/goal-layout";
@@ -266,5 +268,50 @@ describe("goal route", () => {
   it("round-trips #/goal/<ws>/<id>", () => {
     const r = { kind: "goal" as const, workstream: "crew-ladder", id: "vocab" };
     expect(parseRoute(`#${formatRoute(r)}`)).toEqual(r);
+  });
+});
+
+describe("roster buckets: finished but unjudged", () => {
+  const call = (o: Partial<GoalWave["calls"][number]>) => ({
+    callId: "c",
+    taskKey: "ws/t",
+    state: "done",
+    ...o,
+  });
+  it("never shows UNVERIFIED or verdict-less done as Pending", () => {
+    expect(rosterBucket(call({ verdict: "UNVERIFIED" }))).toBe("unverified");
+    expect(rosterBucket(call({}))).toBe("unverified");
+    expect(rosterBucket(call({ state: "running" }))).toBe("pending");
+    expect(rosterBucket(call({ verdict: "CONFIRMED" }))).toBe("confirmed");
+  });
+  it("is its own filterable bucket", () => {
+    const wave = {
+      id: "w",
+      workstream: "ws",
+      wave: "1",
+      calls: [call({ callId: "a", verdict: "UNVERIFIED" }), call({ callId: "b", state: "queued" })],
+    } as unknown as GoalWave;
+    expect(
+      rosterRows([wave], [], { buckets: new Set(["pending"]) }).map((r) => r.call.callId),
+    ).toEqual(["b"]);
+    expect(waveSummary(wave).tally).toMatchObject({ pending: 1, unverified: 1 });
+  });
+});
+
+describe("FocusBar outside the Goal board", () => {
+  it("shows status and closed/total progress when given data", () => {
+    const d = goalData("ws", "g", [task("ws", "g"), task("ws", "a", "CLOSED")], []);
+    const html = renderToStaticMarkup(
+      <FocusBar
+        workstream="ws"
+        id="g"
+        data={d}
+        candidates={[]}
+        onPick={() => {}}
+        onReturn={() => {}}
+      />,
+    );
+    expect(html).toContain("data-goal-status");
+    expect(html).toContain("1/2 closed");
   });
 });

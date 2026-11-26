@@ -1,6 +1,6 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it } from "vitest";
-import { enrichThread, routeToState, stateToRoute } from "../src/client/App";
+import { canReturnToGoal, enrichThread, routeToState, stateToRoute } from "../src/client/App";
 import { PromptRail, promptMarkers, stepPrompt } from "../src/client/components/PromptRail";
 import { TopBar } from "../src/client/components/TopBar";
 import {
@@ -262,5 +262,22 @@ describe("PromptRail", () => {
     expect(html).toContain("⎇ 2");
     expect(html).toContain('aria-current="true"');
     expect(html).toContain("second");
+  });
+});
+
+describe("thread branch + goal return", () => {
+  it("round-trips ?branch= through route state", () => {
+    const r = parseRoute("#/thread/pi%3Aa?turn=t1&branch=leaf2");
+    const st = routeToState(r);
+    expect(st.detail).toMatchObject({ kind: "thread", turn: "t1", branch: "leaf2" });
+    expect(stateToRoute(st.view, st.workstream, st.detail)).toEqual(r);
+  });
+  it("`u` returns to the pinned Goal from a drilled-in thread/task, not from the board", () => {
+    const goal = { workstream: "ws", id: "g" };
+    const thread = { kind: "thread" as const, sessionKey: "pi:a" };
+    expect(canReturnToGoal(goal, "goal", null)).toBe(false);
+    expect(canReturnToGoal(goal, "goal", thread)).toBe(true);
+    expect(canReturnToGoal(goal, "agents", null)).toBe(true);
+    expect(canReturnToGoal(null, "agents", null)).toBe(false);
   });
 });
