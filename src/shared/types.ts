@@ -218,6 +218,8 @@ export interface TurnNode {
   headings: string[];
   toolCalls: ToolCall[];
   settledDelegate?: { callId: string; taskKey?: string; verdict?: string; summary: string };
+  /** Why an assistant turn ended; lets the UI keep `error`/`aborted` prominent. */
+  stopReason?: "stop" | "toolUse" | "error" | "aborted" | "length";
   timestamp: string;
 }
 
@@ -270,7 +272,18 @@ export type CommentAnchor =
       title?: string;
       src?: string;
     }
-  | { type: "turn"; turnId: string };
+  | { type: "turn"; turnId: string }
+  | {
+      type: "worktree";
+      workstream: string;
+      agent: string;
+      path: string;
+      side: "old" | "new";
+      lines: { start: number; end: number };
+      hunk?: { header: string };
+      base: "HEAD";
+      diffGeneratedAt: string;
+    };
 
 export interface InlineComment {
   id: string;

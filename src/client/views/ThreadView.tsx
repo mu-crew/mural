@@ -1,22 +1,48 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type {
   ActionTarget,
   CommentAnchor,
   ConversationTree,
+  RunningTool,
   SessionBinding,
+  ToolCallDiff,
   TurnNode,
+  WorkGraph,
 } from "../../shared/types";
 import { AnsiText } from "../components/AnsiText";
 import { BranchSwitcher } from "../components/BranchSwitcher";
-import { BreadcrumbBar, type Crumbs } from "../components/Breadcrumb";
+import { BreadcrumbBar, type Crumbs, DagContextStrip } from "../components/Breadcrumb";
 import { CommentBox, Composer } from "../components/Composer";
 import { DiffViewer } from "../components/DiffViewer";
 import { HtmlArtifactFrame } from "../components/HtmlArtifactFrame";
-import { CodeBlock, MarkdownBody } from "../components/Markdown";
+import { CodeBlock, MarkdownBody, type TaskLinks, TaskLinksContext } from "../components/Markdown";
+import {
+  type ActiveTab,
+  type DrawerTab,
+  loadDrawerTab,
+  saveDrawerTab,
+  ThreadActionsMenu,
+  ThreadDrawer,
+} from "../components/ThreadDrawer";
+import { RunningToolPill, WorkRunCard } from "../components/WorkRunCard";
+import { useWorktreeSummary, WorktreeDiffPanel } from "../components/WorktreeDiffPanel";
+import { useLiveSession } from "../hooks/useLiveSession";
 import { useComments } from "../lib/comments";
+import { buildDagContext, buildTaskRefMap, splitKey } from "../lib/dag-context";
 import { isTypingTarget } from "../lib/nav";
 import { defaultLeaf, imageSrc, pathTo, turnMatches } from "../lib/thread";
+import type { ThreadActionContext } from "../lib/thread-actions";
 import { useJson } from "../lib/useJson";
+import {
+  buildOutline,
+  groupTurns,
+  hoistedDiffs,
+  type OutlineEntry,
+  type Prominence,
+  type ThreadAnchor,
+  type ThreadItem,
+  type WorkRun,
+} from "../lib/work-runs";
 
 interface PendingComment {
   anchor: CommentAnchor;
@@ -35,8 +61,8 @@ export interface ThreadViewProps {
   blocked?: boolean;
   crumbs?: Crumbs | undefined;
   onOpenTask?: (taskKey: string) => void;
-  onOpenGraph?: (workstream: string) => void;
-  onOpenSession?: (sessionKey: string) => void;
+  onOpenGraph?: (workstream: string, focus?: string) => void;
+  onOpenSession?: (sessionKey: string, binding?: SessionBinding) => void;
   onBack?: () => void;
   initialQuery?: string;
   initialLeafId?: string;
@@ -50,55 +76,11 @@ const ROLE_TONE: Record<TurnNode["role"], string> = {
   summary: "border-purple-400/40 bg-purple-500/5",
 };
 
-function TurnCard({
-  node,
-  tree,
-  pending,
-  startComment,
-  saveComment,
-  cancelComment,
-}: {
-  node: TurnNode;
-  tree: ConversationTree;
-  pending: PendingComment | null;
-  startComment: (p: PendingComment) => void;
-  saveComment: (body: string, kind: Parameters<ReturnType<typeof useComments>["add"]>[3]) => void;
-  cancelComment: () => void;
-}) {
-  const turnAnchor: PendingComment = {
-    anchor: { type: "turn", turnId: node.id },
-    quote: node.text.split("\n").slice(0, 20).join("\n"),
-    label: `Comment on ${node.role} turn`,
-  };
-  const mine = pending?.anchor.turnId === node.id ? pending : null;
-  const title =
-    node.kind === "compaction"
-      ? "Compaction summary"
-      : node.kind === "branch_summary"
-        ? "Branch summary"
-        : node.role;
-  return (
-    <article
-      data-turn={node.id}
-      data-role={node.role}
-      data-retracted={node.retracted ? "true" : undefined}
-      className={`rounded border p-3 ${ROLE_TONE[node.role]} ${node.retracted ? "opacity-40" : ""}`}
-    >
-      <header className="mb-1 flex items-center gap-2 text-[11px] uppercase tracking-wide text-zinc-500">
-        <span>{title}</span>
-        {node.retracted && <span>retracted</span>}
-        <time className="normal-case">{node.timestamp}</time>
-        <button
-          type="button"
-          data-action="comment-turn"
-          onClick={() => startComment(turnAnchor)}
-          className="ml-auto normal-case text-blue-300 hover:underline"
-        >
-          Comment
-        </button>
-      </header>
-      {node.text && <MarkdownBody text={node.text} />}
+type StartComment = (p: PendingComment) => void;
 
+function TurnImages({ node, tree }: { node: TurnNode; tree: ConversationTree }) {
+  return (
+    <>
       {node.images?.map((img, i) => {
         const src = imageSrc(img, tree.sessionKey, node.id, i);
         return src ? (
@@ -114,7 +96,13 @@ function TurnCard({
           />
         ) : null;
       })}
+    </>
+  );
+}
 
+function TurnHtml({ node, startComment }: { node: TurnNode; startComment: StartComment }) {
+  return (
+    <>
       {node.htmlArtifacts?.map((a, i) => (
         // biome-ignore lint/suspicious/noArrayIndexKey: stable positional index
         <div className="my-2" key={`${a.title ?? ""}-${i}`}>
@@ -137,6 +125,104 @@ function TurnCard({
           />
         </div>
       ))}
+    </>
+  );
+}
+
+/** One tool-call diff; comment anchors always use the in-situ `{turnId, toolCallIndex}`. */
+function ToolDiff({
+  turnId,
+  toolCallIndex,
+  diff,
+  startComment,
+}: {
+  turnId: string;
+  toolCallIndex: number;
+  diff: ToolCallDiff;
+  startComment: StartComment;
+}) {
+  return (
+    <DiffViewer
+      path={diff.path}
+      hunks={diff.hunks}
+      language={diff.language}
+      onComment={(r) =>
+        startComment({
+          anchor: {
+            type: "diff",
+            turnId,
+            toolCallIndex,
+            path: r.path,
+            side: r.side,
+            lines: r.lines,
+            ...(r.hunk ? { hunk: r.hunk } : {}),
+          },
+          quote: r.quote,
+          label: `Comment on ${r.path}:${r.lines.start}`,
+        })
+      }
+    />
+  );
+}
+
+function TurnCard({
+  node,
+  tree,
+  pending,
+  startComment,
+  saveComment,
+  cancelComment,
+  prominence,
+  actions,
+}: {
+  node: TurnNode;
+  prominence?: Prominence;
+  actions?: React.ReactNode;
+  tree: ConversationTree;
+  pending: PendingComment | null;
+  startComment: (p: PendingComment) => void;
+  saveComment: (body: string, kind: Parameters<ReturnType<typeof useComments>["add"]>[3]) => void;
+  cancelComment: () => void;
+}) {
+  const turnAnchor: PendingComment = {
+    anchor: { type: "turn", turnId: node.id },
+    quote: node.text.split("\n").slice(0, 20).join("\n"),
+    label: `Comment on ${node.role} turn`,
+  };
+  const mine =
+    pending && "turnId" in pending.anchor && pending.anchor.turnId === node.id ? pending : null;
+  const title =
+    node.kind === "compaction"
+      ? "Compaction summary"
+      : node.kind === "branch_summary"
+        ? "Branch summary"
+        : node.role;
+  return (
+    <article
+      data-turn={node.id}
+      data-role={node.role}
+      data-retracted={node.retracted ? "true" : undefined}
+      className={`rounded border p-3 ${prominence === "error" ? "border-red-500/60 bg-red-500/5" : ROLE_TONE[node.role]} ${node.retracted ? "opacity-40" : ""}`}
+    >
+      <header className="mb-1 flex items-center gap-2 text-[11px] uppercase tracking-wide text-zinc-500">
+        <span>{title}</span>
+        {node.retracted && <span>retracted</span>}
+        <time className="normal-case">{node.timestamp}</time>
+        <button
+          type="button"
+          data-action="comment-turn"
+          onClick={() => startComment(turnAnchor)}
+          className="ml-auto normal-case text-blue-300 hover:underline"
+        >
+          Comment
+        </button>
+        {actions}
+      </header>
+      {node.text && <MarkdownBody text={node.text} />}
+
+      <TurnImages node={node} tree={tree} />
+
+      <TurnHtml node={node} startComment={startComment} />
 
       {node.toolCalls.map((tc, ti) => (
         <details
@@ -154,27 +240,13 @@ function TurnCard({
           </summary>
           <div className="space-y-2 p-2">
             {tc.diffs?.map((d, di) => (
-              <DiffViewer
+              <ToolDiff
                 // biome-ignore lint/suspicious/noArrayIndexKey: stable positional index
                 key={`${d.path}-${di}`}
-                path={d.path}
-                hunks={d.hunks}
-                language={d.language}
-                onComment={(r) =>
-                  startComment({
-                    anchor: {
-                      type: "diff",
-                      turnId: node.id,
-                      toolCallIndex: ti,
-                      path: r.path,
-                      side: r.side,
-                      lines: r.lines,
-                      ...(r.hunk ? { hunk: r.hunk } : {}),
-                    },
-                    quote: r.quote,
-                    label: `Comment on ${r.path}:${r.lines.start}`,
-                  })
-                }
+                turnId={node.id}
+                toolCallIndex={ti}
+                diff={d}
+                startComment={startComment}
               />
             ))}
             {tc.input && !tc.diffs?.length && <CodeBlock code={tc.input} lang="json" />}
@@ -197,25 +269,45 @@ function TurnCard({
   );
 }
 
-/** Pure presentational body, usable with a preloaded tree. */
+/** Live-aware wrapper: preloaded/fetched tree, replaced by `GET /api/sessions/:key/events` updates. */
 export function ThreadView(props: ThreadViewProps) {
+  const live = useLiveSession(props.sessionKey);
   const fetched = useJson<ConversationTree>(
     props.tree ? null : `/api/sessions/${encodeURIComponent(props.sessionKey)}`,
   );
-  if (props.tree) return <ThreadBody {...props} tree={props.tree} />;
-  if (fetched.state === "loading")
-    return <p className="p-4 text-sm text-zinc-500">Loading thread…</p>;
+  const tree = live.tree ?? props.tree ?? (fetched.state === "ok" ? fetched.data : null);
+  if (tree)
+    return (
+      <ThreadBody
+        {...props}
+        tree={tree}
+        runningTool={live.runningTool}
+        receivedAt={live.receivedAt}
+      />
+    );
   if (fetched.state === "error")
     return (
       <p role="alert" className="p-4 text-sm text-red-400">
         Could not load thread: {fetched.message}
       </p>
     );
-  return <ThreadBody {...props} tree={fetched.data} />;
+  return <p className="p-4 text-sm text-zinc-500">Loading thread…</p>;
 }
 
-const DEFAULT_VISIBLE_TURNS = 12;
+const DEFAULT_VISIBLE_ITEMS = 12;
 const LOAD_MORE_STEP = 20;
+const STICK_PX = 64;
+const LIVE_TAIL_TURNS = 3;
+
+function useNow(active: boolean): number {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!active) return;
+    const t = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, [active]);
+  return now;
+}
 
 function ThreadBody({
   tree,
@@ -225,6 +317,8 @@ function ThreadBody({
   jumpTarget,
   blocked,
   crumbs,
+  runningTool,
+  receivedAt = 0,
   onOpenTask,
   onOpenGraph,
   onOpenSession,
@@ -232,28 +326,111 @@ function ThreadBody({
   initialQuery = "",
   initialLeafId,
   initialBranchOpen,
-}: ThreadViewProps & { tree: ConversationTree }) {
-  const [viewLeaf, setViewLeaf] = useState<string | null>(initialLeafId ?? defaultLeaf(tree));
+}: ThreadViewProps & {
+  tree: ConversationTree;
+  runningTool?: RunningTool | undefined;
+  receivedAt?: number;
+}) {
+  // `picked` is an explicit branch choice; otherwise the view follows the live head.
+  const [picked, setPicked] = useState<string | null>(initialLeafId ?? null);
   const [query, setQuery] = useState(initialQuery);
   const [pending, setPending] = useState<PendingComment | null>(null);
   const [showRetracted, setShowRetracted] = useState(false);
-  const [visibleCount, setVisibleCount] = useState(DEFAULT_VISIBLE_TURNS);
+  const [visibleCount, setVisibleCount] = useState(DEFAULT_VISIBLE_ITEMS);
   const [atBottom, setAtBottom] = useState(true);
+  const [unseen, setUnseen] = useState(0);
+  const [toggled, setToggled] = useState<Record<string, boolean>>({});
+  const [allRuns, setAllRuns] = useState<boolean | null>(null);
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [tab, setTab] = useState<ActiveTab>(loadDrawerTab);
   const search = useRef<HTMLInputElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
-  const { comments, add, remove, markSent } = useComments(sessionKey, viewLeaf ?? undefined);
+  const stuck = useRef(true);
+  const prevCount = useRef(0);
 
+  const viewLeaf = picked ?? defaultLeaf(tree);
+  const { comments, add, remove, markSent } = useComments(sessionKey, viewLeaf ?? undefined);
+  const taskKey = binding?.taskKey ?? null;
+  const parsedTask = splitKey(taskKey);
+  const workstream = parsedTask?.workstream ?? crumbs?.workstream ?? null;
+
+  const graphRes = useJson<WorkGraph>(
+    parsedTask ? `/api/graphs/${encodeURIComponent(parsedTask.workstream)}` : null,
+  );
+  const graph = graphRes.state === "ok" ? graphRes.data : undefined;
+  const dag = useMemo(() => buildDagContext(graph, binding), [graph, binding]);
+  const taskLinks = useMemo<TaskLinks>(
+    () => ({
+      refs: buildTaskRefMap(graph),
+      onOpen: (key, newPage) => {
+        const node = graph?.nodes.find((n) => n.key === key);
+        const b = node?.sessionBindings.find((x) => x.active) ?? node?.sessionBindings[0];
+        if (b && !newPage) onOpenSession?.(b.sessionKey, b);
+        else onOpenTask?.(key);
+      },
+    }),
+    [graph, onOpenSession, onOpenTask],
+  );
+
+  // New session: reset per-session view state.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: reset only when the session changes
   useEffect(() => {
-    setViewLeaf(initialLeafId ?? defaultLeaf(tree));
-    setVisibleCount(DEFAULT_VISIBLE_TURNS);
-  }, [tree, initialLeafId]);
+    setPicked(initialLeafId ?? null);
+    setVisibleCount(DEFAULT_VISIBLE_ITEMS);
+    setToggled({});
+    setAllRuns(null);
+    setUnseen(0);
+    prevCount.current = 0;
+  }, [sessionKey]);
 
   const scrollToBottom = (behavior: ScrollBehavior = "auto") => {
     const el = scroller.current;
     if (!el) return;
     el.scrollTo({ top: el.scrollHeight, behavior });
+    stuck.current = true;
     setAtBottom(true);
+    setUnseen(0);
   };
+
+  const historical = viewLeaf !== defaultLeaf(tree) && viewLeaf !== null;
+  const path = useMemo(() => pathTo(tree, viewLeaf), [tree, viewLeaf]);
+  const visible = useMemo(
+    () => path.filter((n) => (showRetracted || !n.retracted) && turnMatches(n, query)),
+    [path, showRetracted, query],
+  );
+  const searching = query.trim() !== "";
+  const isLive = !historical && (!!runningTool || binding?.active === true);
+  const now = useNow(isLive && !!runningTool);
+  const pendingTurn = pending && "turnId" in pending.anchor ? pending.anchor.turnId : null;
+  const items = useMemo(
+    () =>
+      groupTurns(
+        visible,
+        { sessionKey, branchHeadId: viewLeaf, workstream, taskKey },
+        {
+          live: isLive,
+          nowMs: now,
+          ...(pendingTurn ? { pinned: new Set([pendingTurn]) } : {}),
+        },
+      ),
+    [visible, sessionKey, viewLeaf, workstream, taskKey, isLive, now, pendingTurn],
+  );
+  const outline = useMemo(() => buildOutline(items), [items]);
+  const hiddenCount = searching ? 0 : Math.max(0, items.length - visibleCount);
+  const rendered = hiddenCount > 0 ? items.slice(-visibleCount) : items;
+  const retractedCount = path.filter((n) => n.retracted).length;
+
+  const isExpanded = (run: WorkRun) => toggled[run.id] ?? allRuns ?? (searching || run.live);
+
+  // Auto-stick: `stuck` reflects the viewport *before* this update was applied.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: run on every tree update
+  useLayoutEffect(() => {
+    const el = scroller.current;
+    const appended = items.length - prevCount.current;
+    if (el && stuck.current) el.scrollTop = el.scrollHeight;
+    else if (prevCount.current > 0 && appended > 0) setUnseen((u) => u + appended);
+    prevCount.current = items.length;
+  }, [tree, items.length, runningTool]);
 
   // Land at the latest turn when opening a session or switching branch.
   // biome-ignore lint/correctness/useExhaustiveDependencies: scroll on session/branch change
@@ -261,38 +438,25 @@ function ThreadBody({
     const el = scroller.current;
     if (!el) return;
     el.scrollTop = el.scrollHeight;
+    stuck.current = true;
     setAtBottom(true);
-  }, [sessionKey, viewLeaf, tree.capability]);
+    setUnseen(0);
+  }, [sessionKey, picked, tree.capability]);
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (isTypingTarget(e.target) || e.metaKey || e.ctrlKey || e.altKey) return;
-      if (e.key === "/") {
-        e.preventDefault();
-        search.current?.focus();
-      } else if (e.key === "G") {
-        e.preventDefault();
-        const el = scroller.current;
-        if (el) {
-          el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
-          setAtBottom(true);
-        }
-      } else if (e.key === "g") {
-        e.preventDefault();
-        scroller.current?.scrollTo({ top: 0, behavior: "smooth" });
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, []);
+  const worktreeTarget = target?.kind === "mu" ? target : undefined;
+  const pill = useWorktreeSummary(
+    worktreeTarget && { workstream: worktreeTarget.workstream, agent: worktreeTarget.agent },
+    `${Object.keys(tree.nodes).length}:${runningTool?.name ?? ""}`,
+  );
 
-  const historical = viewLeaf !== defaultLeaf(tree) && viewLeaf !== null;
-  const path = useMemo(() => pathTo(tree, viewLeaf), [tree, viewLeaf]);
-  const visible = path.filter((n) => (showRetracted || !n.retracted) && turnMatches(n, query));
-  const hiddenCount = query.trim() ? 0 : Math.max(0, visible.length - visibleCount);
-  const rendered = hiddenCount > 0 ? visible.slice(-visibleCount) : visible;
-  const retractedCount = path.filter((n) => n.retracted).length;
-  const taskKey = binding?.taskKey ?? undefined;
+  const openTab = (t: ActiveTab) => {
+    setTab(t);
+    setDrawerOpen(true);
+    if (t !== "diff") saveDrawerTab(t);
+  };
+  const toggleTab = (t: DrawerTab) => (drawerOpen && tab === t ? setDrawerOpen(false) : openTab(t));
+  const toggleDrawer = () =>
+    drawerOpen ? setDrawerOpen(false) : openTab(tab === "diff" ? loadDrawerTab() : tab);
 
   const loadOlder = (nextCount: number) => {
     const el = scroller.current;
@@ -305,178 +469,385 @@ function ThreadBody({
     });
   };
 
-  return (
-    <section
-      data-thread-view
-      className="flex h-full min-h-0 w-full flex-col bg-zinc-950 text-zinc-200"
-    >
-      <BreadcrumbBar
-        crumbs={crumbs}
-        placement={binding?.placement}
-        onOpenTask={onOpenTask}
-        onOpenGraph={onOpenGraph}
-      >
-        {onBack && (
-          <button
-            type="button"
-            onClick={onBack}
-            className="rounded border border-zinc-700 px-1.5 py-0.5 text-xs text-zinc-300 hover:bg-zinc-800"
-          >
-            ← Back
-          </button>
-        )}
-        <BranchSwitcher
-          tree={tree}
-          viewLeafId={viewLeaf}
-          onSelect={setViewLeaf}
-          {...(initialBranchOpen ? { defaultOpen: true } : {})}
-        />
-        <label className="flex items-center gap-1">
-          <span className="sr-only">Search thread</span>
-          <input
-            ref={search}
-            type="search"
-            aria-label="Search thread"
-            placeholder="/ search"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Escape") {
-                setQuery("");
-                e.currentTarget.blur();
-              }
-            }}
-            className="w-40 rounded border border-zinc-700 bg-zinc-950 px-2 py-0.5 text-xs"
-          />
-        </label>
-        {query && (
-          <span data-search-count>
-            {visible.length}/{path.length}
-          </span>
-        )}
-      </BreadcrumbBar>
+  const jumpTo = (e: OutlineEntry) => {
+    const id = e.id.split("#")[0] as string;
+    const go = () => {
+      const el = scroller.current?.querySelector<HTMLElement>(`[data-item-id="${CSS.escape(id)}"]`);
+      el?.scrollIntoView({ block: "start" });
+      el?.classList.add("ring-2", "ring-blue-400/60");
+      setTimeout(() => el?.classList.remove("ring-2", "ring-blue-400/60"), 1200);
+    };
+    if (searching || items.slice(-visibleCount).some((i) => i.id === id)) go();
+    else {
+      setVisibleCount(items.length);
+      requestAnimationFrame(go);
+    }
+  };
 
-      {tree.degraded?.map((d) => (
-        <div
-          key={d}
-          role="note"
-          data-banner="degraded"
-          className="border-b border-yellow-500/30 bg-yellow-500/10 px-3 py-1 text-xs text-yellow-300"
+  const diffAvailable = !!pill && pill.files > 0;
+  // Re-registered each render so the handler sees current state. Child effects run before
+  // App's, so Esc closes the drawer before App would close the thread.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (isTypingTarget(e.target) || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.key === "Escape" && drawerOpen) {
+        e.stopImmediatePropagation();
+        if (tab === "diff") setTab(loadDrawerTab());
+        else setDrawerOpen(false);
+      } else if (e.key === "/") {
+        e.preventDefault();
+        search.current?.focus();
+      } else if (e.key === "G") {
+        e.preventDefault();
+        scrollToBottom("smooth");
+      } else if (e.key === "g") {
+        e.preventDefault();
+        scroller.current?.scrollTo({ top: 0, behavior: "smooth" });
+      } else if (e.key === "\\") {
+        e.preventDefault();
+        toggleDrawer();
+      } else if (e.key === "1") toggleTab("outline");
+      else if (e.key === "2" && taskKey) toggleTab("task");
+      else if (e.key === "3" && taskKey) toggleTab("lineage");
+      else if (e.key === "d" && diffAvailable) openTab("diff");
+      else if (e.key === "O") {
+        const runs = items.filter((i): i is WorkRun => i.kind === "work_run");
+        const anyOpen = runs.some(isExpanded);
+        setToggled({});
+        setAllRuns(!anyOpen);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  });
+
+  const actionContext = (a: ThreadAnchor, item: ThreadActionContext["item"]) => (
+    <ThreadActionsMenu
+      context={{ ...a, item, capability: tree.capability, harness: tree.harness }}
+    />
+  );
+  const threadAnchor: ThreadAnchor = {
+    sessionKey,
+    turnId: viewLeaf ?? "",
+    branchHeadId: viewLeaf,
+    workstream,
+    taskKey,
+  };
+
+  const saveComment = (body: string, kind: Parameters<typeof add>[3]) => {
+    if (pending) add(pending.anchor, pending.quote, body, kind);
+    setPending(null);
+  };
+  const turnCard = (n: TurnNode, anchor: ThreadAnchor, prominence?: Prominence) => (
+    <TurnCard
+      key={n.id}
+      node={n}
+      tree={tree}
+      pending={pending}
+      startComment={setPending}
+      cancelComment={() => setPending(null)}
+      saveComment={saveComment}
+      {...(prominence ? { prominence } : {})}
+      actions={actionContext({ ...anchor, turnId: n.id }, { kind: "turn", id: n.id })}
+    />
+  );
+
+  const renderRun = (run: WorkRun) => {
+    const expanded = isExpanded(run);
+    const tail = run.live && toggled[run.id] === undefined && allRuns === null && !searching;
+    const shown = tail ? run.turns.slice(-LIVE_TAIL_TURNS) : run.turns;
+    const prominent = (
+      <>
+        {run.turns.map((t) => (
+          <div key={t.id}>
+            <TurnImages node={t} tree={tree} />
+            <TurnHtml node={t} startComment={setPending} />
+          </div>
+        ))}
+        {hoistedDiffs(run).map((h) => (
+          <ToolDiff
+            key={`${h.turnId}-${h.diff.path}`}
+            turnId={h.turnId}
+            toolCallIndex={h.toolCallIndex}
+            diff={h.diff}
+            startComment={setPending}
+          />
+        ))}
+        {run.turns.flatMap((t) =>
+          t.settledDelegate
+            ? [
+                <p
+                  key={`${t.id}-delegate`}
+                  data-settled-delegate
+                  className="rounded bg-zinc-800 px-2 py-1 text-xs text-zinc-300"
+                >
+                  delegate {t.settledDelegate.verdict ?? "settled"}: {t.settledDelegate.summary}
+                </p>,
+              ]
+            : [],
+        )}
+      </>
+    );
+    return (
+      <WorkRunCard
+        run={run}
+        expanded={expanded}
+        runningTool={runningTool}
+        hidden={run.turns.length - shown.length}
+        onToggle={() => setToggled((m) => ({ ...m, [run.id]: !expanded }))}
+        actions={actionContext(run.anchor, { kind: "work_run", id: run.id })}
+        prominent={prominent}
+      >
+        {shown.map((t) => turnCard(t, run.anchor))}
+      </WorkRunCard>
+    );
+  };
+
+  const renderItem = (it: ThreadItem) => {
+    if (it.kind === "work_run") return renderRun(it);
+    if (it.prominence === "meta" && !it.turn.text.trim() && it.turn.toolCalls.length === 0)
+      return null;
+    return turnCard(it.turn, it.anchor, it.prominence);
+  };
+
+  return (
+    <TaskLinksContext.Provider value={taskLinks.refs.tokens.size ? taskLinks : null}>
+      <section
+        data-thread-view
+        className="flex h-full min-h-0 w-full flex-col bg-zinc-950 text-zinc-200"
+      >
+        <BreadcrumbBar
+          crumbs={crumbs}
+          placement={binding?.placement}
+          onOpenTask={onOpenTask}
+          onOpenGraph={onOpenGraph}
         >
-          {d}
-        </div>
-      ))}
-      {tree.forkedFrom && (
-        <div data-forked-from className="border-b border-zinc-700 px-3 py-1 text-xs text-zinc-400">
-          Forked from{" "}
-          {tree.forkedFrom.sessionKey ? (
+          {onBack && (
             <button
               type="button"
-              className="text-blue-300 underline"
-              onClick={() => onOpenSession?.(tree.forkedFrom?.sessionKey as string)}
+              onClick={onBack}
+              className="rounded border border-zinc-700 px-1.5 py-0.5 text-xs text-zinc-300 hover:bg-zinc-800"
             >
-              {tree.forkedFrom.sessionKey}
+              ← Back
             </button>
-          ) : (
-            tree.forkedFrom.sessionRef
           )}
-        </div>
-      )}
-
-      <div className="relative min-h-0 flex-1">
-        <div
-          ref={scroller}
-          onScroll={(e) => {
-            const el = e.currentTarget;
-            setAtBottom(el.scrollHeight - el.scrollTop - el.clientHeight < 64);
-          }}
-          className="h-full space-y-3 overflow-y-auto overflow-x-hidden p-3"
-        >
-          {tree.capability === "pane_only" ? (
-            <AnsiText text={tree.fallbackGlance ?? "No transcript available."} />
-          ) : (
-            <>
-              {hiddenCount > 0 && (
-                <div
-                  data-load-earlier
-                  className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-zinc-800 bg-zinc-900/80 px-3 py-2 text-xs text-zinc-400"
-                >
-                  <span>
-                    Showing latest {rendered.length} of {visible.length} turns ({hiddenCount} older
-                    hidden)
-                  </span>
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => loadOlder(visibleCount + LOAD_MORE_STEP)}
-                      className="rounded border border-zinc-700 bg-zinc-800 px-2 py-0.5 text-zinc-200 hover:bg-zinc-700"
-                    >
-                      Load +{Math.min(LOAD_MORE_STEP, hiddenCount)}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => loadOlder(visible.length)}
-                      className="rounded border border-zinc-700 px-2 py-0.5 text-zinc-300 hover:bg-zinc-800"
-                    >
-                      Show all
-                    </button>
-                  </div>
-                </div>
-              )}
-              {retractedCount > 0 && (
-                <button
-                  type="button"
-                  className="text-xs text-zinc-500 underline"
-                  onClick={() => setShowRetracted((s) => !s)}
-                >
-                  {showRetracted ? "Hide" : "Show"} {retractedCount} retracted turn
-                  {retractedCount === 1 ? "" : "s"}
-                </button>
-              )}
-              {rendered.map((n) => (
-                <TurnCard
-                  key={n.id}
-                  node={n}
-                  tree={tree}
-                  pending={pending}
-                  startComment={setPending}
-                  cancelComment={() => setPending(null)}
-                  saveComment={(body, kind) => {
-                    if (pending) add(pending.anchor, pending.quote, body, kind);
-                    setPending(null);
-                  }}
-                />
-              ))}
-              {visible.length === 0 && (
-                <p data-empty className="text-sm text-zinc-500">
-                  {query ? "No turns match." : "No turns yet."}
-                </p>
-              )}
-            </>
+          <BranchSwitcher
+            tree={tree}
+            viewLeafId={viewLeaf}
+            onSelect={(id) => setPicked(id === defaultLeaf(tree) ? null : id)}
+            {...(initialBranchOpen ? { defaultOpen: true } : {})}
+          />
+          <label className="flex items-center gap-1">
+            <span className="sr-only">Search thread</span>
+            <input
+              ref={search}
+              type="search"
+              aria-label="Search thread"
+              placeholder="/ search"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Escape") {
+                  setQuery("");
+                  e.currentTarget.blur();
+                }
+              }}
+              className="w-40 rounded border border-zinc-700 bg-zinc-950 px-2 py-0.5 text-xs"
+            />
+          </label>
+          {query && (
+            <span data-search-count>
+              {visible.length}/{path.length}
+            </span>
           )}
-        </div>
-        {!atBottom && (
           <button
             type="button"
-            onClick={() => scrollToBottom("smooth")}
-            className="absolute right-5 bottom-3 rounded-full border border-zinc-700 bg-zinc-900/95 px-3 py-1 text-xs text-zinc-200 shadow-lg hover:bg-zinc-800"
+            data-action="toggle-drawer"
+            aria-label="Toggle drawer"
+            aria-pressed={drawerOpen}
+            title="Outline / Task / Lineage (\)"
+            onClick={toggleDrawer}
+            className="rounded border border-zinc-700 px-1.5 py-0.5 text-xs text-zinc-300 hover:bg-zinc-800"
           >
-            ↓ Latest (G)
+            ☰
           </button>
-        )}
-      </div>
+          {actionContext(threadAnchor, { kind: "thread", id: sessionKey })}
+        </BreadcrumbBar>
 
-      <Composer
-        target={target}
-        jumpTarget={jumpTarget}
-        blocked={blocked ?? false}
-        historical={historical}
-        comments={comments}
-        turnOrder={path.map((n) => n.id)}
-        onRemoveComment={remove}
-        onMarkSent={markSent}
-      />
-      {taskKey && <span hidden data-task-key={taskKey} />}
-    </section>
+        {taskKey && (
+          <DagContextStrip
+            ctx={dag}
+            onOpenGraph={onOpenGraph}
+            onOpenTask={onOpenTask}
+            onOpenSession={onOpenSession}
+            onOpenTaskDrawer={() => openTab("task")}
+          />
+        )}
+
+        {tree.degraded?.map((d) => (
+          <div
+            key={d}
+            role="note"
+            data-banner="degraded"
+            className="border-b border-yellow-500/30 bg-yellow-500/10 px-3 py-1 text-xs text-yellow-300"
+          >
+            {d}
+          </div>
+        ))}
+        {tree.forkedFrom && (
+          <div
+            data-forked-from
+            className="border-b border-zinc-700 px-3 py-1 text-xs text-zinc-400"
+          >
+            Forked from{" "}
+            {tree.forkedFrom.sessionKey ? (
+              <button
+                type="button"
+                className="text-blue-300 underline"
+                onClick={() => onOpenSession?.(tree.forkedFrom?.sessionKey as string)}
+              >
+                {tree.forkedFrom.sessionKey}
+              </button>
+            ) : (
+              tree.forkedFrom.sessionRef
+            )}
+          </div>
+        )}
+
+        <div className="flex min-h-0 flex-1">
+          <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+            <div className="relative min-h-0 flex-1">
+              <div
+                ref={scroller}
+                onScroll={(e) => {
+                  const el = e.currentTarget;
+                  const near = el.scrollHeight - el.scrollTop - el.clientHeight < STICK_PX;
+                  stuck.current = near;
+                  setAtBottom(near);
+                  if (near) setUnseen(0);
+                }}
+                className="h-full space-y-3 overflow-y-auto overflow-x-hidden p-3"
+              >
+                {tree.capability === "pane_only" ? (
+                  <AnsiText text={tree.fallbackGlance ?? "No transcript available."} />
+                ) : (
+                  <>
+                    {hiddenCount > 0 && (
+                      <div
+                        data-load-earlier
+                        className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-zinc-800 bg-zinc-900/80 px-3 py-2 text-xs text-zinc-400"
+                      >
+                        <span>
+                          Showing latest {rendered.length} of {items.length} items ({hiddenCount}{" "}
+                          older hidden)
+                        </span>
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => loadOlder(visibleCount + LOAD_MORE_STEP)}
+                            className="rounded border border-zinc-700 bg-zinc-800 px-2 py-0.5 text-zinc-200 hover:bg-zinc-700"
+                          >
+                            Load +{Math.min(LOAD_MORE_STEP, hiddenCount)}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => loadOlder(items.length)}
+                            className="rounded border border-zinc-700 px-2 py-0.5 text-zinc-300 hover:bg-zinc-800"
+                          >
+                            Show all
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                    {retractedCount > 0 && (
+                      <button
+                        type="button"
+                        className="text-xs text-zinc-500 underline"
+                        onClick={() => setShowRetracted((s) => !s)}
+                      >
+                        {showRetracted ? "Hide" : "Show"} {retractedCount} retracted turn
+                        {retractedCount === 1 ? "" : "s"}
+                      </button>
+                    )}
+                    {rendered.map((it) => (
+                      <div key={it.id} data-item-id={it.id} className="rounded">
+                        {renderItem(it)}
+                      </div>
+                    ))}
+                    {visible.length === 0 && (
+                      <p data-empty className="text-sm text-zinc-500">
+                        {query ? "No turns match." : "No turns yet."}
+                      </p>
+                    )}
+                  </>
+                )}
+              </div>
+              {!atBottom && (
+                <button
+                  type="button"
+                  data-new-output={unseen}
+                  aria-live="polite"
+                  onClick={() => scrollToBottom("smooth")}
+                  className="absolute right-5 bottom-3 rounded-full border border-zinc-700 bg-zinc-900/95 px-3 py-1 text-xs text-zinc-200 shadow-lg hover:bg-zinc-800"
+                >
+                  {unseen > 0 ? `↓ New output · ${unseen} (G)` : "↓ Latest (G)"}
+                </button>
+              )}
+            </div>
+
+            {runningTool && !historical && (
+              <div
+                data-running-bar
+                className="flex items-center gap-2 border-t border-zinc-800 bg-zinc-900 px-3 py-1 text-xs text-zinc-400"
+              >
+                <RunningToolPill
+                  tool={{
+                    ...runningTool,
+                    elapsedMs:
+                      (runningTool.elapsedMs ?? 0) + Math.max(0, now - (receivedAt || now)),
+                  }}
+                />
+              </div>
+            )}
+
+            <Composer
+              target={target}
+              jumpTarget={jumpTarget}
+              blocked={blocked ?? false}
+              historical={historical}
+              comments={comments}
+              turnOrder={path.map((n) => n.id)}
+              onRemoveComment={remove}
+              onMarkSent={markSent}
+              diffPill={pill ?? undefined}
+              onOpenDiff={() => openTab("diff")}
+            />
+          </div>
+          <ThreadDrawer
+            open={drawerOpen}
+            tab={tab}
+            onTab={openTab}
+            onClose={() => setDrawerOpen(false)}
+            outline={outline}
+            onJump={jumpTo}
+            taskKey={taskKey}
+            graph={graph}
+            branchCount={tree.branchPoints.length}
+            onOpenTask={onOpenTask}
+            onOpenSession={onOpenSession}
+            diff={
+              worktreeTarget && (
+                <WorktreeDiffPanel
+                  workstream={worktreeTarget.workstream}
+                  agent={worktreeTarget.agent}
+                  comments={comments}
+                  onAddComment={add}
+                />
+              )
+            }
+          />
+        </div>
+      </section>
+    </TaskLinksContext.Provider>
   );
 }

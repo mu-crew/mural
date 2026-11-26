@@ -85,6 +85,16 @@ function anchorLines(a: CommentAnchor): string[] {
       out.push(`- Turn: ${a.turnId}`);
       out.push("- Anchor: turn");
       return out;
+    case "worktree":
+      out.push(`- File: ${oneLine(a.path)} (${a.side === "new" ? "new" : "old"} side)`);
+      out.push(
+        a.lines.start === a.lines.end
+          ? `- Line: ${a.lines.start}`
+          : `- Lines: ${a.lines.start}-${a.lines.end}`,
+      );
+      out.push(`- Revision: worktree vs ${a.base}`);
+      out.push(`- Anchor: worktree diff${a.hunk ? ` hunk ${oneLine(a.hunk.header)}` : ""}`);
+      return out;
   }
 }
 
@@ -106,7 +116,8 @@ function sortKey(a: CommentAnchor): [number, number] {
 export function renderFeedback(comments: InlineComment[], ctx: FeedbackContext = {}): string {
   if (comments.length === 0) return "";
   const order = new Map((ctx.turnOrder ?? []).map((id, i) => [id, i]));
-  const rank = (c: InlineComment) => order.get(c.anchor.turnId) ?? Number.MAX_SAFE_INTEGER;
+  const rank = (c: InlineComment) =>
+    ("turnId" in c.anchor ? order.get(c.anchor.turnId) : undefined) ?? Number.MAX_SAFE_INTEGER;
   const sorted = [...comments].sort((x, y) => {
     const [xa, xb] = sortKey(x.anchor);
     const [ya, yb] = sortKey(y.anchor);

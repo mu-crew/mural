@@ -195,10 +195,15 @@ export function App() {
   const findAgent = useCallback((idOrKey?: string) => lookupAgent(agents, idOrKey), [agents]);
 
   const openSession = useCallback(
-    (sessionKey: string, extra?: { workstream?: string; current?: string }) => {
+    (
+      sessionKey: string,
+      given?: SessionBinding,
+      extra?: { workstream?: string; current?: string },
+    ) => {
       const agent = findAgent(sessionKey);
       const target = agent ? actionTargetForAgent(agent) : undefined;
-      const binding = agent ? bindingFromAgent(agent, sessionKey) : undefined;
+      const binding = given ?? (agent ? bindingFromAgent(agent, sessionKey) : undefined);
+      const parsed = splitTaskKey(binding?.taskKey ?? undefined);
       setDetail({
         kind: "thread",
         sessionKey,
@@ -207,8 +212,10 @@ export function App() {
         ...(agent?.jumpTarget ? { jumpTarget: agent.jumpTarget } : {}),
         blocked:
           agent?.state === "blocked" || agent?.state === "permission" || agent?.state === "input",
-        ...(extra?.workstream ? { workstream: extra.workstream } : {}),
-        ...(extra?.current ? { current: extra.current } : {}),
+        ...(extra?.workstream || parsed
+          ? { workstream: extra?.workstream ?? (parsed?.workstream as string) }
+          : {}),
+        ...(extra?.current || parsed ? { current: extra?.current ?? (parsed?.id as string) } : {}),
       });
     },
     [findAgent],
@@ -341,9 +348,10 @@ export function App() {
   }, []);
 
   const onOpenGraph = useCallback(
-    (ws: string) => {
+    (ws: string, focus?: string) => {
       // Returning from a thread/task: highlight the node we came from.
-      if (detail?.kind === "thread" && detail.workstream === ws && detail.current)
+      if (focus) graphState.setSelected(ws, focus);
+      else if (detail?.kind === "thread" && detail.workstream === ws && detail.current)
         graphState.setSelected(ws, `${ws}/${detail.current}`);
       else if (detail?.kind === "task" && detail.workstream === ws)
         graphState.setSelected(ws, `${ws}/${detail.id}`);

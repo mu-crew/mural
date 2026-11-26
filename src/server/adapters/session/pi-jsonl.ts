@@ -174,6 +174,8 @@ export function buildTree(
         const html = extractHtml(text);
         const node = make({ role: "assistant", text, headings: headingsOf(text) });
         if (html.length) node.htmlArtifacts = html;
+        if (["stop", "toolUse", "error", "aborted", "length"].includes(m.stopReason))
+          node.stopReason = m.stopReason;
         for (const b of Array.isArray(m.content) ? m.content : []) {
           if (b?.type !== "toolCall") continue;
           const input = cap(JSON.stringify(b.arguments ?? {}));

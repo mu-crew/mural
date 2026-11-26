@@ -87,7 +87,11 @@ export function CommentBox({
 }
 
 const anchorLabel = (a: CommentAnchor) =>
-  a.type === "diff" ? `${a.path}:${a.lines.start} (${a.side})` : `${a.type} · ${a.turnId}`;
+  a.type === "diff"
+    ? `${a.path}:${a.lines.start} (${a.side})`
+    : a.type === "worktree"
+      ? `worktree ${a.path}:${a.lines.start} (${a.side})`
+      : `${a.type} · ${a.turnId}`;
 
 interface Props {
   target?: ActionTarget | undefined;
@@ -101,6 +105,9 @@ interface Props {
   turnOrder?: string[];
   onRemoveComment?: (id: string) => void;
   onMarkSent?: (ids: string[]) => void;
+  /** `± N files` worktree pill (mu --worktree agents); hidden when absent or 0 files. */
+  diffPill?: { files: number; additions: number; deletions: number } | undefined;
+  onOpenDiff?: () => void;
   post?: (path: string, body: unknown) => Promise<ActionResult>;
   /** Test/initial-state hooks. */
   initialConfirmAbort?: boolean;
@@ -116,6 +123,8 @@ export function Composer({
   turnOrder,
   onRemoveComment,
   onMarkSent,
+  diffPill,
+  onOpenDiff,
   post = postAction,
   initialConfirmAbort = false,
   initialTrayOpen = false,
@@ -189,7 +198,8 @@ export function Composer({
           {trayOpen && (
             <ul className="mt-1 space-y-1">
               {comments.map((c) => {
-                const detached = !!turnOrder && !turnOrder.includes(c.anchor.turnId);
+                const detached =
+                  !!turnOrder && "turnId" in c.anchor && !turnOrder.includes(c.anchor.turnId);
                 return (
                   <li
                     key={c.id}
@@ -251,6 +261,17 @@ export function Composer({
           />
         )}
         <div className="flex flex-col gap-1">
+          {diffPill && diffPill.files > 0 && (
+            <button
+              type="button"
+              data-action="worktree-diff"
+              onClick={onOpenDiff}
+              title={`+${diffPill.additions} −${diffPill.deletions} (d)`}
+              className="rounded border border-zinc-600 px-2 py-1 text-xs text-zinc-300 hover:bg-zinc-800"
+            >
+              ± {diffPill.files} file{diffPill.files === 1 ? "" : "s"}
+            </button>
+          )}
           {mode.answer ? (
             <button
               type="button"

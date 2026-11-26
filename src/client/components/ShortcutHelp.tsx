@@ -7,6 +7,11 @@ export const SHORTCUTS: [string, string][] = [
   ["f / 0", "Graph: fit & recenter"],
   ["1", "Graph: reset 100% zoom"],
   ["+ / -", "Graph: zoom in / out"],
+  ["\\", "Thread: toggle drawer"],
+  ["1 / 2 / 3", "Thread: Outline / Task & Verdicts / Lineage"],
+  ["d", "Thread: worktree diff"],
+  ["O", "Thread: expand / collapse all work runs"],
+  ["G / g", "Thread: latest / top"],
   ["⌘K / Ctrl+K", "Command palette"],
   ["?", "Toggle this help"],
 ];

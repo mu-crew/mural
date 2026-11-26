@@ -1,0 +1,409 @@
+import { type ReactNode, useState } from "react";
+import type { TaskDetail, WorkGraph } from "../../shared/types";
+import { buildLineage, type LineageNode, splitKey } from "../lib/dag-context";
+import { THREAD_ACTIONS, type ThreadActionContext } from "../lib/thread-actions";
+import { useJson } from "../lib/useJson";
+import type { OutlineEntry } from "../lib/work-runs";
+import { MarkdownBody } from "./Markdown";
+
+export type DrawerTab = "outline" | "task" | "lineage";
+/** `diff` is the ephemeral 4th tab opened by the `± N files` pill. */
+export type ActiveTab = DrawerTab | "diff";
+
+export const DRAWER_TABS: { id: DrawerTab; label: string; key: string }[] = [
+  { id: "outline", label: "Outline", key: "1" },
+  { id: "task", label: "Task & Verdicts", key: "2" },
+  { id: "lineage", label: "Lineage", key: "3" },
+];
+
+const DRAWER_STORE = "mural.thread.drawer";
+/** Only the tab persists; the drawer always starts closed. */
+export function loadDrawerTab(): DrawerTab {
+  try {
+    const t = JSON.parse(globalThis.localStorage?.getItem(DRAWER_STORE) ?? "{}").tab;
+    return t === "task" || t === "lineage" ? t : "outline";
+  } catch {
+    return "outline";
+  }
+}
+export function saveDrawerTab(tab: DrawerTab) {
+  try {
+    globalThis.localStorage?.setItem(DRAWER_STORE, JSON.stringify({ tab }));
+  } catch {
+    // storage unavailable
+  }
+}
+
+const INDENT = ["", "pl-3", "pl-6"] as const;
+
+export function OutlinePanel({
+  entries,
+  activeId,
+  onJump,
+}: {
+  entries: OutlineEntry[];
+  activeId?: string | undefined;
+  onJump: (e: OutlineEntry) => void;
+}) {
+  if (entries.length === 0) return <p className="text-xs text-zinc-500">Nothing to outline yet.</p>;
+  return (
+    <ul data-outline className="space-y-0.5 text-xs">
+      {entries.map((e) => (
+        <li key={e.id} className={INDENT[e.depth]}>
+          <button
+            type="button"
+            data-outline-entry={e.id}
+            aria-current={e.id === activeId}
+            onClick={() => onJump(e)}
+            className={`flex w-full gap-1 rounded px-1 py-0.5 text-left hover:bg-zinc-800 ${
+              e.kind === "error"
+                ? "text-red-400"
+                : e.kind === "prompt"
+                  ? "text-blue-300"
+                  : "text-zinc-300"
+            } ${e.id === activeId ? "bg-zinc-800" : ""}`}
+          >
+            <span className="min-w-0 flex-1 truncate">{e.label}</span>
+            {e.badge && <span className="shrink-0 text-zinc-500">{e.badge}</span>}
+          </button>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+const VERDICT = { confirmed: "✓", refuted: "✗", refused: "∅" } as Record<string, string>;
+
+export function TaskPanelBody({
+  detail,
+  onOpenTask,
+}: {
+  detail: TaskDetail;
+  onOpenTask?: ((taskKey: string) => void) | undefined;
+}) {
+  const h = "mb-1 mt-3 text-[11px] uppercase tracking-wide text-zinc-500";
+  return (
+    <div data-task-panel className="text-xs">
+      <div className="flex items-center gap-2">
+        <span className="font-medium text-zinc-100">{detail.id}</span>
+        <span className="rounded border border-zinc-600 px-1">
+          {detail.status}/{detail.substate}
+        </span>
+        <button
+          type="button"
+          onClick={() => onOpenTask?.(detail.key)}
+          className="ml-auto text-blue-300 hover:underline"
+        >
+          Open full page
+        </button>
+      </div>
+      <p className="mt-1 text-zinc-300">{detail.title}</p>
+      {detail.owner && <p className="text-zinc-500">owner {detail.owner}</p>}
+
+      <h3 className={h}>Verdicts</h3>
+      {detail.verdicts.length === 0 ? (
+        <p className="text-zinc-500">none</p>
+      ) : (
+        <ul data-verdicts className="space-y-1">
+          {detail.verdicts.map((v) => (
+            <li key={`${v.delegate}-${v.summary}`}>
+              <span className="font-medium">
+                {VERDICT[v.verdict] ?? "…"} {v.delegate}
+              </span>{" "}
+              <span className="line-clamp-4 text-zinc-400">{v.summary}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+
+      <h3 className={h}>Notes</h3>
+      <ul data-notes className="space-y-2">
+        {[...detail.notes].reverse().map((n) => (
+          <li key={n.seq}>
+            <div className="text-zinc-500">
+              <span className="rounded bg-zinc-800 px-1">{n.kind}</span> {n.author} · {n.at}
+            </div>
+            <div className={n.kind === "evidence" ? "" : "line-clamp-6"}>
+              <MarkdownBody text={n.text} />
+            </div>
+          </li>
+        ))}
+      </ul>
+
+      {detail.delegates.length > 0 && (
+        <>
+          <h3 className={h}>Delegates</h3>
+          <ul data-delegates>
+            {detail.delegates.map((d) => (
+              <li key={d.callId}>
+                {d.agent ?? d.callId} · {d.status}
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+
+      {detail.hints.length > 0 && (
+        <>
+          <h3 className={h}>Hints</h3>
+          <ul data-hints className="space-y-1">
+            {detail.hints.map((hint) => (
+              <li key={hint} className="flex items-center gap-2">
+                <code className="min-w-0 flex-1 truncate rounded bg-zinc-800 px-1">{hint}</code>
+                <button
+                  type="button"
+                  onClick={() => void navigator.clipboard?.writeText(hint)}
+                  className="rounded border border-zinc-700 px-1 hover:bg-zinc-800"
+                >
+                  Copy
+                </button>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+    </div>
+  );
+}
+
+function TaskPanel(props: { taskKey: string; onOpenTask?: ((k: string) => void) | undefined }) {
+  const p = splitKey(props.taskKey);
+  const r = useJson<TaskDetail>(
+    p ? `/api/tasks/${encodeURIComponent(p.workstream)}/${encodeURIComponent(p.id)}` : null,
+  );
+  if (r.state === "loading") return <p className="text-xs text-zinc-500">Loading task…</p>;
+  if (r.state === "error")
+    return (
+      <p role="alert" className="text-xs text-red-400">
+        Could not load task: {r.message}
+      </p>
+    );
+  return <TaskPanelBody detail={r.data} onOpenTask={props.onOpenTask} />;
+}
+
+const MAX_LINEAGE = 12;
+
+function LineageColumn({
+  title,
+  nodes,
+  onOpen,
+}: {
+  title: string;
+  nodes: LineageNode[];
+  onOpen: (n: LineageNode) => void;
+}) {
+  if (nodes.length === 0) return null;
+  return (
+    <div data-lineage-group={title}>
+      <h3 className="mb-1 mt-3 text-[11px] uppercase tracking-wide text-zinc-500">{title}</h3>
+      <ul className="space-y-0.5">
+        {nodes.slice(0, MAX_LINEAGE).map((n) => (
+          <li key={n.key} style={{ paddingLeft: `${(n.depth - 1) * 12}px` }}>
+            <button
+              type="button"
+              data-lineage-node={n.key}
+              title={n.title}
+              onClick={() => onOpen(n)}
+              className="rounded px-1 py-0.5 text-left hover:bg-zinc-800"
+            >
+              <span className="text-zinc-500">{n.status} </span>
+              {n.id}
+            </button>
+          </li>
+        ))}
+        {nodes.length > MAX_LINEAGE && (
+          <li className="text-zinc-500">+{nodes.length - MAX_LINEAGE} more</li>
+        )}
+      </ul>
+    </div>
+  );
+}
+
+export function LineagePanel({
+  graph,
+  taskKey,
+  branchCount = 0,
+  onOpenTask,
+  onOpenSession,
+}: {
+  graph: WorkGraph | undefined;
+  taskKey: string;
+  branchCount?: number;
+  onOpenTask?: ((k: string) => void) | undefined;
+  onOpenSession?: ((k: string) => void) | undefined;
+}) {
+  if (!graph) return <p className="text-xs text-zinc-500">Loading graph…</p>;
+  const m = buildLineage(graph, taskKey);
+  const open = (n: LineageNode) =>
+    n.sessionKey ? onOpenSession?.(n.sessionKey) : onOpenTask?.(n.key);
+  return (
+    <div data-lineage className="text-xs">
+      <LineageColumn title="ancestors" nodes={m.ancestors} onOpen={open} />
+      <div
+        data-lineage-focus
+        className="mt-3 rounded border border-blue-400/50 px-2 py-1 text-zinc-100"
+      >
+        {taskKey.split("/").pop()}
+      </div>
+      <LineageColumn title="siblings" nodes={m.siblings} onOpen={open} />
+      <LineageColumn title="children" nodes={m.children} onOpen={open} />
+      <p className="mt-3 text-zinc-500">
+        {branchCount} branch point{branchCount === 1 ? "" : "s"}
+      </p>
+    </div>
+  );
+}
+
+/** On-demand right drawer. Closed = renders nothing (no DOM, no fetches). */
+export function ThreadDrawer({
+  open,
+  tab,
+  onTab,
+  onClose,
+  outline,
+  activeOutlineId,
+  onJump,
+  taskKey,
+  graph,
+  branchCount,
+  diff,
+  onOpenTask,
+  onOpenSession,
+}: {
+  open: boolean;
+  tab: ActiveTab;
+  onTab: (t: DrawerTab) => void;
+  onClose: () => void;
+  outline: OutlineEntry[];
+  activeOutlineId?: string | undefined;
+  onJump: (e: OutlineEntry) => void;
+  taskKey: string | null;
+  graph: WorkGraph | undefined;
+  branchCount?: number;
+  /** Content of the ephemeral Diff tab. */
+  diff?: ReactNode;
+  onOpenTask?: ((k: string) => void) | undefined;
+  onOpenSession?: ((k: string) => void) | undefined;
+}) {
+  if (!open) return null;
+  const wide = tab === "diff";
+  return (
+    <aside
+      data-thread-drawer
+      data-tab={tab}
+      aria-label="Thread drawer"
+      className={`flex min-h-0 shrink-0 flex-col border-l border-zinc-700 bg-zinc-900 ${wide ? "w-[560px]" : "w-[320px]"} max-w-[90vw]`}
+    >
+      <div
+        role="tablist"
+        className="flex items-center gap-1 border-b border-zinc-700 px-2 py-1 text-xs"
+      >
+        {wide ? (
+          <>
+            <span className="font-medium text-zinc-200">Diff</span>
+            <button
+              type="button"
+              onClick={() => onTab("outline")}
+              className="text-zinc-400 hover:underline"
+            >
+              ← back
+            </button>
+          </>
+        ) : (
+          DRAWER_TABS.map((t) => {
+            const disabled = t.id !== "outline" && !taskKey;
+            return (
+              <button
+                type="button"
+                role="tab"
+                key={t.id}
+                aria-selected={tab === t.id}
+                disabled={disabled}
+                title={disabled ? "Not bound to a task" : `${t.label} (${t.key})`}
+                onClick={() => onTab(t.id)}
+                className={`rounded px-1.5 py-0.5 disabled:opacity-40 ${tab === t.id ? "bg-zinc-700 text-zinc-100" : "text-zinc-400 hover:bg-zinc-800"}`}
+              >
+                {t.label}
+              </button>
+            );
+          })
+        )}
+        <button
+          type="button"
+          aria-label="Close drawer"
+          onClick={onClose}
+          className="ml-auto text-zinc-400 hover:text-zinc-100"
+        >
+          ×
+        </button>
+      </div>
+      <div className="min-h-0 flex-1 overflow-y-auto p-2">
+        {tab === "outline" && (
+          <OutlinePanel entries={outline} activeId={activeOutlineId} onJump={onJump} />
+        )}
+        {tab === "task" && taskKey && <TaskPanel taskKey={taskKey} onOpenTask={onOpenTask} />}
+        {tab === "lineage" && taskKey && (
+          <LineagePanel
+            graph={graph}
+            taskKey={taskKey}
+            branchCount={branchCount ?? 0}
+            onOpenTask={onOpenTask}
+            onOpenSession={onOpenSession}
+          />
+        )}
+        {tab === "diff" && diff}
+      </div>
+    </aside>
+  );
+}
+
+/** `…` Thread Actions menu: renders the single THREAD_ACTIONS registry (v0.4.0 Fork/Split seam). */
+export function ThreadActionsMenu({
+  context,
+  defaultOpen = false,
+}: {
+  context: ThreadActionContext;
+  defaultOpen?: boolean;
+}) {
+  const [open, setOpen] = useState(defaultOpen);
+  return (
+    <div className="relative" data-thread-actions>
+      <button
+        type="button"
+        aria-label="Thread actions"
+        aria-expanded={open}
+        onClick={() => setOpen((o) => !o)}
+        className="rounded border border-zinc-700 px-1.5 py-0.5 text-xs text-zinc-300 hover:bg-zinc-800"
+      >
+        …
+      </button>
+      {open && (
+        <div
+          role="menu"
+          className="absolute right-0 z-30 mt-1 w-52 rounded border border-zinc-600 bg-zinc-900 p-1 text-xs shadow-xl"
+        >
+          {THREAD_ACTIONS.map((a) => {
+            const en = a.enabled(context);
+            return (
+              <button
+                type="button"
+                role="menuitem"
+                key={a.id}
+                data-action-id={a.id}
+                disabled={!en.ok}
+                title={en.ok ? undefined : en.reason}
+                onClick={() => {
+                  void a.run?.(context);
+                  setOpen(false);
+                }}
+                className="block w-full rounded px-2 py-1 text-left hover:bg-zinc-800 disabled:opacity-40"
+              >
+                {a.label}
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
