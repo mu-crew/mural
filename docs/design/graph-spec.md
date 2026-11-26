@@ -2,7 +2,7 @@
 
 **Status:** Approved (2026-11-26)  
 **Target:** `v0.3.0` (exact read-only slice + visual vocabulary + stable identity) → `v0.4.0` (upstream `mu` provenance + fork/split/accept writes)  
-**Process:** Stage 0 Ground Truth (`ground-truth.md`) → Stage 1 Tournament (5 attempts, 13 cross-family pairwise judges in `results.md`) → Stage 2 Refutation (10 refuters on finalists in `refutations.md`) → Stage 3 Council (3 rounds, 4 members in `council.md`) → Stage 4 Synthesis.
+**Process:** Stage 0 Ground Truth ([`ground-truth.md`](graph-tournament/ground-truth.md)) → Stage 1 Tournament (5 attempts, 13 cross-family pairwise judges in [`results.md`](graph-tournament/results.md)) → Stage 2 Refutation (10 refuters on finalists in [`refutations.md`](graph-tournament/refutations.md)) → Stage 3 Council (3 rounds, 4 members in [`council.md`](graph-tournament/council.md)) → Stage 4 Synthesis.
 
 ---
 
@@ -91,11 +91,11 @@ Every relation carries a typed **`Receipt { source, precision: "entity" | "entry
 
 | Stage | Outcome | Key Evidence |
 | --- | --- | --- |
-| **Ground Truth** | 4,226 pi sessions (191 with `/tree`, 1 `parentSession` whose fork point is exact via shared entry ID `12a6fb3c`), 85k ops (0% of work `add`/`claim`/`close`/`block` have exact session today; 5.7k `NULL` actors), 380 waves (p90 8, max 77), DAGs up to 787 tasks / depth 22 / in-degree 357. | `ground-truth.md` |
-| **Tournament (13 judges)** | **1st Attempt 3** (focus-track-first) > **2nd Attempt 4** (boring-lists) > **3rd Attempt 5** (notebook) > **4th Attempt 2** (timeline) > **5th Attempt 1** (graph-first). Round 2 swapped-order broke the 3/4/5 cycle cleanly (`3>4 +1`, `3>5 +4`, `4>5 +1`). | `results.md` |
-| **Refutations (10 calls)** | **9/10 REFUTED**, **1/10 CONFIRMED** (`c3e-build`). Killed: unfiltered rings/4-zone canvas on hubs (`c3a`), pure outline without topology on diamonds (`c4a`), unanchored wave tables (`c4c`), `$USER`="you" (`c3d`/`c4e`), `⎇` collision (`c4d`), fabricated joins (`c4e`), timestamp heuristics (`c3b`/`c3d`). | `refutations.md` |
-| **Stolen from losers** | From **Attempt 5**: `Receipt { source, precision, durability }`, completion ≠ return ≠ acceptance, Context shelf, `originEntryId` separate from display prompt. From **Attempt 2**: 6-kind `Actor` taxonomy, `refused` wave filter, torn-down target preservation. From **Attempt 1**: closed-task cluster collapsing, unlinked diagnostics tray, `g` goal-return key. | `results.md` |
-| **Council (3 rounds)** | Full 4-way convergence on Q1–Q5: outline-first hybrid + bounded strip, task dependency cone, 3-state join, exact `v0.3.0a` then one bundled `mu` v2→v3 bump, canonical glyph table. | `council.md` |
+| **Ground Truth** | 4,226 pi sessions (191 with `/tree`, 1 `parentSession` whose fork point is exact via shared entry ID `12a6fb3c`), 85k ops (0% of work `add`/`claim`/`close`/`block` have exact session today; 5.7k `NULL` actors), 380 waves (p90 8, max 77), DAGs up to 787 tasks / depth 22 / in-degree 357. | [`ground-truth.md`](graph-tournament/ground-truth.md) |
+| **Tournament (13 judges)** | **1st Attempt 3** (focus-track-first) > **2nd Attempt 4** (boring-lists) > **3rd Attempt 5** (notebook) > **4th Attempt 2** (timeline) > **5th Attempt 1** (graph-first). Round 2 swapped-order broke the 3/4/5 cycle cleanly (`3>4 +1`, `3>5 +4`, `4>5 +1`). | [`results.md`](graph-tournament/results.md) |
+| **Refutations (10 calls)** | **9/10 REFUTED**, **1/10 CONFIRMED** (`c3e-build`). Killed: unfiltered rings/4-zone canvas on hubs (`c3a`), pure outline without topology on diamonds (`c4a`), unanchored wave tables (`c4c`), `$USER`="you" (`c3d`/`c4e`), `⎇` collision (`c4d`), fabricated joins (`c4e`), timestamp heuristics (`c3b`/`c3d`). | [`refutations.md`](graph-tournament/refutations.md) |
+| **Stolen from losers** | From **Attempt 5**: `Receipt { source, precision, durability }`, completion ≠ return ≠ acceptance, Context shelf, `originEntryId` separate from display prompt. From **Attempt 2**: 6-kind `Actor` taxonomy, `refused` wave filter, torn-down target preservation. From **Attempt 1**: closed-task cluster collapsing, unlinked diagnostics tray, `g` goal-return key. | [`results.md`](graph-tournament/results.md) |
+| **Council (3 rounds)** | Full 4-way convergence on Q1–Q5: outline-first hybrid + bounded strip, task dependency cone, 3-state join, exact `v0.3.0a` then one bundled `mu` v2→v3 bump, canonical glyph table. | [`council.md`](graph-tournament/council.md) |
 
 ---
 
