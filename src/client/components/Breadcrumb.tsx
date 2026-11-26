@@ -1,6 +1,7 @@
 import type { AgentPlacement, SessionBinding } from "../../shared/types";
 import type { DagContext, DagLink } from "../lib/dag-context";
 import { PlacementBadge } from "./Badges";
+import { CHECK_GLYPH, GLYPH, TaskMark } from "./Vocab";
 
 export interface Crumbs {
   workstream: string;
@@ -72,7 +73,6 @@ const STATUS_TONE: Record<string, string> = {
   done: "text-green-400 border-green-400/40",
   failed: "text-red-400 border-red-400/40",
 };
-const VERDICT_GLYPH = { confirmed: "✓", refuted: "✗", refused: "∅", pending: "…" } as const;
 const pill = "rounded border px-1.5 py-0.5 hover:bg-zinc-800";
 const toneOf = (status: string) => STATUS_TONE[status] ?? "text-zinc-300 border-zinc-600";
 const MAX_INLINE = 3;
@@ -105,7 +105,7 @@ function LinkPills({
           onClick={() => onOpen(l)}
           className={`${pill} ${toneOf(l.status)}`}
         >
-          {l.verdict && <span aria-hidden>{VERDICT_GLYPH[l.verdict]} </span>}
+          {l.verdict && <span aria-hidden>{CHECK_GLYPH[l.verdict]} </span>}
           {l.label}
         </button>
       ))}
@@ -165,7 +165,8 @@ export function DagContextStrip({
         onClick={(e) => (e.metaKey || e.ctrlKey ? onOpenTask?.(task.key) : onOpenTaskDrawer?.())}
         className={`${pill} ${toneOf(task.status)}`}
       >
-        ● {task.status ? `${task.status}${task.substate ? `/${task.substate}` : ""} ` : ""}
+        <TaskMark />{" "}
+        {task.status ? `${task.status}${task.substate ? `/${task.substate}` : ""} ` : ""}
         {task.id}
       </button>
       {ctx.unblocks.length > 0 && (
@@ -180,7 +181,7 @@ export function DagContextStrip({
       )}
       {ctx.delegates.length > 0 && (
         <span data-dag-delegates className="flex items-center gap-1">
-          <span>⎇ checks:</span>
+          <span>{GLYPH.check} checks:</span>
           <LinkPills links={ctx.delegates} onOpen={open} />
         </span>
       )}

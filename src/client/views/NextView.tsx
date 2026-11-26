@@ -1,8 +1,16 @@
 import { useEffect, useRef, useState } from "react";
 import type { NextItem, NextKind } from "../../shared/types";
 import { KindBadge, PlacementBadge, SourceBadge } from "../components/Badges";
+import { HarnessAvatar, harnessOfKey, TaskMark, ThreadMark } from "../components/Vocab";
 import { fuzzyFilter } from "../lib/fuzzy";
 import { isTypingTarget, navIndex } from "../lib/nav";
+
+export type NextShape = "task" | "thread" | "combined";
+const TERMINAL: NextKind[] = ["done", "error", "crashed", "dead", "refused_delegate"];
+
+/** Pure task / pure thread / combined task+thread. Threads win ties as the rounded card. */
+export const nextShape = (i: NextItem): NextShape =>
+  i.sessionKey ? (i.taskKey ? "combined" : "thread") : "task";
 
 export type NextFilter = { source?: NextItem["source"]; kind?: NextKind; query?: string };
 
@@ -115,9 +123,33 @@ export function NextView({
               key={item.id}
               data-testid="next-item"
               aria-current={i === sel}
-              className={`rounded-lg border bg-[#14161b] p-3 ${i === sel ? "border-blue-400" : "border-zinc-800"}`}
+              data-shape={nextShape(item)}
+              className={`border bg-[#14161b] p-3 ${
+                nextShape(item) === "task"
+                  ? "rounded-none border-l-4 border-l-zinc-400"
+                  : "rounded-2xl rounded-bl-sm"
+              } ${i === sel ? "border-blue-400" : "border-zinc-800"}`}
             >
               <div className="flex flex-wrap items-center gap-2">
+                {nextShape(item) === "task" ? (
+                  <TaskMark />
+                ) : (
+                  <>
+                    <ThreadMark />
+                    <HarnessAvatar
+                      harness={harnessOfKey(item.sessionKey)}
+                      live={!TERMINAL.includes(item.kind)}
+                    />
+                  </>
+                )}
+                {nextShape(item) === "combined" && (
+                  <span
+                    data-chip="task"
+                    className="rounded-none border border-zinc-600 px-1 font-mono text-[10px] text-zinc-300"
+                  >
+                    <TaskMark /> {item.taskKey}
+                  </span>
+                )}
                 <KindBadge kind={item.kind} />
                 <SourceBadge source={item.source} />
                 <PlacementBadge placement={item.placement} />

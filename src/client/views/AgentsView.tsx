@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { AgentSummary } from "../../shared/types";
 import { PlacementBadge, SourceBadge } from "../components/Badges";
+import { HarnessAvatar, ThreadMark } from "../components/Vocab";
 import { fuzzyFilter } from "../lib/fuzzy";
 import { isTypingTarget } from "../lib/nav";
 
@@ -11,7 +12,7 @@ const STATE_TONE: Record<string, string> = {
   needs_input: "border-orange-500/60 bg-orange-500/15 text-orange-300",
   permission: "border-orange-500/60 bg-orange-500/15 text-orange-300",
   input: "border-orange-500/60 bg-orange-500/15 text-orange-300",
-  done: "border-emerald-500/60 bg-emerald-500/15 text-emerald-300",
+  done: "border-emerald-500/60 bg-emerald-500/10 text-emerald-400",
   idle: "border-zinc-700 bg-zinc-800/60 text-zinc-400",
   error: "border-red-500/60 bg-red-500/15 text-red-300",
   crashed: "border-red-500/60 bg-red-500/15 text-red-300",
@@ -97,7 +98,7 @@ export function AgentsView({ agents, onOpen, keysEnabled }: Props) {
                 key={a.id}
                 data-testid="agent-item"
                 aria-current={i === sel}
-                className={`rounded-lg border bg-[#14161b] p-3 transition-colors ${i === sel ? "border-blue-400" : "border-zinc-800 hover:border-zinc-700"}`}
+                className={`rounded-2xl rounded-bl-sm border bg-[#14161b] p-3 transition-colors ${i === sel ? "border-blue-400" : "border-zinc-800 hover:border-zinc-700"}`}
               >
                 <div className="flex flex-wrap items-center gap-2">
                   <span
@@ -105,6 +106,8 @@ export function AgentsView({ agents, onOpen, keysEnabled }: Props) {
                   >
                     {a.state}
                   </span>
+                  <ThreadMark />
+                  <HarnessAvatar harness={a.harness} live={tone.includes("sky")} />
                   <span className="rounded bg-zinc-800 px-1.5 py-0.5 font-mono text-[10px] text-zinc-300">
                     {a.harness}
                   </span>

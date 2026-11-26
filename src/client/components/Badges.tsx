@@ -1,17 +1,19 @@
 import type { AgentPlacement, NextItem, NextKind } from "../../shared/types";
 import { placementLabel } from "../lib/placement";
 
+export { ActorBadge } from "./Vocab";
+
 export const KIND_TONE: Record<NextKind, string> = {
   blocked: "text-orange-400 border-orange-400/40",
   permission: "text-orange-400 border-orange-400/40",
   input: "text-orange-400 border-orange-400/40",
   human_needed: "text-orange-400 border-orange-400/40",
-  done: "text-green-400 border-green-400/40",
+  done: "text-emerald-400 border-emerald-700/60",
   error: "text-red-400 border-red-400/40",
   crashed: "text-red-400 border-red-400/40",
   dead: "text-red-400 border-red-400/40",
   refused_delegate: "text-red-400 border-red-400/40",
-  stalled: "text-zinc-400 border-zinc-500/40",
+  stalled: "text-amber-400 border-amber-400/40",
 };
 
 const chip = "rounded border px-1.5 py-0.5 text-[10px] uppercase tracking-wide";

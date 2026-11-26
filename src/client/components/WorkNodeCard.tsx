@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import type { WorkNode } from "../../shared/types";
 import { CARD_H, CARD_W } from "../lib/graph-layout";
 import { PlacementBadge } from "./Badges";
+import { BranchMark, CHECK_GLYPH, CHECK_TONE, GLYPH, TaskMark } from "./Vocab";
 
 export interface WorkNodeData extends Record<string, unknown> {
   node: WorkNode;
@@ -120,7 +121,7 @@ export function WorkNodeCardBody({ node, dimmed, matched, umbrella, onBranch }: 
       data-dimmed={dimmed}
       data-matched={matched}
       style={{ width: CARD_W, height: CARD_H }}
-      className={`overflow-hidden rounded-md border p-2 text-xs shadow-sm transition-colors ${cardSurface(
+      className={`overflow-hidden ${node.kind === "delegate" ? "rounded-md" : "rounded-none"} border p-2 text-xs shadow-sm transition-colors ${cardSurface(
         node,
         matched,
       )} ${dimmed ? "opacity-25" : closed ? "opacity-75" : ""}`}
@@ -133,6 +134,7 @@ export function WorkNodeCardBody({ node, dimmed, matched, umbrella, onBranch }: 
           />
         )}
         <span data-field="kind" className="text-[10px] uppercase text-zinc-400">
+          {node.kind === "delegate" ? <span aria-hidden="true">{GLYPH.check} </span> : <TaskMark />}{" "}
           {node.kind}
         </span>
         <span
@@ -161,10 +163,26 @@ export function WorkNodeCardBody({ node, dimmed, matched, umbrella, onBranch }: 
         )}
         {tally && (
           <span data-field="checks" className="text-zinc-400">
-            <span className="text-green-400">✓{tally.confirmed}</span>{" "}
-            <span className="text-red-400">✗{tally.refuted}</span>{" "}
-            <span className="text-zinc-300">…{tally.pending}</span>
-            {tally.refused > 0 && <span className="text-orange-400"> ⊘{tally.refused}</span>}
+            <span aria-hidden="true">{GLYPH.check} </span>
+            <span className={CHECK_TONE.confirmed}>
+              {CHECK_GLYPH.confirmed}
+              {tally.confirmed}
+            </span>{" "}
+            <span className={CHECK_TONE.refuted}>
+              {CHECK_GLYPH.refuted}
+              {tally.refuted}
+            </span>{" "}
+            <span className={CHECK_TONE.pending}>
+              {CHECK_GLYPH.pending}
+              {tally.pending}
+            </span>
+            {tally.refused > 0 && (
+              <span className={CHECK_TONE.refused}>
+                {" "}
+                {CHECK_GLYPH.refused}
+                {tally.refused}
+              </span>
+            )}
           </span>
         )}
         {umbrella && umbrella.blockedBy > 0 && (
@@ -187,7 +205,7 @@ export function WorkNodeCardBody({ node, dimmed, matched, umbrella, onBranch }: 
             }}
             className="ml-auto rounded border border-zinc-600 px-1 text-zinc-300 hover:bg-zinc-800"
           >
-            ⎇ {node.branchCount}
+            <BranchMark count={node.branchCount} />
           </button>
         )}
       </div>

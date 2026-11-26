@@ -1,0 +1,223 @@
+import type { ActorBadgeInfo, ActorKind } from "../../shared/types";
+
+/** Canonical visual vocabulary (graph-spec Q5). Shape = type, colour = state, dashed = inferred only. */
+
+export const GLYPH = {
+  task: "▭",
+  check: "◇",
+  thread: "◖",
+  tree: "⎇",
+  fork: "⑂",
+  wave: "❐",
+  returnPort: "⇠",
+} as const;
+
+export const CHECK_GLYPH = { confirmed: "✓", refuted: "✗", pending: "…", refused: "⊘" } as const;
+export type CheckVerdict = keyof typeof CHECK_GLYPH;
+
+export const CHECK_TONE: Record<CheckVerdict, string> = {
+  confirmed: "text-emerald-400",
+  refuted: "text-red-400",
+  pending: "text-zinc-300",
+  refused: "text-amber-400",
+};
+
+const HARNESS_MARK: Record<string, string> = {
+  pi: "π",
+  claude: "✻",
+  codex: "◈",
+  cursor: "↗",
+  pane_only: "▤",
+  remote: "▤",
+};
+
+export const harnessMark = (harness: string | undefined): string =>
+  HARNESS_MARK[(harness ?? "").toLowerCase()] ?? "▤";
+
+/** Harness from a `<harness>:<uuid>` thread key; `pane:` and unknown prefixes are `pane_only`. */
+export function harnessOfKey(sessionKey: string | undefined): string | undefined {
+  if (!sessionKey) return undefined;
+  const h = sessionKey.split(":", 1)[0] ?? "";
+  return h in HARNESS_MARK ? h : "pane_only";
+}
+
+/** Status → state colour classes (neutral zinc · sky active · amber blocked · emerald closed · red dead). */
+export function stateTone(status: string): string {
+  switch (status.toLowerCase()) {
+    case "in_progress":
+    case "active":
+    case "running":
+    case "busy":
+    case "working":
+      return "border-sky-400/70 text-sky-300";
+    case "blocked":
+    case "human_needed":
+    case "needs_input":
+    case "permission":
+    case "input":
+    case "stalled":
+    case "parked":
+      return "border-amber-400/70 text-amber-300";
+    case "closed":
+    case "done":
+      return "border-emerald-700/60 text-emerald-400";
+    case "dead":
+    case "error":
+    case "crashed":
+    case "failed":
+      return "border-red-400/70 text-red-300";
+    default:
+      return "border-zinc-600 text-zinc-300";
+  }
+}
+
+const markCls = "inline-block shrink-0 font-mono";
+
+export function TaskMark() {
+  return (
+    <span aria-hidden="true" data-mark="task" className={`${markCls} text-zinc-400`}>
+      {GLYPH.task}
+    </span>
+  );
+}
+
+export function ThreadMark() {
+  return (
+    <span aria-hidden="true" data-mark="thread" className={`${markCls} text-zinc-400`}>
+      {GLYPH.thread}
+    </span>
+  );
+}
+
+export function HarnessAvatar({ harness, live }: { harness?: string | undefined; live?: boolean }) {
+  return (
+    <span
+      data-harness={harness ?? "pane_only"}
+      title={harness ?? "pane_only"}
+      className="relative inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-zinc-500 font-mono text-xs text-zinc-200"
+    >
+      {harnessMark(harness)}
+      {live && (
+        <span
+          data-live
+          aria-hidden="true"
+          className="absolute -right-0.5 -top-0.5 h-2 w-2 animate-pulse rounded-full bg-sky-400"
+        />
+      )}
+    </span>
+  );
+}
+
+export function CheckChip({
+  verdict,
+  label,
+}: {
+  verdict: CheckVerdict;
+  /** Separate failure label (e.g. refuted reason). */
+  label?: string | undefined;
+}) {
+  return (
+    <span
+      data-mark="check"
+      data-verdict={verdict}
+      className={`inline-flex items-center gap-1 rounded border border-zinc-600 px-1 text-[10px] ${CHECK_TONE[verdict]}`}
+    >
+      <span aria-hidden="true">{GLYPH.check}</span>
+      <span>{CHECK_GLYPH[verdict]}</span>
+      {label && <span className="text-zinc-400">{label}</span>}
+    </span>
+  );
+}
+
+export function BranchMark({ count }: { count: number }) {
+  return (
+    <span data-mark="tree-branches">
+      {GLYPH.tree} {count}
+    </span>
+  );
+}
+
+export function ForkMark({ origin }: { origin?: string | undefined }) {
+  return (
+    <span data-mark="fork">
+      {GLYPH.fork} {origin ?? "fork point unknown"}
+    </span>
+  );
+}
+
+export function WaveMark({ size }: { size: number }) {
+  return (
+    <span data-mark="wave">
+      {GLYPH.wave} ×{size}
+    </span>
+  );
+}
+
+export function ReturnPortMark({ receipt }: { receipt?: string | undefined }) {
+  return (
+    <span data-mark="return-port" title={receipt}>
+      {GLYPH.returnPort}
+    </span>
+  );
+}
+
+const DAEMONS = new Set(["reaper", "system", "daemon", "mu delegates prune", "mu"]);
+const HARNESS_PREFIX = /^(pi|claude|codex|cursor):/i;
+
+/**
+ * Classify an actor name into one of 6 honest kinds. `$USER` is never "you":
+ * an OS-user name is ambiguous (human shell or unattributed agent), so it is `os_user`.
+ * `osUser` is the OS account name when known; the literal string `$USER` always matches.
+ */
+export function classifyActor(
+  name: string | null | undefined,
+  osUser?: string | undefined,
+): ActorBadgeInfo {
+  const n = (name ?? "").trim();
+  if (!n) return { kind: "unknown", label: "unknown" };
+  const lower = n.toLowerCase();
+  if (lower === "user") return { kind: "literal_user", label: "user" };
+  if (DAEMONS.has(lower)) return { kind: "daemon", label: n };
+  const h = HARNESS_PREFIX.exec(n);
+  if (h?.[1]) return { kind: "session", label: n, harness: h[1].toLowerCase() };
+  if (n === "$USER" || (osUser && n === osUser)) return { kind: "os_user", label: `${n}?` };
+  return { kind: "agent", label: n };
+}
+
+const ACTOR_TONE: Record<ActorKind, string> = {
+  os_user: "border-zinc-500 text-zinc-300",
+  agent: "border-zinc-500 text-zinc-300",
+  session: "rounded-full border-zinc-500 text-zinc-200",
+  daemon: "border-zinc-700 text-zinc-500",
+  literal_user: "border-zinc-500 text-zinc-200",
+  unknown: "border-dotted border-zinc-600 text-zinc-500",
+};
+
+const actorMark = (a: ActorBadgeInfo): string => {
+  switch (a.kind) {
+    case "os_user":
+    case "unknown":
+      return "◌";
+    case "agent":
+      return "▢";
+    case "session":
+      return harnessMark(a.harness);
+    case "daemon":
+      return "⚙";
+    case "literal_user":
+      return "○";
+  }
+};
+
+export function ActorBadge({ name, osUser }: { name: string | null | undefined; osUser?: string }) {
+  const a = classifyActor(name, osUser);
+  return (
+    <span
+      data-actor={a.kind}
+      className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] ${ACTOR_TONE[a.kind]}`}
+    >
+      <span aria-hidden="true">{actorMark(a)}</span>
+      <span>{a.label}</span>
+    </span>
+  );
+}

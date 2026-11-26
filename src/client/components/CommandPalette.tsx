@@ -1,12 +1,15 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { fuzzyFilter } from "../lib/fuzzy";
 import { navIndex } from "../lib/nav";
+import { GLYPH } from "./Vocab";
 
 export interface PaletteItem {
   id: string;
   label: string;
   /** Right-aligned hint, e.g. scope or shortcut. */
   hint?: string;
+  /** Entity type; renders the canonical mark. */
+  type?: "task" | "check" | "thread";
   /** Extra text matched by the fuzzy finder but not displayed. */
   keywords?: string;
   run: () => void;
@@ -102,7 +105,18 @@ export function CommandPalette({
                 onClick={() => choose(item)}
                 className={`flex w-full justify-between px-4 py-1.5 text-left text-sm ${i === index ? "bg-zinc-800" : ""}`}
               >
-                <span>{item.label}</span>
+                <span>
+                  {item.type && (
+                    <span
+                      aria-hidden="true"
+                      data-mark={item.type}
+                      className="mr-2 font-mono text-zinc-400"
+                    >
+                      {GLYPH[item.type === "check" ? "check" : item.type]}
+                    </span>
+                  )}
+                  {item.label}
+                </span>
                 {item.hint && <span className="text-xs text-zinc-500">{item.hint}</span>}
               </button>
             </li>
