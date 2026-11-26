@@ -92,13 +92,13 @@ stopReason?: "stop" | "toolUse" | "error" | "aborted" | "length";
 ### 1.1 `bucketOf`
 
 ```
-read | grep | find | ls | glob | web_search | web_fetch | codemode*   -> "read"   (*codemode: see note)
+read | grep | find | ls | glob | web_search | web_fetch              -> "read"
 edit | write | apply_patch | multi_edit | notebook_edit             -> "edit"
 bash | shell | exec | exec_command                                  -> "bash"
 mu_delegate | mu_delegate_cancel | mu_*  (prefix "mu_")             -> "delegate"
 anything else                                                        -> "other"
 ```
-Case-insensitive; strip MCP prefix `mcp__server__` before matching. `codemode` → `other` (it orchestrates arbitrary tools; do not mislabel). Final table: `codemode` is **other**. Summary text lists non-zero buckets in fixed order: reads, edits, bash, delegates, other (`other` rendered as `tools`).
+Case-insensitive; strip MCP prefix `mcp__server__` before matching. `codemode` → `other` (it orchestrates arbitrary tools; do not mislabel). Summary text lists non-zero buckets in fixed order: reads, edits, bash, delegates, other (`other` rendered as `tools`).
 Pluralisation: `1 read`, `2 reads`, `1 edit`, `1 bash`, `2 bash` (bash invariant), `1 delegate`, `3 tools`.
 
 ### 1.2 Grouping algorithm (exact)
@@ -120,8 +120,8 @@ items = []; run = []
 flush():
   if run.length === 0: return
   stats = computeStats(run)
-  // Rule R1: a run is only worth a card if it has >= 2 tool calls total OR any diff/error.
-  if stats.toolCount < 2 && stats.diffCount === 0 && stats.errorCount === 0 && run.length === 1 && !run[0].text.trim():
+  // Rule R1: a run is only worth a card if live, or >= 2 tool calls total, or any diff/error.
+  if !opts.live && stats.toolCount < 2 && stats.diffCount === 0 && stats.errorCount === 0 && run.length === 1 && !run[0].text.trim():
       emit run[0] as plain {kind:"turn", prominence:"meta"}   // 1 lone tool call: show inline row, no card
   else emit WorkRun{...}
   run = []
@@ -175,10 +175,10 @@ Windowing: replace the "latest 12 *turns*" slice with "latest N *items*" (`DEFAU
 ### 1.6 Test vectors (vitest, `thread-items.test.ts`)
 
 1. `U, A(tool), A(tool), A(final)` → `[turn user, WorkRun(2 turns), turn final]`.
-2. `U, A(tool)` with `live` → `[user, WorkRun live]`; R1 does not apply because live runs always emit a card (add to R1: `&& !opts.live`).
+2. `U, A(tool)` with `live` → `[user, WorkRun live]`; R1 does not apply because live runs always emit a card.
 3. `U, A(tool×1 call, no text), A(final)` → lone inline `meta` row, no card.
 4. `U, A(tool), A(error)` → `[user, WorkRun, turn error]`.
-5. Empty assistant shell between tool turns joins the run; between `U` and `final` alone → collapsed into nothing? **No:** a run of only empty shells (toolCount 0, no diffs/errors) is *dropped from output visually* but retained in item list as WorkRun with `stats.toolCount===0` and `hidden:true`… to keep the coverage property simple, emit as `meta` rows that `ThreadBody` renders as `null`. (Implementer: add `prominence:"meta"` + empty text ⇒ render nothing.)
+5. Empty assistant shell between tool turns joins the run; between `U` and `final` alone → collapsed into nothing? No card: a run of only empty shells (toolCount 0, no diffs/errors, not live) emits each shell as a `meta` turn with empty text; `ThreadBody` renders nothing for it (keeps the coverage property).
 6. Pinned id in the middle splits into `[WorkRun, turn, WorkRun]`.
 7. Coverage property over fixtures in `docs/spikes/fixtures/`.
 8. `formatRunSummary` pluralisation/format table of §1.1–1.3.
