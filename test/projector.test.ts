@@ -301,7 +301,7 @@ describe("projector lifecycle + actions", () => {
   });
 });
 
-describe("projector harness-state keying + remote isolation", () => {
+describe("projector 7577 resolution + remote isolation", () => {
   const codexHome = () => {
     const home = mkdtempSync(join(tmpdir(), "mural-cx-"));
     const d = join(home, "sessions/2026/01/02");
@@ -310,23 +310,16 @@ describe("projector harness-state keying + remote isolation", () => {
       writeFileSync(join(d, `rollout-2026-01-02T00-00-00-${sid}.jsonl`), "");
     return { home, d };
   };
-  const hsRow = (server: unknown, session_id: string) =>
-    ({ server, pane: "%7", session_id, harness: "codex" }) as never;
 
-  it("keys harness states by real TmuxServer objects, not [object Object]", async () => {
+  it("resolves a codex pane from its resume_command", async () => {
     const { home, d } = codexHome();
     const f = fakes({
       ov: muOverview({
         agents: [muAgent("worker-1", { harness: "codex" })],
         panes: { "mu:w/worker-1": { paneId: "%7", host: null, cwd: null } },
       }),
-      panes: [pane({ pane: "%7", agent_name: "worker-1", server: { kind: "label", value: "s2" } })],
+      panes: [pane({ pane: "%7", agent_name: "worker-1", resume_command: "codex resume sid-b" })],
     });
-    // Same pane id on two servers; the default one comes first and must not win.
-    f.murmur.readHarnessStates = () => [
-      hsRow({ kind: "default" }, "sid-a"),
-      hsRow({ kind: "label", value: "s2" }, "sid-b"),
-    ];
     const p = createProjector({ ...mkOpts(f), env: { CODEX_HOME: home } });
     const key = (await p.snapshot()).agents[0]?.sessionKey as string;
     const live = await p.liveSession(key);
@@ -335,7 +328,7 @@ describe("projector harness-state keying + remote isolation", () => {
     );
   });
 
-  it("never lets a remote agent pick up local harness state, session file or cwd", async () => {
+  it("never lets a remote agent pick up local resume_command, session file or cwd", async () => {
     const { home } = codexHome();
     const f = fakes({
       ov: muOverview({
@@ -349,9 +342,15 @@ describe("projector harness-state keying + remote isolation", () => {
           },
         },
       }),
-      panes: [pane({ pane: "%7", agent_name: "worker-1", runs_on: "box" })],
+      panes: [
+        pane({
+          pane: "%7",
+          agent_name: "worker-1",
+          runs_on: "box",
+          resume_command: "codex resume sid-a",
+        }),
+      ],
     });
-    f.murmur.readHarnessStates = () => [hsRow({ kind: "default" }, "sid-a")];
     const p = createProjector({ ...mkOpts(f), env: { CODEX_HOME: home } });
     const key = (await p.snapshot()).agents[0]?.sessionKey as string;
     const live = await p.liveSession(key);

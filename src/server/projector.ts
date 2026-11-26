@@ -40,7 +40,11 @@ import {
   uuidSessionKey,
 } from "./adapters/session/identity.js";
 import type { SessionSource, SessionTreeReader } from "./adapters/session/index.js";
-import { resolveHarnessSessionFile, resolveSessionByUuid } from "./adapters/session/resolve.js";
+import {
+  resolveExact,
+  resolveHarnessSessionFile,
+  resolveSessionByUuid,
+} from "./adapters/session/resolve.js";
 import { buildGoal, type GoalCandidate, rankGoals } from "./goals.js";
 
 // ---- Public types --------------------------------------------------------
@@ -409,12 +413,6 @@ export function createProjector(o: ProjectorOptions): Projector {
   async function compute(): Promise<Computed> {
     const muRes = await o.mu.readOverview();
     const mm = o.murmur.readStatus();
-    const harnessStates = o.murmur.readHarnessStates?.() ?? [];
-    const hsByKey = new Map<string, (typeof harnessStates)[number]>();
-    for (const hs of harnessStates) {
-      hsByKey.set(`${serverName(hs.server)}|${hs.pane}`, hs);
-      if (!hsByKey.has(hs.pane)) hsByKey.set(hs.pane, hs);
-    }
     const ov = muRes.data;
     const panes = mm.status?.panes ?? [];
     const generatedAt = new Date(now()).toISOString();
@@ -447,25 +445,21 @@ export function createProjector(o: ProjectorOptions): Projector {
       const sessionId = pane?.pi_session ?? "";
       const hostId = pane?.host_id ?? "local";
       const remote = Boolean((pane && !pane.local) || mu?.host || pane?.runs_on);
-      const hs = !remote ? (hsByKey.get(`${server}|${paneId}`) ?? hsByKey.get(paneId)) : undefined;
+      // Optional OSC 7577 fields on the murmur pane (absent on older murmur).
+      const ext = (pane ?? {}) as { resume_command?: string | null; cwd?: string | null };
+      const resumeCommand = ext.resume_command ?? null;
+      const cwd = mu?.cwd ?? ext.cwd ?? null;
+      // Precedence: ctl sessionFile -> 7577 resume_command -> pi_session name -> cwd fallback.
       const file = !remote
-        ? harness === "pi"
-          ? (mu?.sessionFile ??
-            (isUuid(hs?.session_id) ? resolveFile(hs.session_id) : undefined) ??
-            (sessionId ? resolveFile(sessionId) : undefined))
-          : resolveHarnessSessionFile({
-              harness,
-              sessionFile: mu?.sessionFile ?? null,
-              sessionId: hs?.session_id ?? null,
-              cwd: mu?.cwd ?? null,
-              env,
-            })
+        ? (resolveExact({ harness, sessionFile: mu?.sessionFile ?? null, resumeCommand, env }) ??
+          (harness === "pi" && sessionId ? resolveFile(sessionId) : undefined) ??
+          resolveHarnessSessionFile({ harness, cwd, env }))
         : undefined;
       // Stable identity: `<harness>:<uuid>` for local sessions with a known UUID; the pane
       // key only for remote / pane_only / unresolved-UUID panes.
       const uuid =
         !remote && (UUID_HARNESSES as readonly string[]).includes(harness)
-          ? (uuidFromSessionFile(file) ?? (isUuid(hs?.session_id) ? hs.session_id : undefined))
+          ? uuidFromSessionFile(file)
           : undefined;
       const sessionKey = uuid
         ? uuidSessionKey(harness, uuid)
@@ -480,11 +474,9 @@ export function createProjector(o: ProjectorOptions): Projector {
           ? "remote"
           : mu?.sessionFile
             ? "ctl"
-            : hs?.session_id && file
-              ? "hook_session_id"
-              : file
-                ? "route_facts"
-                : "heuristic",
+            : resumeCommand && file
+              ? "route_facts"
+              : "heuristic",
         paneId,
         taskKey,
         role,
