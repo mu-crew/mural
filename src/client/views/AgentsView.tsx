@@ -1,0 +1,133 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import type { AgentSummary } from "../../shared/types";
+import { PlacementBadge, SourceBadge } from "../components/Badges";
+import { fuzzyFilter } from "../lib/fuzzy";
+import { isTypingTarget } from "../lib/nav";
+
+const STATE_TONE: Record<string, string> = {
+  busy: "border-sky-500/60 bg-sky-500/15 text-sky-300",
+  running: "border-sky-500/60 bg-sky-500/15 text-sky-300",
+  blocked: "border-orange-500/60 bg-orange-500/15 text-orange-300",
+  needs_input: "border-orange-500/60 bg-orange-500/15 text-orange-300",
+  permission: "border-orange-500/60 bg-orange-500/15 text-orange-300",
+  input: "border-orange-500/60 bg-orange-500/15 text-orange-300",
+  done: "border-emerald-500/60 bg-emerald-500/15 text-emerald-300",
+  idle: "border-zinc-700 bg-zinc-800/60 text-zinc-400",
+  error: "border-red-500/60 bg-red-500/15 text-red-300",
+  crashed: "border-red-500/60 bg-red-500/15 text-red-300",
+  dead: "border-red-500/60 bg-red-500/15 text-red-300",
+  stalled: "border-amber-500/60 bg-amber-500/15 text-amber-300",
+};
+
+interface Props {
+  agents: AgentSummary[];
+  onOpen: (agent: AgentSummary) => void;
+  keysEnabled: boolean;
+}
+
+export function AgentsView({ agents, onOpen, keysEnabled }: Props) {
+  const [query, setQuery] = useState("");
+  const [index, setIndex] = useState(0);
+  const search = useRef<HTMLInputElement>(null);
+
+  const shown = useMemo(
+    () =>
+      fuzzyFilter(
+        agents,
+        query,
+        (a) =>
+          `${a.name} ${a.harness} ${a.state} ${a.host ?? ""} ${a.workstream ?? ""} ${a.taskKey ?? ""}`,
+      ),
+    [agents, query],
+  );
+  const sel = shown.length ? Math.min(index, shown.length - 1) : -1;
+
+  useEffect(() => {
+    if (!keysEnabled) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (isTypingTarget(e.target)) {
+        if (e.key === "Escape") (e.target as HTMLElement).blur();
+        return;
+      }
+      if (e.key === "/") {
+        e.preventDefault();
+        search.current?.focus();
+      } else if (e.key === "j" || e.key === "ArrowDown") {
+        e.preventDefault();
+        setIndex((i) => Math.min(i + 1, Math.max(0, shown.length - 1)));
+      } else if (e.key === "k" || e.key === "ArrowUp") {
+        e.preventDefault();
+        setIndex((i) => Math.max(0, i - 1));
+      } else if (e.key === "Enter" && sel >= 0) {
+        e.preventDefault();
+        const item = shown[sel];
+        if (item) onOpen(item);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [keysEnabled, sel, shown, onOpen]);
+
+  return (
+    <section aria-label="Agents" className="mx-auto max-w-3xl p-4">
+      <div className="mb-3 flex items-center gap-2">
+        <input
+          ref={search}
+          value={query}
+          placeholder="Filter agents (/)"
+          onChange={(e) => {
+            setQuery(e.target.value);
+            setIndex(0);
+          }}
+          className="flex-1 rounded border border-zinc-700 bg-transparent px-2 py-1 text-sm outline-none"
+        />
+        <span className="text-xs text-zinc-500">
+          {shown.length}/{agents.length}
+        </span>
+      </div>
+      {shown.length === 0 ? (
+        <p className="py-8 text-center text-sm text-zinc-500">No live agents.</p>
+      ) : (
+        <ul className="flex flex-col gap-2">
+          {shown.map((a, i) => {
+            const tone =
+              STATE_TONE[a.state.toLowerCase()] ?? "border-zinc-700 bg-zinc-800/50 text-zinc-300";
+            return (
+              <li
+                key={a.id}
+                data-testid="agent-item"
+                aria-current={i === sel}
+                className={`rounded-lg border bg-[#14161b] p-3 transition-colors ${i === sel ? "border-blue-400" : "border-zinc-800 hover:border-zinc-700"}`}
+              >
+                <div className="flex flex-wrap items-center gap-2">
+                  <span
+                    className={`rounded border px-1.5 py-0.5 text-[10px] font-medium uppercase ${tone}`}
+                  >
+                    {a.state}
+                  </span>
+                  <span className="rounded bg-zinc-800 px-1.5 py-0.5 font-mono text-[10px] text-zinc-300">
+                    {a.harness}
+                  </span>
+                  <SourceBadge source={a.source} />
+                  <PlacementBadge placement={a.placement} />
+                  <button
+                    type="button"
+                    onClick={() => onOpen(a)}
+                    className="font-medium text-zinc-100 hover:text-blue-300"
+                  >
+                    {a.name}
+                  </button>
+                  {a.workstream && (
+                    <span className="ml-auto font-mono text-xs text-zinc-500">
+                      {a.taskKey ?? a.workstream}
+                    </span>
+                  )}
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </section>
+  );
+}

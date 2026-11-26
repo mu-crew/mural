@@ -1,6 +1,6 @@
 import type { AdapterHealth } from "../../shared/types";
 
-export type View = "next" | "graph";
+export type View = "next" | "agents" | "graph";
 
 export function healthTone(mu: AdapterHealth, murmur: AdapterHealth | undefined): string {
   const all = [mu, murmur].filter((h): h is AdapterHealth => !!h);
@@ -15,6 +15,7 @@ interface Props {
   view: View;
   onView: (v: View) => void;
   nextCount: number;
+  agentsCount?: number;
   graphCount: number;
   health?: { mu: AdapterHealth; murmur: AdapterHealth } | undefined;
   reconnecting: boolean;
@@ -25,6 +26,7 @@ export function TopBar({
   view,
   onView,
   nextCount,
+  agentsCount = 0,
   graphCount,
   health,
   reconnecting,
@@ -47,6 +49,7 @@ export function TopBar({
     <header className="flex items-center gap-2 border-b border-zinc-800 bg-[#0e0f12]/90 px-3 py-1">
       <nav className="flex gap-1">
         {tab("next", "Next", nextCount)}
+        {tab("agents", "Agents", agentsCount)}
         {tab("graph", "Graph", graphCount)}
       </nav>
       <div className="ml-auto flex items-center gap-3">

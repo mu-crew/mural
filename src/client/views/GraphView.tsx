@@ -115,7 +115,7 @@ function Canvas(props: GraphViewProps) {
   const [searching, setSearching] = useState(false);
   const [query, setQuery] = useState("");
   const [cursor, setCursor] = useState(0);
-  const { setCenter, getViewport, setViewport } = useReactFlow();
+  const { setCenter, getViewport, setViewport, fitView, zoomIn, zoomOut, zoomTo } = useReactFlow();
   const savedViewport = useRef<ReturnType<typeof getViewport> | null>(null);
   const searchInput = useRef<HTMLInputElement>(null);
   const latestSeq = workstreams.find((w) => w.name === ws)?.latestSeq;
@@ -169,16 +169,29 @@ function Canvas(props: GraphViewProps) {
   useEffect(() => {
     if (!keysEnabled) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "/" && !isTypingTarget(e.target)) {
+      if (isTypingTarget(e.target) || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.key === "/") {
         e.preventDefault();
         savedViewport.current = getViewport();
         setSearching(true);
         setTimeout(() => searchInput.current?.focus(), 0);
+      } else if (e.key === "f" || e.key === "0") {
+        e.preventDefault();
+        fitView({ padding: 0.15, duration: 200 });
+      } else if (e.key === "1") {
+        e.preventDefault();
+        zoomTo(1, { duration: 200 });
+      } else if (e.key === "+" || e.key === "=") {
+        e.preventDefault();
+        zoomIn({ duration: 150 });
+      } else if (e.key === "-") {
+        e.preventDefault();
+        zoomOut({ duration: 150 });
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [keysEnabled, getViewport]);
+  }, [keysEnabled, getViewport, fitView, zoomIn, zoomOut, zoomTo]);
 
   const onNodeClick: NodeMouseHandler = (_e, n) => {
     setSelected(n.id);
@@ -188,7 +201,7 @@ function Canvas(props: GraphViewProps) {
 
   return (
     <div className="flex h-full w-full flex-col">
-      <div className="flex items-center gap-3 border-b border-zinc-800 px-3 py-1.5 text-xs">
+      <div className="flex flex-wrap items-center gap-3 border-b border-zinc-800 px-3 py-1.5 text-xs">
         <select
           aria-label="Workstream"
           value={ws}
@@ -201,6 +214,40 @@ function Canvas(props: GraphViewProps) {
             </option>
           ))}
         </select>
+        <div className="flex items-center gap-1">
+          <button
+            type="button"
+            title="Fit & recenter (f or 0)"
+            onClick={() => fitView({ padding: 0.15, duration: 200 })}
+            className="rounded border border-zinc-700 px-1.5 py-0.5 text-zinc-300 hover:bg-zinc-800"
+          >
+            Fit (f)
+          </button>
+          <button
+            type="button"
+            title="Reset 100% zoom (1)"
+            onClick={() => zoomTo(1, { duration: 200 })}
+            className="rounded border border-zinc-700 px-1.5 py-0.5 text-zinc-300 hover:bg-zinc-800"
+          >
+            100%
+          </button>
+          <button
+            type="button"
+            title="Zoom in (+)"
+            onClick={() => zoomIn({ duration: 150 })}
+            className="rounded border border-zinc-700 px-1.5 py-0.5 text-zinc-300 hover:bg-zinc-800"
+          >
+            +
+          </button>
+          <button
+            type="button"
+            title="Zoom out (-)"
+            onClick={() => zoomOut({ duration: 150 })}
+            className="rounded border border-zinc-700 px-1.5 py-0.5 text-zinc-300 hover:bg-zinc-800"
+          >
+            −
+          </button>
+        </div>
         <label className="flex items-center gap-1 text-zinc-400">
           <input
             type="checkbox"

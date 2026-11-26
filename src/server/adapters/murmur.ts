@@ -3,6 +3,7 @@
 import { execFile } from "node:child_process";
 import * as sdk from "@mu-crew/murmur";
 import type { AdapterHealth } from "../../shared/types.js";
+import { keepSgrOnly } from "./session/glance.js";
 
 export const COLLECT_FLOOR_MS = 15_000;
 
@@ -109,7 +110,7 @@ export function createMurmurAdapter(overrides: Partial<MurmurDeps> = {}): Murmur
       if (!pane) return null;
       try {
         const out = d.glance(s, pane, lines);
-        return out === null ? null : stripAnsi(out);
+        return out === null ? null : keepSgrOnly(out);
       } catch (e) {
         lastHealth = fail(e);
         return null;

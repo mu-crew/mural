@@ -190,27 +190,96 @@ const ASSET_MAX_BYTES = 20 * 1024 * 1024;
 
 function defaultResolveSessionFile(env: NodeJS.ProcessEnv): (id: string) => string | undefined {
   const cache = new Map<string, string>();
-  return (id) => {
-    if (!/^[A-Za-z0-9-]+$/.test(id)) return undefined;
-    const hit = cache.get(id);
-    if (hit && existsSync(hit)) return hit;
-    const root = join(env.PI_CODING_AGENT_DIR ?? join(homedir(), ".pi", "agent"), "sessions");
+  let titleIndexAt = 0;
+  const titleIndex = new Map<string, { file: string; mtimeMs: number }>();
+
+  const refreshTitleIndex = (root: string) => {
+    const t = Date.now();
+    if (t - titleIndexAt < 5000 && titleIndex.size > 0) return;
+    titleIndexAt = t;
+    const candidates: { file: string; mtimeMs: number }[] = [];
     try {
       for (const dir of readdirSync(root)) {
+        const dirPath = join(root, dir);
         let files: string[];
         try {
-          files = readdirSync(join(root, dir));
+          files = readdirSync(dirPath);
         } catch {
           continue;
         }
-        const f = files.find((x) => x.endsWith(`_${id}.jsonl`));
-        if (f) {
-          cache.set(id, join(root, dir, f));
-          return join(root, dir, f);
+        for (const f of files) {
+          if (!f.endsWith(".jsonl")) continue;
+          const full = join(dirPath, f);
+          try {
+            const st = statSync(full);
+            if (st.isFile()) candidates.push({ file: full, mtimeMs: st.mtimeMs });
+          } catch {
+            // skip
+          }
         }
       }
     } catch {
-      // no sessions dir
+      return;
+    }
+    candidates.sort((a, b) => b.mtimeMs - a.mtimeMs);
+    for (const c of candidates.slice(0, 80)) {
+      try {
+        const raw = readFileSync(c.file, "utf8");
+        let name: string | undefined;
+        for (const line of raw.split("\n")) {
+          if (!line.includes('"session_info"')) continue;
+          try {
+            const obj = JSON.parse(line) as { type?: string; name?: string };
+            if (obj.type === "session_info" && typeof obj.name === "string" && obj.name.trim()) {
+              name = obj.name.trim();
+            }
+          } catch {
+            // skip malformed line
+          }
+        }
+        if (name) {
+          const prev = titleIndex.get(name);
+          if (!prev || c.mtimeMs >= prev.mtimeMs) {
+            titleIndex.set(name, c);
+          }
+        }
+      } catch {
+        // skip unreadable file
+      }
+    }
+  };
+
+  return (id) => {
+    const key = id.trim();
+    if (!key) return undefined;
+    const hit = cache.get(key);
+    if (hit && existsSync(hit)) return hit;
+    const root = join(env.PI_CODING_AGENT_DIR ?? join(homedir(), ".pi", "agent"), "sessions");
+    if (/^[A-Za-z0-9-]+$/.test(key)) {
+      try {
+        for (const dir of readdirSync(root)) {
+          let files: string[];
+          try {
+            files = readdirSync(join(root, dir));
+          } catch {
+            continue;
+          }
+          const f = files.find((x) => x.endsWith(`_${key}.jsonl`));
+          if (f) {
+            const full = join(root, dir, f);
+            cache.set(key, full);
+            return full;
+          }
+        }
+      } catch {
+        // no sessions dir
+      }
+    }
+    refreshTitleIndex(root);
+    const byTitle = titleIndex.get(key);
+    if (byTitle && existsSync(byTitle.file)) {
+      cache.set(key, byTitle.file);
+      return byTitle.file;
     }
     return undefined;
   };

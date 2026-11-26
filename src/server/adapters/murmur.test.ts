@@ -62,9 +62,9 @@ describe("murmur adapter", () => {
     expect(a.readStatus().health).toEqual({ status: "io_error", message: "boom" });
   });
 
-  it("glance strips ANSI and returns null for unknown pane", () => {
+  it("glance preserves SGR color codes and returns null for unknown pane", () => {
     const { a } = mk();
-    expect(a.readGlance("%1")).toBe("hi");
+    expect(a.readGlance("%1")).toBe("\u001b[1mhi\u001b[0m");
     expect(a.readGlance("%9")).toBeNull();
     expect(stripAnsi("\u001b[38;2;1;2;3mx\u001b[0m")).toBe("x");
   });

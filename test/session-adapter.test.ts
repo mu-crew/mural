@@ -223,15 +223,15 @@ describe("PiJsonlReader", () => {
 });
 
 describe("GlanceFallbackReader via adapter", () => {
-  it("returns pane_only with ANSI stripped for non-pi harnesses", () => {
+  it("returns pane_only preserving SGR color codes (stripping non-SGR) for non-pi harnesses", () => {
     const t = createSessionAdapter().readSession({
       ...binding,
       harness: "claude",
-      glance: "\u001b[31mred\u001b[0m text",
+      glance: "\u001b[31mred\u001b[0m \u001b[2Jtext",
     });
     expect(t).toMatchObject({
       capability: "pane_only",
-      fallbackGlance: "red text",
+      fallbackGlance: "\u001b[31mred\u001b[0m text",
       rootIds: [],
       activeLeafId: null,
     });

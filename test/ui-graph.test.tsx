@@ -163,7 +163,8 @@ describe("resolveWorkstream / status case", () => {
         matched={false}
       />,
     );
-    expect(open).toContain("border-sky-400/40 text-sky-300");
+    expect(open).toContain("border-sky-500/75 bg-sky-950/45");
+    expect(open).toContain("border-sky-400/70 bg-sky-500/20 text-sky-200");
     const closed = renderToStaticMarkup(
       <WorkNodeCardBody
         node={node("y", { status: "CLOSED", substate: "CLOSED" })}
@@ -171,7 +172,7 @@ describe("resolveWorkstream / status case", () => {
         matched={false}
       />,
     );
-    expect(closed).toContain("text-zinc-500");
-    expect(closed).toContain("opacity-70");
+    expect(closed).toContain("border-emerald-700/50");
+    expect(closed).toContain("opacity-75");
   });
 });

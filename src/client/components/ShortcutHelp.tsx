@@ -2,8 +2,11 @@ export const SHORTCUTS: [string, string][] = [
   ["j / ↓", "Next item"],
   ["k / ↑", "Previous item"],
   ["Enter", "Open selected item"],
-  ["Esc", "Clear filter / close overlay"],
-  ["/", "Focus filter"],
+  ["Esc", "Clear filter / go back / close"],
+  ["/", "Focus filter / search"],
+  ["f / 0", "Graph: fit & recenter"],
+  ["1", "Graph: reset 100% zoom"],
+  ["+ / -", "Graph: zoom in / out"],
   ["⌘K / Ctrl+K", "Command palette"],
   ["?", "Toggle this help"],
 ];

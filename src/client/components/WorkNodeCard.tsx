@@ -12,46 +12,89 @@ export interface WorkNodeData extends Record<string, unknown> {
 }
 
 export const statusTone = (status: string) =>
-  STATUS_TONE[status.toLowerCase()] ?? "border-zinc-600 text-zinc-400";
+  STATUS_TONE[status.toLowerCase()] ?? "border-zinc-600 bg-zinc-800/50 text-zinc-400";
 
 const STATUS_TONE: Record<string, string> = {
-  open: "border-sky-400/40 text-sky-300",
-  in_progress: "border-sky-400/40 text-sky-300",
-  human_needed: "border-orange-400/40 text-orange-400",
-  blocked: "border-orange-400/40 text-orange-400",
-  closed: "border-zinc-600 text-zinc-500",
+  open: "border-zinc-500/60 bg-zinc-800/60 text-zinc-200",
+  in_progress: "border-sky-400/70 bg-sky-500/20 text-sky-200",
+  active: "border-sky-400/70 bg-sky-500/20 text-sky-200",
+  human_needed: "border-orange-400/80 bg-orange-500/25 text-orange-200",
+  blocked: "border-orange-400/80 bg-orange-500/25 text-orange-200",
+  parked: "border-amber-400/70 bg-amber-500/20 text-amber-200",
+  stalled: "border-amber-400/80 bg-amber-500/25 text-amber-200",
+  dead: "border-red-400/80 bg-red-500/25 text-red-200",
+  error: "border-red-400/80 bg-red-500/25 text-red-200",
+  closed: "border-emerald-500/50 bg-emerald-500/15 text-emerald-300",
+  done: "border-emerald-500/50 bg-emerald-500/15 text-emerald-300",
 };
+
+function cardSurface(node: WorkNode, matched: boolean): string {
+  if (matched) {
+    return "border-amber-400 bg-amber-950/50 border-l-4 border-l-amber-400 ring-2 ring-amber-400/60";
+  }
+  const s = node.status.toLowerCase();
+  const sub = (node.substate ?? "").toLowerCase();
+  const hasRefused = (node.checksTally?.refused ?? 0) > 0 || (node.checksTally?.refuted ?? 0) > 0;
+  if (sub === "human_needed" || sub === "blocked" || s === "human_needed" || s === "blocked") {
+    return "border-orange-500/80 bg-orange-950/45 border-l-4 border-l-orange-400";
+  }
+  if (sub === "stalled" || sub === "parked" || s === "stalled") {
+    return "border-amber-500/75 bg-amber-950/40 border-l-4 border-l-amber-400";
+  }
+  if (sub === "dead" || sub === "error" || hasRefused) {
+    return "border-red-500/80 bg-red-950/45 border-l-4 border-l-red-400";
+  }
+  if (s === "in_progress" || sub === "active") {
+    return "border-sky-500/75 bg-sky-950/45 border-l-4 border-l-sky-400";
+  }
+  if (s === "closed" || sub === "done") {
+    return "border-emerald-700/50 bg-emerald-950/25 border-l-4 border-l-emerald-500/70";
+  }
+  return "border-zinc-700/80 bg-[#171a21] border-l-4 border-l-zinc-500";
+}
 
 export function WorkNodeCardBody({ node, dimmed, matched, umbrella, onBranch }: WorkNodeData) {
   const tally = node.checksTally;
   const binding = node.sessionBindings.find((b) => b.active) ?? node.sessionBindings[0];
   const closed = node.status.toLowerCase() === "closed";
+  const active = node.status.toLowerCase() === "in_progress";
+  const displayStatus =
+    node.substate && node.substate.toLowerCase() !== node.status.toLowerCase()
+      ? node.substate
+      : node.status;
   return (
     <div
       data-node={node.key}
       data-dimmed={dimmed}
       data-matched={matched}
       style={{ width: CARD_W, height: CARD_H }}
-      className={`overflow-hidden rounded-md border bg-[#16181d] p-2 text-xs ${
-        matched ? "border-amber-400 ring-2 ring-amber-400/60" : "border-zinc-700"
-      } ${dimmed ? "opacity-30" : closed ? "opacity-70" : ""}`}
+      className={`overflow-hidden rounded-md border p-2 text-xs shadow-sm transition-colors ${cardSurface(
+        node,
+        matched,
+      )} ${dimmed ? "opacity-25" : closed ? "opacity-75" : ""}`}
     >
       <div className="flex items-center gap-1.5">
-        <span data-field="kind" className="text-[10px] uppercase text-zinc-500">
+        {active && (
+          <span
+            aria-hidden="true"
+            className="h-2 w-2 shrink-0 animate-pulse rounded-full bg-sky-400"
+          />
+        )}
+        <span data-field="kind" className="text-[10px] uppercase text-zinc-400">
           {node.kind}
         </span>
         <span
           data-field="status"
-          className={`rounded border px-1.5 text-[10px] uppercase ${statusTone(node.status)}`}
+          className={`rounded border px-1.5 text-[10px] font-medium uppercase ${statusTone(displayStatus)}`}
         >
-          {node.substate && node.substate !== node.status ? node.substate : node.status}
+          {displayStatus}
         </span>
         <span className="ml-auto truncate text-[10px] text-zinc-500">{node.id}</span>
       </div>
       <div data-field="title" className="mt-1 line-clamp-2 font-medium leading-tight text-zinc-100">
         {node.title}
       </div>
-      <div className="mt-1 flex items-center gap-1.5 text-[10px] text-zinc-400">
+      <div className="mt-1 flex items-center gap-1.5 text-[10px] text-zinc-300">
         <span data-field="owner" className="truncate">
           {[node.owner, node.model].filter(Boolean).join(" · ") || "unassigned"}
         </span>
@@ -59,7 +102,7 @@ export function WorkNodeCardBody({ node, dimmed, matched, umbrella, onBranch }: 
       </div>
       <div className="mt-1 flex items-center gap-2 text-[10px]">
         {node.unblocksCount > 0 && (
-          <span data-field="unblocks" className="text-zinc-300">
+          <span data-field="unblocks" className="font-medium text-orange-300">
             unblocks {node.unblocksCount}
           </span>
         )}

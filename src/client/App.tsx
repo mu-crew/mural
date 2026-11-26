@@ -12,6 +12,7 @@ import { TopBar, type View } from "./components/TopBar";
 import { useMuralSnapshot } from "./hooks/useMuralSnapshot";
 import { postAction } from "./lib/api";
 import { isTypingTarget } from "./lib/nav";
+import { AgentsView } from "./views/AgentsView";
 import { GraphView } from "./views/GraphView";
 import { NextView } from "./views/NextView";
 import { TaskDetailView } from "./views/TaskDetailView";
@@ -248,6 +249,7 @@ export function App() {
   const items = useMemo<PaletteItem[]>(
     () => [
       { id: "v:next", label: "Go to Next", hint: "view", run: () => onSwitchView("next") },
+      { id: "v:agents", label: "Go to Agents", hint: "view", run: () => onSwitchView("agents") },
       { id: "v:graph", label: "Go to Graph", hint: "view", run: () => onSwitchView("graph") },
       { id: "help", label: "Show keyboard shortcuts", hint: "?", run: () => setHelp(true) },
       ...workstreams.map((w) => ({
@@ -282,12 +284,15 @@ export function App() {
         view={view}
         onView={onSwitchView}
         nextCount={next.length}
+        agentsCount={agents.length}
         graphCount={graphCount}
         health={snapshot?.health}
         reconnecting={reconnecting}
         onPalette={() => setPalette(true)}
       />
-      <main className="flex-1 overflow-auto">
+      <main
+        className={`flex-1 min-h-0 ${detail?.kind === "thread" || view === "graph" ? "overflow-hidden" : "overflow-y-auto overflow-x-hidden"}`}
+      >
         {detail?.kind === "thread" ? (
           <ThreadView
             sessionKey={detail.sessionKey}
@@ -307,6 +312,7 @@ export function App() {
             onOpenTask={openTask}
             onOpenGraph={onOpenGraph}
             onOpenSession={openSession}
+            onBack={() => setDetail(null)}
           />
         ) : detail?.kind === "task" ? (
           <TaskDetailView
@@ -321,6 +327,12 @@ export function App() {
             items={next}
             onOpen={onOpenNext}
             onAction={onNextAction}
+            keysEnabled={keysEnabled}
+          />
+        ) : view === "agents" ? (
+          <AgentsView
+            agents={agents}
+            onOpen={(a) => openSession(a.sessionKey ?? a.id)}
             keysEnabled={keysEnabled}
           />
         ) : (

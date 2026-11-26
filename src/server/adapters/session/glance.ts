@@ -11,7 +11,12 @@ export function stripAnsi(s: string): string {
   return s.replace(ANSI, "");
 }
 
-/** Pane-only tree: no nodes, just the (ANSI-stripped) glance text. */
+/** Preserve ANSI SGR color/style codes (`ESC[...m`) while stripping cursor/OSC/control escapes. */
+export function keepSgrOnly(s: string): string {
+  return s.replace(ANSI, (m) => (m.startsWith(`${ESC}[`) && m.endsWith("m") ? m : ""));
+}
+
+/** Pane-only tree: no nodes, just the glance text (preserving SGR color codes for AnsiText). */
 export class GlanceFallbackReader {
   read(binding: SessionBinding, glance?: string, degraded?: string[]): ConversationTree {
     const tree: ConversationTree = {
@@ -24,7 +29,7 @@ export class GlanceFallbackReader {
       nodes: {},
       branchPoints: [],
     };
-    if (glance !== undefined) tree.fallbackGlance = stripAnsi(glance);
+    if (glance !== undefined) tree.fallbackGlance = keepSgrOnly(glance);
     if (degraded?.length) tree.degraded = degraded;
     return tree;
   }

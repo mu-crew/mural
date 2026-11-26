@@ -6,6 +6,7 @@ import type {
   SessionBinding,
   TurnNode,
 } from "../../shared/types";
+import { AnsiText } from "../components/AnsiText";
 import { BranchSwitcher } from "../components/BranchSwitcher";
 import { BreadcrumbBar, type Crumbs } from "../components/Breadcrumb";
 import { CommentBox, Composer } from "../components/Composer";
@@ -36,6 +37,7 @@ export interface ThreadViewProps {
   onOpenTask?: (taskKey: string) => void;
   onOpenGraph?: (workstream: string) => void;
   onOpenSession?: (sessionKey: string) => void;
+  onBack?: () => void;
   initialQuery?: string;
   initialLeafId?: string;
   initialBranchOpen?: boolean;
@@ -223,6 +225,7 @@ function ThreadBody({
   onOpenTask,
   onOpenGraph,
   onOpenSession,
+  onBack,
   initialQuery = "",
   initialLeafId,
   initialBranchOpen,
@@ -263,6 +266,15 @@ function ThreadBody({
         onOpenTask={onOpenTask}
         onOpenGraph={onOpenGraph}
       >
+        {onBack && (
+          <button
+            type="button"
+            onClick={onBack}
+            className="rounded border border-zinc-700 px-1.5 py-0.5 text-xs text-zinc-300 hover:bg-zinc-800"
+          >
+            ← Back
+          </button>
+        )}
         <BranchSwitcher
           tree={tree}
           viewLeafId={viewLeaf}
@@ -321,11 +333,9 @@ function ThreadBody({
         </div>
       )}
 
-      <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-3">
+      <div className="min-h-0 flex-1 space-y-3 overflow-y-auto overflow-x-hidden p-3">
         {tree.capability === "pane_only" ? (
-          <pre data-glance className="whitespace-pre-wrap text-xs text-zinc-300">
-            {tree.fallbackGlance ?? "No transcript available."}
-          </pre>
+          <AnsiText text={tree.fallbackGlance ?? "No transcript available."} />
         ) : (
           <>
             {retractedCount > 0 && (
