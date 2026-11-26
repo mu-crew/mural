@@ -1,0 +1,307 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; base-uri 'none'; form-action 'none'">
+  <title>mural · Goal Notebook · wildcard design</title>
+  <style>
+    :root { color-scheme: light; --ink:#222b32; --quiet:#5c6872; --line:#d8dedb; --paper:#fffefb; --blue:#235f93; --green:#267253; --amber:#8a5e13; --red:#ad433c; }
+    * { box-sizing:border-box; }
+    body { margin:0; background:#eef1ed; color:var(--ink); font:14px/1.55 system-ui,-apple-system,sans-serif; }
+    button, input { font:inherit; }
+    button { cursor:pointer; }
+    button:disabled { cursor:not-allowed; opacity:.65; }
+    button:focus-visible, summary:focus-visible { outline:3px solid #538fc1; outline-offset:3px; }
+    header.app { height:59px; background:#212f36; color:#edf4f0; display:flex; align-items:center; gap:35px; padding:0 27px; }
+    .brand { font-size:22px; font-weight:750; letter-spacing:-1px; }
+    .brand span { color:#abd4c1; }
+    nav { display:flex; gap:25px; font-size:13px; color:#c1cdc8; }
+    nav strong { color:white; border-bottom:2px solid #acd8c0; padding:17px 0; }
+    .prototype { margin-left:auto; color:#bfd0c7; font:11px ui-monospace,monospace; }
+    .goalbar { display:flex; align-items:center; flex-wrap:wrap; gap:18px; padding:20px 27px; background:var(--paper); border-bottom:1px solid var(--line); }
+    .task { border:1px solid var(--line); border-left:5px solid #87958e; border-radius:0; padding:9px 14px; background:var(--paper); }
+    .goalbar .task { min-width:400px; }
+    .eyebrow { font-size:10px; font-weight:750; letter-spacing:1.5px; text-transform:uppercase; color:var(--quiet); }
+    h1 { margin:3px 0 0; font-size:19px; line-height:1.4; }
+    h2 { margin:4px 0 13px; font-size:24px; line-height:1.25; letter-spacing:-.5px; }
+    h3 { font-size:16px; margin:5px 0 12px; }
+    p { margin:8px 0 14px; }
+    code, .mono { font:12px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace; }
+    .status { display:inline-flex; align-items:center; gap:6px; padding:2px 7px; border-radius:3px; font-size:11px; background:#e8edf0; color:var(--quiet); }
+    .amber { color:var(--amber); background:#f5eedc; }
+    .green { color:var(--green); background:#e4f1e9; }
+    .blue { color:var(--blue); background:#e6eff6; }
+    .red { color:var(--red); background:#f9e9e5; }
+    .controls { margin-left:auto; display:flex; align-items:center; gap:7px; }
+    .controls button, .smallbutton { padding:5px 11px; border:1px solid #cbd4ce; background:transparent; border-radius:5px; color:var(--quiet); }
+    .controls .active { background:#e8efe9; color:var(--ink); }
+    .workspace { display:grid; grid-template-columns:280px minmax(480px,1fr) 255px; min-height:760px; max-width:1700px; margin:0 auto; }
+    aside.index { border-right:1px solid var(--line); padding:24px 18px; }
+    .index h3 { font-size:12px; letter-spacing:.3px; }
+    .index section { margin-bottom:30px; }
+    .index .task { margin:10px 0; font-size:12px; }
+    .count { float:right; font:12px ui-monospace,monospace; color:var(--quiet); }
+    .muted { color:var(--quiet); }
+    .tiny { font-size:11px; }
+    .gap { padding:12px; background:#f6f2e7; border-left:3px solid #c7ad71; font-size:12px; }
+    .thread { border:1px solid #aebfc4; border-radius:17px; padding:11px 13px; background:var(--paper); }
+    button.thread { width:100%; text-align:left; }
+    .thread.selected { outline:2px solid #435b69; outline-offset:2px; }
+    .harness { display:inline-flex; align-items:center; justify-content:center; width:25px; height:25px; border:1px solid #b0c0c4; border-radius:50%; font-size:11px; font-weight:700; margin-right:5px; }
+    .index .thread { margin:12px 0; }
+    .index .thread p { margin:3px 0; }
+    .shelf-label { padding:6px 0; border-bottom:1px solid var(--line); font-size:11px; color:var(--quiet); }
+    .entry { display:block; width:100%; border:0; border-left:2px solid transparent; text-align:left; padding:10px 8px; background:transparent; color:var(--ink); }
+    .entry:hover { background:#e3e9e2; }
+    .entry[aria-current="true"] { border-left-color:#304b5c; background:#e0e8e2; }
+    main { background:var(--paper); min-width:0; }
+    .readerbar { border-bottom:1px solid var(--line); padding:15px 28px; display:flex; justify-content:space-between; gap:12px; color:var(--quiet); font-size:12px; }
+    .reader { padding:30px 38px 25px; max-width:1000px; }
+    .reader[hidden] { display:none; }
+    .notice { padding:10px 14px; background:#edf2f4; border-left:3px solid #88a0ae; color:#405361; font-size:12px; margin:17px 0 24px; }
+    .turn { position:relative; padding:5px 0 19px 28px; border-left:1px solid #c8d2cd; margin-left:6px; }
+    .turn::before { content:""; position:absolute; width:11px; height:11px; border-radius:50%; background:var(--paper); border:2px solid #597381; left:-6px; top:10px; }
+    .turn .eyebrow { margin-bottom:7px; }
+    blockquote { margin:12px 0 18px; font-size:19px; font-weight:500; line-height:1.5; }
+    details { border-top:1px solid var(--line); padding:12px 0; }
+    summary { cursor:pointer; font-size:13px; }
+    details p { margin:12px 0 3px; }
+    .tool { padding:7px 0; color:var(--quiet); font-size:12px; }
+    .receipt { display:flex; align-items:flex-start; gap:10px; border-bottom:1px solid var(--line); padding:13px 0; }
+    .receipt strong { display:block; }
+    .receipt p { margin:4px 0; }
+    .diamond { flex:none; width:16px; height:16px; transform:rotate(45deg); border:1px solid #7d8a90; margin:8px 4px; background:#e8edef; }
+    .wave { position:relative; padding:15px 18px; border:1px solid #aebdb6; background:#edf2ec; box-shadow:3px 3px 0 #d4dfd5,6px 6px 0 #e5ebe3; margin:18px 7px 22px 0; }
+    .wave strong { font-size:17px; }
+    .wave .tally { display:flex; gap:8px; flex-wrap:wrap; margin-top:9px; }
+    .return { display:flex; align-items:center; gap:10px; flex-wrap:wrap; margin-top:22px; padding:15px 0; border-top:1px solid var(--line); font-size:12px; }
+    .return button { margin-left:auto; border:0; background:#2a4c40; color:white; padding:8px 13px; border-radius:5px; }
+    .composer { display:flex; align-items:center; gap:10px; padding:13px 16px; background:#f3f5f0; border:1px solid var(--line); border-radius:7px; color:var(--quiet); font-size:12px; }
+    .composer button { margin-left:auto; padding:5px 12px; }
+    aside.receipts { border-left:1px solid var(--line); padding:25px 18px; }
+    .receipt-panel { border-bottom:1px solid var(--line); padding-bottom:18px; margin-bottom:20px; font-size:12px; }
+    .receipt-panel p { margin:8px 0; }
+    .avatar { display:inline-flex; width:25px; height:25px; align-items:center; justify-content:center; border:1px solid #7c8f85; margin-right:6px; font-size:12px; vertical-align:middle; background:#f6f8f3; }
+    .person { border-radius:50%; }
+    .agent { clip-path:polygon(25% 0,75% 0,100% 50%,75% 100%,25% 100%,0 50%); background:#dae4db; }
+    .daemon { clip-path:polygon(30% 0,70% 0,100% 30%,100% 70%,70% 100%,30% 100%,0 70%,0 30%); border:2px dotted #8b9990; }
+    .unknown { border-radius:50%; border-style:dotted; }
+    .legend { display:grid; grid-template-columns:25px 1fr; gap:10px 7px; align-items:center; }
+    .shape-task { width:21px; height:17px; border:1px solid #73817c; border-left:3px solid #73817c; }
+    .shape-thread { width:23px; height:17px; border:1px solid #73817c; border-radius:9px; }
+    .shape-branch { border:2px solid #73817c; border-radius:50%; width:10px; height:10px; margin-left:6px; }
+    .shape-wave { width:18px; height:14px; border:1px solid #73817c; box-shadow:2px 2px 0 #bdc7c0,4px 4px 0 #dce3dc; }
+    svg { max-width:100%; height:auto; }
+    .forkmap { margin:20px 0; padding:16px; border:1px solid var(--line); border-radius:8px; background:#f6f8f3; }
+    .roster { display:grid; grid-template-columns:1fr 1fr; gap:8px 18px; }
+    .check { display:flex; align-items:center; gap:5px; border-bottom:1px solid var(--line); padding:8px 0; font-size:12px; }
+    .check .diamond { width:11px; height:11px; margin:4px; }
+    footer { padding:12px 27px; border-top:1px solid var(--line); font-size:11px; color:var(--quiet); }
+    .toast { min-height:22px; font-size:11px; color:var(--quiet); padding-top:8px; }
+    @media (max-width:1150px) { .workspace { grid-template-columns:255px minmax(0,1fr); } aside.receipts { display:none; } .reader { padding:25px; } }
+    @media (max-width:720px) { header.app { gap:20px; padding:0 15px; } nav { gap:14px; } .prototype { display:none; } .goalbar { padding:15px; } .goalbar .task { min-width:0; width:100%; } .controls { margin-left:0; } .workspace { display:flex; flex-direction:column; } aside.index { border-right:0; border-bottom:1px solid var(--line); padding:18px; } .index section { margin-bottom:16px; } .readerbar { padding:12px 18px; } .reader { padding:22px 18px; } .roster { grid-template-columns:1fr; } }
+  </style>
+</head>
+<body>
+  <header class="app">
+    <div class="brand">mu<span>ral</span></div>
+    <nav aria-label="Existing mural navigation"><span>Next</span><span>Agents</span><strong>Graph</strong></nav>
+    <div class="prototype">ATTEMPT 5 / LOCAL STATIC MOCKUP</div>
+  </header>
+  <div class="goalbar">
+    <div class="task">
+      <div class="eyebrow">Pinned goal · stays here while you explore</div>
+      <h1>☐ <code>vtmux-osc75xx/osc75xx</code></h1>
+      <div class="tiny muted">39 direct blockers · measured topology, status not supplied</div>
+    </div>
+    <div><div class="eyebrow">Graph lens</div><strong>Goal Notebook</strong><div class="tiny muted">Read the decision. Keep the way home.</div></div>
+    <div class="controls">
+      <button id="back" type="button" aria-label="Previous selection" title="Alt+[">←</button>
+      <button id="forward" type="button" aria-label="Next selection" title="Alt+]">→</button>
+      <button type="button" data-view="goal">⌖ Goal</button>
+      <span class="status">Notebook</span>
+      <button type="button" disabled title="Existing DAG is retained in the product; not implemented in this fixture">DAG</button>
+    </div>
+  </div>
+  <div class="workspace">
+    <aside class="index" aria-label="Goal index and unlinked context">
+      <section>
+        <div class="eyebrow">01 · Goal index</div>
+        <h3>Dependency neighbourhood <span class="count">39</span></h3>
+        <button class="entry" type="button" data-view="goal">☐ <code>osc75xx</code> · pinned umbrella</button>
+        <div class="gap">Exact task DAG.<br>Blocker IDs are not supplied by this ground-truth fixture; the product lists them from the SDK.</div>
+      </section>
+      <section>
+        <div class="eyebrow">02 · Context shelf</div>
+        <div class="shelf-label">User-chosen sources · NOT task relations</div>
+        <button class="thread selected" type="button" data-view="thread" aria-current="true">
+          <span class="harness">pi</span><strong>Orchestrator</strong>
+          <p class="mono">pi:01a2172d…</p>
+          <span class="tiny muted">vtmux-osc75xx · manual context</span>
+        </button>
+        <button class="entry" type="button" data-view="fork">⎇ Measured fork specimen <span class="count">aiv</span></button>
+        <button class="entry" type="button" data-view="wave">▤ Measured wave specimen <span class="count">77</span></button>
+        <button class="entry" type="button" data-view="future">⎇ Future goal loop <span class="count">demo</span></button>
+      </section>
+      <section>
+        <div class="eyebrow">Other measured goal shapes</div>
+        <div class="task"><code>aiv-blog/blog-p0</code><br><span class="muted tiny">85 direct blockers · 87 transitive max</span></div>
+        <div class="task"><code>mural-graph/graph_design</code><br><span class="muted tiny">6 blockers</span></div>
+        <p class="tiny muted">Prefer umbrellas in the picker.<br>229 of 232 work goals have no blockers.</p>
+      </section>
+    </aside>
+    <main>
+      <div class="readerbar"><span id="location">Context shelf / pi:01a2172d…</span><span>One reader · selection history preserved</span></div>
+      <section class="reader" id="view-thread" aria-labelledby="thread-heading">
+        <div class="eyebrow">Selected thread · transcript-derived summary, not quoted output</div>
+        <h2 id="thread-heading">One conversation.<br>Two actor identities.</h2>
+        <div class="thread"><span class="harness">pi</span><strong>pi:01a2172d…</strong> <span class="status">State not supplied</span><div class="tiny muted">Stable UUID identity · no title or pane in the key</div></div>
+        <div class="notice"><strong>No exact historical work-task link.</strong> This thread was placed on the context shelf manually. No arrow connects it to the pinned goal.</div>
+        <div class="turn">
+          <div class="eyebrow">User-prompt rail · layout specimen</div>
+          <blockquote>Inspect the decision where work was split.</blockquote>
+          <p class="tiny muted">Display instruction, not a transcript quotation. User inputs become navigation anchors; this fixture does not invent prompt IDs.</p>
+          <details>
+            <summary>⌘ bash · 11 calls contain 42 <code>mu task add</code> commands</summary>
+            <p class="tiny muted">Measured in the caller transcript. One tool call can create many tasks; 26 assistant messages have parallel tool calls. Timestamps cannot supply exact task anchors.</p>
+          </details>
+        </div>
+        <div class="receipt">
+          <span class="diamond" aria-hidden="true"></span>
+          <div><strong>⇢ 18 delegate adds · session-exact actor</strong><p class="tiny muted"><code>pi:01a2172d…</code> is recorded as actor. This is a session aggregate, not a claim that all 18 form one wave.</p><span class="status blue">Exact session · anchor absent</span></div>
+        </div>
+        <div class="receipt">
+          <span class="shape-task" aria-hidden="true" style="margin-top:7px;flex:none"></span>
+          <div><strong>＋ 40 work-task adds · actor mtrojer</strong><p class="tiny muted">The measured transcript establishes context for a human reader. Current SDK data does not establish which task belongs to which thread or tool call.</p><span class="status amber">Provenance gap</span></div>
+        </div>
+        <details>
+          <summary>◉ Live-only spawn receipt · worker-15</summary>
+          <p class="tiny muted">Measured <code>worker-15.spawner = pi:01a2172d…</code>. The row disappears on close, and DashboardAgent does not expose it today. Product rendering waits for the SDK; this mockup illustrates the source limitation.</p>
+        </details>
+        <div class="return"><span>↩ Return destination unknown · completion is not acceptance</span><button type="button" data-view="goal">Back to pinned goal</button></div>
+        <div class="composer"><span>Read-only fixture · no agent receives input</span><button type="button" disabled>Send</button></div>
+      </section>
+      <section class="reader" id="view-goal" hidden aria-labelledby="goal-heading">
+        <div class="eyebrow">Pinned task · exact task structure</div>
+        <h2 id="goal-heading">OSC75xx</h2>
+        <div class="task"><code>vtmux-osc75xx/osc75xx</code><p>39 direct blockers</p><span class="status">Task status not supplied in ground truth</span></div>
+        <div class="notice">The notebook keeps the goal visible, even when the thread relationship is unavailable. An empty evidence list is a data limitation, not proof nobody worked on the task.</div>
+        <h3>Working context</h3>
+        <p>A current live owner can link to its session when the binding is exact. Closed workers cannot be attributed from agent name and time alone.</p>
+        <button class="thread" type="button" data-view="thread"><span class="harness">pi</span>Open user-chosen context · <code>01a2172d…</code><br><span class="tiny muted">Manual selection; not a “created by” relationship</span></button>
+        <details open><summary>Why not draw the missing edge?</summary><p class="tiny muted">Work-task add, claim, close and block are 0% session-exact today. Agent-name/time inference only raises coverage to roughly 28–41%, depends on local disk, and cannot create an exact turn.</p></details>
+      </section>
+      <section class="reader" id="view-fork" hidden aria-labelledby="fork-heading">
+        <div class="eyebrow">Measured specimen · separate aiv context</div>
+        <h2 id="fork-heading">A fork with an exact origin.</h2>
+        <div class="notice">This is not part of the OSC75xx goal. The pin is navigation context, not a membership assertion. Abbreviated IDs are copied from ground truth.</div>
+        <div class="forkmap">
+          <svg viewBox="0 0 650 200" role="img" aria-label="Aiv parent 01a1e942 forks at shared assistant entry 12a6fb3c into child 01a1e95c. The parent has five subsequent entries.">
+            <path d="M65 65 H285 H580 M285 65 V150 H580" fill="none" stroke="#536e63" stroke-width="2"/>
+            <rect x="15" y="20" width="220" height="44" rx="16" fill="#fffefb" stroke="#849c90"/>
+            <text x="28" y="47" font-family="monospace" font-size="13" fill="#222b32">pi parent …01a1e942</text>
+            <circle cx="285" cy="65" r="6" fill="#fffefb" stroke="#536e63" stroke-width="2"/>
+            <text x="258" y="37" font-family="monospace" font-size="12" fill="#222b32">12a6fb3c</text>
+            <text x="330" y="52" font-family="system-ui" font-size="12" fill="#5c6872">5 later parent entries</text>
+            <rect x="350" y="123" width="245" height="50" rx="17" fill="#fffefb" stroke="#849c90"/>
+            <text x="365" y="153" font-family="monospace" font-size="13" fill="#222b32">pi child …01a1e95c</text>
+            <text x="18" y="194" font-family="system-ui" font-size="12" fill="#5c6872">Solid path = shared entry IDs, not timestamp inference</text>
+          </svg>
+        </div>
+        <div class="turn"><div class="eyebrow">Owning user prompt · text not supplied</div><p>Display the fork control here in the product. Preserve the actual assistant entry as the exact origin receipt.</p><div class="tool">⎇ Origin entry <code>12a6fb3c</code> · assistant</div><span class="status green">51 shared IDs · exact entry</span></div>
+        <details><summary>What happens if the parent file disappears?</summary><p class="tiny muted">Keep the parent path if available and mark its transcript unavailable. Do not infer an origin from a nearby timestamp. Codex's UUID-only parent relation opens the session without a turn jump.</p></details>
+        <div class="return"><span>No joined result recorded in this specimen</span><button type="button" data-view="goal">Back to pinned goal</button></div>
+      </section>
+      <section class="reader" id="view-wave" hidden aria-labelledby="wave-heading">
+        <div class="eyebrow">Measured scale specimen · not linked to this goal</div>
+        <h2 id="wave-heading">Seventy-seven checks.<br>One closed entry.</h2>
+        <div class="wave"><strong>⇉ scratch / docs-refute</strong><div class="tally"><span class="status">77 members · largest measured wave</span><span class="status">Verdict tally not supplied</span></div></div>
+        <div class="notice">Historical waves are grouped by caller, workstream and label. This fixture omits the caller UUID because ground truth does not supply it; label alone is not a unique wave identity.</div>
+        <h3>Pruning is part of the picture</h3>
+        <p>About 89% of all historical delegates lack both a call row and a session file. That global proportion does not tell us how many of these 77 remain.</p>
+        <details><summary>History recovery boundary</summary><p class="tiny muted">Wave membership and caller survive in op payloads; judged targets do not. The product needs an upstream SDK payload reader before displaying this historical aggregate. No raw SQL and no reconstructed targets.</p></details>
+        <h3>A wave of 20 in the proposed interface</h3>
+        <div class="wave"><strong>⇉ Explore OSC75xx alternatives</strong><div class="tally"><span class="status blue">Synthetic future-action example</span><span class="status green">12 ✓ confirmed</span><span class="status red">3 × refuted</span><span class="status amber">5 ? pending</span></div></div>
+        <details><summary>Expand synthetic roster · 20 checks</summary><div id="roster" class="roster"></div><p class="tiny muted">Every row here is invented demonstration data. A real roster is keyed by call ID, pages +20, and distinguishes call state from verdict.</p></details>
+        <div class="return"><span>20 results do not imply 20 accepted decisions</span><button type="button" data-view="goal">Back to pinned goal</button></div>
+      </section>
+      <section class="reader" id="view-future" hidden aria-labelledby="future-heading">
+        <div class="eyebrow">Synthetic future-action journey · v0.4+ contract required</div>
+        <h2 id="future-heading">Follow the chosen path.<br>Fold the rest away.</h2>
+        <div class="notice">All branch labels, counts, states and the returned decision below are invented to demonstrate the proposed workflow, not existing OSC75xx history.</div>
+        <div class="turn"><div class="eyebrow">User prompt · exact action anchor required</div><blockquote>Which OSC75xx approach should we ship?</blockquote><span class="status blue">⎇ 4 alternatives · synthetic</span><p class="tiny muted">Origin: selected user entry + current leaf; return destination: pinned goal. These must be recorded by the future write contract.</p></div>
+        <details><summary>⎇ Three sibling paths folded · synthetic</summary><p class="tiny muted">A · alternate framing<br>B · deeper compatibility exploration<br>C · exploratory implementation<br>Inactive is not automatically abandoned. The real UI stores a chosen state only when the user explicitly drops a path.</p></details>
+        <div class="turn"><div class="eyebrow">Selected child · D</div><div class="thread"><span class="harness">pi</span>Compare the simpler implementation <span class="status blue">Synthetic branch</span></div><div class="wave"><strong>⇉ Compatibility checks · 20</strong><p class="tiny muted">Fan-out stays one outline entry. Open the roster to read an individual verdict.</p></div></div>
+        <div class="turn"><div class="eyebrow">Explicit return · demonstration only</div><div class="task">☐ <code>demo/compatibility-result</code><br>Promoted branch result · synthetic task</div><p>↩ Accept the selected result into the original question.</p><p class="tiny muted">A receipt must name source call/branch, target goal and the acceptance note. A closed task by itself is not a join.</p></div>
+        <div class="return"><span>Origin → branch → result → pinned goal</span><button type="button" data-view="goal">Back to pinned goal</button></div>
+        <div class="composer"><span>No fork, split, promote or join commands run in this mockup</span><button type="button" disabled>Fork from here</button></div>
+      </section>
+    </main>
+    <aside class="receipts" aria-label="Evidence and visual vocabulary">
+      <div class="receipt-panel"><div class="eyebrow">Evidence, not confidence theatre</div><h3>What can this view know?</h3><p><span class="status green">Exact</span> Relation named by its source.</p><p><span class="status">Entry / session</span> Precision never silently upgrades.</p><p><span class="status amber">Live only</span> Binding may disappear.</p><p><span class="status">Unavailable</span> Not “nothing happened.”</p></div>
+      <div class="receipt-panel"><div class="eyebrow">Shape = entity</div><div class="legend" style="margin-top:15px"><span class="shape-task"></span><span>Task</span><span class="diamond" style="width:12px;height:12px"></span><span>Delegate check</span><span class="shape-thread"></span><span>Thread / harness badge</span><span class="shape-branch"></span><span>User-prompt fork point</span><span class="shape-wave"></span><span>Wave / outcome tally</span></div></div>
+      <div class="receipt-panel"><div class="eyebrow">Actor ≠ session</div><p><span class="avatar person">♙</span>mtrojer · OS user</p><p><span class="avatar agent">pi</span>worker-15 · agent</p><p><span class="avatar daemon">⚙</span>reaper · daemon</p><p><span class="avatar unknown">?</span>NULL · unclassified</p><p class="tiny muted">Remote martintrojer is not automatically “you.” An agent name can cover many fresh sessions.</p></div>
+      <div class="receipt-panel"><div class="eyebrow">Degraded access</div><p><span class="status">remote · pane_only</span></p><p>Exact UUID, if exposed, stays the identity. Otherwise pane key only. Glance is not a transcript or a fork tree.</p><p class="tiny muted">No guessed task links. No guessed turns. No zero-filled verdicts.</p></div>
+      <div class="tiny muted">Measured: crew-ladder has 376 sessions / 18 agent names. Target: 40 virtualized index rows and one reader; not a measured performance result.</div>
+      <div id="announcement" class="toast" role="status" aria-live="polite"></div>
+    </aside>
+  </div>
+  <footer>Ground truth: 2026-11-26 · Measured facts, missing fields and synthetic future states are labelled separately. No network, dependencies, persistence or real write actions. Click shelf entries, expand details, use Goal or Alt+[ / Alt+] to navigate.</footer>
+  <script>
+    const views = ['goal', 'thread', 'fork', 'wave', 'future'];
+    const labels = { goal:'Pinned goal / vtmux-osc75xx/osc75xx', thread:'Context shelf / pi:01a2172d…', fork:'Unlinked specimen / aiv fork', wave:'Unlinked specimen / scratch docs-refute', future:'Synthetic future goal loop / not historical data' };
+    const historyStack = ['thread'];
+    let position = 0;
+    const scrollPositions = {};
+    function show(view, push = true) {
+      if (!views.includes(view)) return;
+      const old = historyStack[position];
+      if (push) {
+        if (old === view) return;
+        scrollPositions[old] = window.scrollY;
+        historyStack.splice(position + 1);
+        historyStack.push(view);
+        position++;
+      }
+      for (const name of views) document.getElementById('view-' + name).hidden = name !== view;
+      for (const button of document.querySelectorAll('.index [data-view]')) {
+        button.setAttribute('aria-current', String(button.dataset.view === view));
+        button.classList.toggle('selected', button.classList.contains('thread') && button.dataset.view === view);
+      }
+      document.getElementById('location').textContent = labels[view];
+      document.getElementById('back').disabled = position === 0;
+      document.getElementById('forward').disabled = position === historyStack.length - 1;
+      document.getElementById('announcement').textContent = 'Opened ' + labels[view];
+      window.scrollTo(0, scrollPositions[view] || 0);
+    }
+    function step(delta) {
+      const next = position + delta;
+      if (next < 0 || next >= historyStack.length) return;
+      scrollPositions[historyStack[position]] = window.scrollY;
+      position = next;
+      show(historyStack[position], false);
+    }
+    document.querySelectorAll('[data-view]').forEach(button => button.addEventListener('click', () => show(button.dataset.view)));
+    document.getElementById('back').addEventListener('click', () => step(-1));
+    document.getElementById('forward').addEventListener('click', () => step(1));
+    document.addEventListener('keydown', event => {
+      if (event.altKey && (event.code === 'BracketLeft' || event.code === 'BracketRight')) {
+        event.preventDefault();
+        step(event.code === 'BracketLeft' ? -1 : 1);
+      }
+    });
+    for (let i = 1; i <= 20; i++) {
+      const state = i <= 12 ? '✓ confirmed' : i <= 15 ? '× refuted' : '? pending';
+      const row = document.createElement('div');
+      row.className = 'check';
+      const diamond = document.createElement('span');
+      diamond.className = 'diamond';
+      diamond.setAttribute('aria-hidden', 'true');
+      row.append(diamond, document.createTextNode('demo-check-' + String(i).padStart(2, '0') + ' · ' + state));
+      document.getElementById('roster').append(row);
+    }
+    show('thread', false);
+  </script>
+</body>
+</html>
