@@ -1,6 +1,8 @@
+import { useState } from "react";
 import type { SessionBinding, TaskDetail } from "../../shared/types";
 import { PlacementBadge } from "../components/Badges";
 import { BreadcrumbBar, type Crumbs } from "../components/Breadcrumb";
+import { HumanizedNote, ModeToggle, type NoteMode } from "../components/HumanizedNote";
 import { MarkdownBody } from "../components/Markdown";
 import { useJson } from "../lib/useJson";
 
@@ -41,6 +43,7 @@ function Body({
   onOpenSession,
   onOpenGraph,
 }: TaskDetailViewProps & { detail: TaskDetail }) {
+  const beautify = useBeautify(detail);
   return (
     <section
       data-task-detail
@@ -110,14 +113,27 @@ function Body({
         )}
 
         <div>
-          <h2 className="mb-1 text-sm font-medium">Notes</h2>
+          <div className="mb-1 flex items-center gap-2">
+            <h2 className="text-sm font-medium">Notes</h2>
+            {detail.notes.length > 0 && <BeautifyBar b={beautify} />}
+          </div>
+          {beautify.mode === "beautified" && beautify.markdown !== null && (
+            <div data-beautified className="mb-2 rounded border border-blue-900 p-2">
+              <MarkdownBody text={beautify.markdown} />
+            </div>
+          )}
           <ol data-notes className="space-y-2">
             {detail.notes.map((n) => (
               <li key={n.seq} className="rounded border border-zinc-700 p-2">
                 <div className="mb-1 text-[11px] text-zinc-500">
                   #{n.seq} · {n.kind} · {n.author} · {n.at}
                 </div>
-                <MarkdownBody text={n.text} />
+                {beautify.mode === "beautified" && beautify.markdown !== null ? null : (
+                  <HumanizedNote
+                    text={n.text}
+                    mode={beautify.mode === "raw" ? "raw" : "formatted"}
+                  />
+                )}
               </li>
             ))}
             {detail.notes.length === 0 && <li className="text-xs text-zinc-500">No notes.</li>}
@@ -136,5 +152,59 @@ function Body({
         )}
       </div>
     </section>
+  );
+}
+
+function useBeautify(detail: TaskDetail) {
+  const [mode, setMode] = useState<NoteMode>("formatted");
+  const [markdown, setMarkdown] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const run = async () => {
+    if (markdown !== null) return setMode("beautified");
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await fetch(
+        `/api/tasks/${encodeURIComponent(detail.workstream)}/${encodeURIComponent(detail.id)}/beautify`,
+        { method: "POST" },
+      );
+      const j = (await res.json().catch(() => ({}))) as { markdown?: string; message?: string };
+      if (!res.ok || typeof j.markdown !== "string")
+        throw new Error(j.message ?? `${res.status} ${res.statusText}`);
+      setMarkdown(j.markdown);
+      setMode("beautified");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return { mode, setMode, markdown, busy, error, run };
+}
+
+function BeautifyBar({ b }: { b: ReturnType<typeof useBeautify> }) {
+  return (
+    <div className="flex items-center gap-2">
+      <ModeToggle
+        modes={b.markdown !== null ? ["beautified", "formatted", "raw"] : ["formatted", "raw"]}
+        mode={b.mode}
+        onChange={b.setMode}
+      />
+      <button
+        type="button"
+        data-beautify
+        disabled={b.busy}
+        onClick={() => void b.run()}
+        className="rounded border border-zinc-700 px-1.5 py-0.5 text-[11px] text-zinc-300 disabled:opacity-50"
+      >
+        {b.busy ? "Beautifying…" : "✨ Beautify"}
+      </button>
+      {b.error && (
+        <span role="alert" className="text-[11px] text-red-400">
+          {b.error}
+        </span>
+      )}
+    </div>
   );
 }
