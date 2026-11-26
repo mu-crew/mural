@@ -41,3 +41,8 @@ In `Next` (and anywhere both appear: Agents, Cmd+K, Graph side panels), task ite
   - Direct keyboard tab switching (e.g. `1`/`2`/`3`/`4` or `g n`/`g a`/`g g`/`g o` when not typing).
   - Consistent `j`/`k`/`Enter`/`Space`/`Esc`/`/`/`?` across every list, canvas, outline, drawer, and modal (no focus traps, no key collisions, deterministic `Esc` peel-off order).
   - Every keybinding shown in `?` (`ShortcutHelp`) verified against real handlers, and every handler documented in `?`.
+
+## v0.4.0
+- **Task & Note Humanizer + `Beautify` button**:
+  - **Best-effort heuristic humanizer (instant, default on, with `Formatted | Raw` toggle)**: turns terse agent-written `mu` task briefs, verdicts, and close evidence (`GOAL:`, `INTERFACES:`, `FILES:`, `DONE WHEN:`, `VERIFY:`, `VERDICT:`, `EVIDENCE:`, `CLOSE:`, semicolon-packed evidence lines) into readable sections, bullet lists, file-path chips, and key-value tables without mutating the underlying note.
+  - **On-demand `Beautify` button (agent-powered)**: runs a fast agent pass over the whole task + all its notes, verdicts, and comments to produce a clean, human-readable report (summary, decision/verdict table, timeline, clickable file/turn links), cached per `(taskKey, latestNoteSeq)` with a `Beautified | Formatted | Raw` toggle.
