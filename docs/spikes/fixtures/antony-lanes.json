@@ -1,0 +1,1164 @@
+{
+ "workstream": "antony-lanes",
+ "exportedAt": "2026-11-26T07:56:20.181Z",
+ "note": "from=blocker, to=blocked (mu task_edges). Read-only mu sql export.",
+ "nodes": [
+  {
+   "id": "task_0",
+   "title": "antony lanes: umbrella",
+   "kind": "work",
+   "status": "CLOSED",
+   "substate": "done"
+  },
+  {
+   "id": "rename",
+   "title": "Rename skills/verify to skills/antony",
+   "kind": "work",
+   "status": "CLOSED",
+   "substate": "done"
+  },
+  {
+   "id": "snapshot",
+   "title": "breeze/lean snapshot and sync script",
+   "kind": "work",
+   "status": "CLOSED",
+   "substate": "done"
+  },
+  {
+   "id": "move_skill",
+   "title": "Move lhl-verify v4 into breeze/",
+   "kind": "work",
+   "status": "CLOSED",
+   "substate": "done"
+  },
+  {
+   "id": "skill_md",
+   "title": "SKILL.md: fork, ground rules, preflight, scout, wording",
+   "kind": "work",
+   "status": "CLOSED",
+   "substate": "done"
+  },
+  {
+   "id": "bundle",
+   "title": "Bundle: scrub, headers, CI for breeze",
+   "kind": "work",
+   "status": "CLOSED",
+   "substate": "done"
+  },
+  {
+   "id": "eval_v4",
+   "title": "LeanifiedHL eval: install a skill from a pinned repo (v4 first)",
+   "kind": "work",
+   "status": "CLOSED",
+   "substate": "done"
+  },
+  {
+   "id": "baseline",
+   "title": "Run the v4 baseline eval",
+   "kind": "work",
+   "status": "CLOSED",
+   "substate": "wontfix"
+  },
+  {
+   "id": "eval_antony",
+   "title": "LeanifiedHL eval: stage antony from a built bundle",
+   "kind": "work",
+   "status": "CLOSED",
+   "substate": "wontfix"
+  },
+  {
+   "id": "gate_run",
+   "title": "Run the gate: moved skill vs v4 baseline",
+   "kind": "work",
+   "status": "CLOSED",
+   "substate": "wontfix"
+  },
+  {
+   "id": "lhl_delete",
+   "title": "LeanifiedHL: delete lhl-skill's skill code",
+   "kind": "work",
+   "status": "CLOSED",
+   "substate": "done"
+  },
+  {
+   "id": "scout_smoke",
+   "title": "Scout smoke test",
+   "kind": "work",
+   "status": "CLOSED",
+   "substate": "done"
+  },
+  {
+   "id": "review_rename",
+   "title": "Review rename",
+   "kind": "work",
+   "status": "CLOSED",
+   "substate": "rejected"
+  },
+  {
+   "id": "review_snapshot",
+   "title": "Review snapshot",
+   "kind": "work",
+   "status": "CLOSED",
+   "substate": "rejected"
+  },
+  {
+   "id": "review_move_skill",
+   "title": "Review move_skill",
+   "kind": "work",
+   "status": "CLOSED",
+   "substate": "rejected"
+  },
+  {
+   "id": "review_skill_md",
+   "title": "Review skill_md",
+   "kind": "work",
+   "status": "CLOSED",
+   "substate": "rejected"
+  },
+  {
+   "id": "review_bundle",
+   "title": "Review bundle",
+   "kind": "work",
+   "status": "CLOSED",
+   "substate": "rejected"
+  },
+  {
+   "id": "review_eval_v4",
+   "title": "Review eval_v4",
+   "kind": "work",
+   "status": "CLOSED",
+   "substate": "rejected"
+  },
+  {
+   "id": "review_eval_antony",
+   "title": "Review eval_antony",
+   "kind": "work",
+   "status": "CLOSED",
+   "substate": "wontfix"
+  },
+  {
+   "id": "review_lhl_delete",
+   "title": "Review lhl_delete",
+   "kind": "work",
+   "status": "CLOSED",
+   "substate": "done"
+  },
+  {
+   "id": "review_scout_smoke",
+   "title": "Review scout_smoke",
+   "kind": "work",
+   "status": "CLOSED",
+   "substate": "rejected"
+  },
+  {
+   "id": "human_needed_after_rename_move_skill",
+   "title": "human needed: after rename+move_skill merge: archive ai-verification-lhl-s",
+   "kind": "human",
+   "status": "OPEN",
+   "substate": "parked"
+  },
+  {
+   "id": "human_needed_at_the_end_push_antony",
+   "title": "human needed: at the end: push antony-lanes / LeanifiedHL branches and ope",
+   "kind": "human",
+   "status": "CLOSED",
+   "substate": "done"
+  },
+  {
+   "id": "human_needed_before_publishing_release",
+   "title": "human needed: before publishing: release clearance for the whole bundle; a",
+   "kind": "human",
+   "status": "OPEN",
+   "substate": "parked"
+  },
+  {
+   "id": "human_needed_lean_semantics_github",
+   "title": "human needed: lean-semantics: .github/workflows/ci.yml:33 says 'auto-merge",
+   "kind": "human",
+   "status": "CLOSED",
+   "substate": "done"
+  },
+  {
+   "id": "human_needed_the_eval_baseline_gate_run",
+   "title": "human needed: the eval (baseline, gate_run) cannot run from agent panes he",
+   "kind": "human",
+   "status": "CLOSED",
+   "substate": "done"
+  },
+  {
+   "id": "rename_foreign_link",
+   "title": "Both installers delete a verify symlink whose target is outside this checkout",
+   "kind": "work",
+   "status": "CLOSED",
+   "substate": "done"
+  },
+  {
+   "id": "rename_relative_link",
+   "title": "Both installers leave relative verify links to the old checkout path",
+   "kind": "work",
+   "status": "CLOSED",
+   "substate": "done"
+  },
+  {
+   "id": "rename_old_headings",
+   "title": "Skill and public README still present Verify as their title",
+   "kind": "work",
+   "status": "CLOSED",
+   "substate": "done"
+  },
+  {
+   "id": "rename_bundle_csharp_ref",
+   "title": "Built bundle still points C# readers at the removed skills/verify path",
+   "kind": "work",
+   "status": "CLOSED",
+   "substate": "wontfix"
+  },
+  {
+   "id": "rename_two_commits",
+   "title": "Rename was delivered as two commits, not the one specified in Order step 1",
+   "kind": "work",
+   "status": "CLOSED",
+   "substate": "wontfix"
+  },
+  {
+   "id": "rename_fast_gate_exit",
+   "title": "Documented fast gate exits 1 before breeze exists",
+   "kind": "work",
+   "status": "CLOSED",
+   "substate": "done"
+  },
+  {
+   "id": "human_needed_cert_lane_csem_verifier",
+   "title": "human needed: cert lane: csem-verifier branch declares no licence yet; own",
+   "kind": "human",
+   "status": "OPEN",
+   "substate": "parked"
+  },
+  {
+   "id": "v4_resume_source",
+   "title": "v4 resume silently accepts results from another skill source",
+   "kind": "work",
+   "status": "CLOSED",
+   "substate": "done"
+  },
+  {
+   "id": "v4_install_root",
+   "title": "v4 packet breaks the pinned skill’s documented ROOT lookup",
+   "kind": "work",
+   "status": "CLOSED",
+   "substate": "done"
+  },
+  {
+   "id": "v4_regrade_source",
+   "title": "Standalone grade.py ignores the v4 source configuration",
+   "kind": "work",
+   "status": "CLOSED",
+   "substate": "done"
+  },
+  {
+   "id": "v4_resume_startup",
+   "title": "Failed v4 adapter startup persists as a completed sample",
+   "kind": "work",
+   "status": "CLOSED",
+   "substate": "done"
+  },
+  {
+   "id": "v4_original_replay",
+   "title": "Unattended v4 baseline neither requires nor checks replay on original source",
+   "kind": "work",
+   "status": "CLOSED",
+   "substate": "done"
+  },
+  {
+   "id": "v4_downgrade_count",
+   "title": "Replay summary counts suspicions, not confirmed-to-suspected transitions",
+   "kind": "work",
+   "status": "CLOSED",
+   "substate": "done"
+  },
+  {
+   "id": "human_needed_cert_lane_gate_tell_the",
+   "title": "human needed: cert lane gate: tell the orchestrator when proofcert's clean",
+   "kind": "human",
+   "status": "CLOSED",
+   "substate": "done"
+  },
+  {
+   "id": "human_needed_lean_semantics_languages",
+   "title": "human needed: lean-semantics: Languages/CSharp/README.md:22 cites skills/v",
+   "kind": "human",
+   "status": "CLOSED",
+   "substate": "done"
+  },
+  {
+   "id": "review_rename_2",
+   "title": "Review rename (round 2)",
+   "kind": "work",
+   "status": "CLOSED",
+   "substate": "rejected"
+  },
+  {
+   "id": "v4_clean_worktree",
+   "title": "v4 uses an archive export, not the required clean checkout",
+   "kind": "work",
+   "status": "CLOSED",
+   "substate": "done"
+  },
+  {
+   "id": "review_eval_v4_2",
+   "title": "Review eval_v4 (round 2)",
+   "kind": "work",
+   "status": "CLOSED",
+   "substate": "rejected"
+  },
+  {
+   "id": "v4_resume_mixed_output",
+   "title": "V4 resume overwrites prior-source evidence and summarizes stale results",
+   "kind": "work",
+   "status": "CLOSED",
+   "substate": "done"
+  },
+  {
+   "id": "v4_claude_budget_as_infra",
+   "title": "Claude max-turn samples are omitted from V and cost as infra errors",
+   "kind": "work",
+   "status": "CLOSED",
+   "substate": "done"
+  },
+  {
+   "id": "v4_judge_infra_retry",
+   "title": "Infrastructure retries duplicate judge requests for the final report",
+   "kind": "work",
+   "status": "CLOSED",
+   "substate": "done"
+  },
+  {
+   "id": "v4_regrade_worktree_leak",
+   "title": "Standalone v4 grader leaks worktree registrations on macOS",
+   "kind": "work",
+   "status": "CLOSED",
+   "substate": "done"
+  },
+  {
+   "id": "rename_fast_false_green",
+   "title": "README fast gate exits 0 after lint or an earlier unit test fails",
+   "kind": "work",
+   "status": "CLOSED",
+   "substate": "done"
+  },
+  {
+   "id": "rename_case_alias",
+   "title": "Both installers keep legacy links to case aliases of the same checkout",
+   "kind": "work",
+   "status": "CLOSED",
+   "substate": "wontfix"
+  },
+  {
+   "id": "human_needed_course_check_rename_and",
+   "title": "human needed: course check: rename and eval_v4 each rejected twice (stop r",
+   "kind": "human",
+   "status": "CLOSED",
+   "substate": "done"
+  },
+  {
+   "id": "review_eval_v4_3",
+   "title": "Review eval_v4 (round 3, bounded)",
+   "kind": "work",
+   "status": "CLOSED",
+   "substate": "rejected"
+  },
+  {
+   "id": "eval_host",
+   "title": "Prepare dev0/dev1 to run the eval",
+   "kind": "work",
+   "status": "CLOSED",
+   "substate": "done"
+  },
+  {
+   "id": "delegate_bounded-v4-retry-ref_9fb4eb10",
+   "title": "delegate: bounded-v4-retry-refuter",
+   "kind": "delegate",
+   "status": "CLOSED",
+   "substate": "done"
+  },
+  {
+   "id": "delegate_f04b93c1",
+   "title": "delegate: Fresh read-only refutation of reviewer claim for review_snap",
+   "kind": "delegate",
+   "status": "CLOSED",
+   "substate": "rejected"
+  },
+  {
+   "id": "snapshot_public_import",
+   "title": "Sync drops dependencies written as public import",
+   "kind": "work",
+   "status": "CLOSED",
+   "substate": "done"
+  },
+  {
+   "id": "snapshot_failed_sync_deletes",
+   "title": "Failed closure discovery deletes the existing snapshot",
+   "kind": "work",
+   "status": "CLOSED",
+   "substate": "done"
+  },
+  {
+   "id": "snapshot_status_false_current",
+   "title": "Status reports current and exits zero when the checkout lacks the pin",
+   "kind": "work",
+   "status": "CLOSED",
+   "substate": "done"
+  },
+  {
+   "id": "snapshot_status_merge_flag",
+   "title": "Status misses soundness changes introduced by merge resolution",
+   "kind": "work",
+   "status": "CLOSED",
+   "substate": "done"
+  },
+  {
+   "id": "snapshot_symlink_drift",
+   "title": "Snapshot drift check accepts extra and replacement symlinks",
+   "kind": "work",
+   "status": "CLOSED",
+   "substate": "done"
+  },
+  {
+   "id": "snapshot_manifest_no_pin",
+   "title": "Bundle accepts a snapshot manifest with no upstream revision",
+   "kind": "work",
+   "status": "CLOSED",
+   "substate": "done"
+  },
+  {
+   "id": "delegate_2d2f13c0",
+   "title": "delegate: Fresh check of task review_snapshot, e5dfdce. Try to disprov",
+   "kind": "delegate",
+   "status": "CLOSED",
+   "substate": "done"
+  },
+  {
+   "id": "human_needed_eval_v4_bounded_round_3",
+   "title": "human needed: eval_v4 bounded round 3 failed review: 1 regression (after a",
+   "kind": "human",
+   "status": "CLOSED",
+   "substate": "done"
+  },
+  {
+   "id": "review_snapshot_2",
+   "title": "Review snapshot (round 2)",
+   "kind": "work",
+   "status": "CLOSED",
+   "substate": "rejected"
+  },
+  {
+   "id": "human_needed_course_check_1_one_review",
+   "title": "human needed: course check: (1) one review round per unit + batch minor fi",
+   "kind": "human",
+   "status": "CLOSED",
+   "substate": "done"
+  },
+  {
+   "id": "v4_rerun_after_runner_error",
+   "title": "eval_v4: rerun after a runner_error exits 2 instead of retrying; summary drops the runner error",
+   "kind": "work",
+   "status": "CLOSED",
+   "substate": "done"
+  },
+  {
+   "id": "snapshot_comment_import",
+   "title": "Sync treats an indented Lean block comment as an import",
+   "kind": "work",
+   "status": "CLOSED",
+   "substate": "done"
+  },
+  {
+   "id": "snapshot_scrub_regression",
+   "title": "Snapshot tests introduce three bundle scrub hits",
+   "kind": "work",
+   "status": "CLOSED",
+   "substate": "done"
+  },
+  {
+   "id": "snapshot_minor_batch",
+   "title": "snapshot: minor batch",
+   "kind": "work",
+   "status": "CLOSED",
+   "substate": "done"
+  },
+  {
+   "id": "delegate_skill-md-scrub-refut_9f6009a3",
+   "title": "delegate: skill-md-scrub-refuter",
+   "kind": "delegate",
+   "status": "CLOSED",
+   "substate": "done"
+  },
+  {
+   "id": "skillmd_scrub_overlay",
+   "title": "skill_md: preflight header adds a forbidden public bundle term",
+   "kind": "work",
+   "status": "CLOSED",
+   "substate": "done"
+  },
+  {
+   "id": "skillmd_breeze_lack_note",
+   "title": "skill_md: breeze preflight silently ignores lacking language semantics",
+   "kind": "work",
+   "status": "CLOSED",
+   "substate": "done"
+  },
+  {
+   "id": "skillmd_minor_batch",
+   "title": "skill_md: minor batch",
+   "kind": "work",
+   "status": "CLOSED",
+   "substate": "done"
+  },
+  {
+   "id": "delegate_review-move-crossche_df2c9fc7",
+   "title": "delegate: review-move-crosscheck",
+   "kind": "delegate",
+   "status": "CLOSED",
+   "substate": "done"
+  },
+  {
+   "id": "move_c_no_sanitizers",
+   "title": "C difftest aborts on macOS when the optional sanitizers are unavailable",
+   "kind": "work",
+   "status": "CLOSED",
+   "substate": "done"
+  },
+  {
+   "id": "move_c_exec_false_agreement",
+   "title": "C difftest reports 31 agreements when the native binary never starts",
+   "kind": "work",
+   "status": "CLOSED",
+   "substate": "done"
+  },
+  {
+   "id": "move_diff_one_sided",
+   "title": "Native difftests accept unpaired Lean results",
+   "kind": "work",
+   "status": "CLOSED",
+   "substate": "done"
+  },
+  {
+   "id": "move_skill_minor_batch",
+   "title": "move_skill: minor batch",
+   "kind": "work",
+   "status": "CLOSED",
+   "substate": "done"
+  },
+  {
+   "id": "bundle_stale_lean_check",
+   "title": "Bundle leaves the README pointing to the retired lighter check",
+   "kind": "work",
+   "status": "CLOSED",
+   "substate": "done"
+  },
+  {
+   "id": "delegate_review-bundle-requir_1275d729",
+   "title": "delegate: review-bundle-requirement-check",
+   "kind": "delegate",
+   "status": "CLOSED",
+   "substate": "done"
+  },
+  {
+   "id": "bundle_minor_batch",
+   "title": "bundle: minor batch",
+   "kind": "work",
+   "status": "CLOSED",
+   "substate": "done"
+  },
+  {
+   "id": "delegate_ddb46c6d",
+   "title": "delegate: Try to refute this narrow pre-commit review claim: with the ",
+   "kind": "delegate",
+   "status": "CLOSED",
+   "substate": "done"
+  },
+  {
+   "id": "scout_bundle_scrub",
+   "title": "scout_smoke: fixture introduces a public bundle scrub hit",
+   "kind": "work",
+   "status": "CLOSED",
+   "substate": "done"
+  },
+  {
+   "id": "scout_checker_false_green",
+   "title": "scout_smoke: rejected Lean refutation still yields a green smoke and a scout candidate",
+   "kind": "work",
+   "status": "CLOSED",
+   "substate": "done"
+  },
+  {
+   "id": "scout_replay_policy",
+   "title": "scout_smoke: the isolated replay path runs a replay outside isolation",
+   "kind": "work",
+   "status": "CLOSED",
+   "substate": "done"
+  },
+  {
+   "id": "scout_lifecycle_not_exercised",
+   "title": "scout_smoke: test does not run a scout or its pre-freeze native check",
+   "kind": "work",
+   "status": "CLOSED",
+   "substate": "done"
+  },
+  {
+   "id": "scout_workdir_clobber",
+   "title": "scout_smoke: passing an existing WORKDIR silently deletes its checkout",
+   "kind": "work",
+   "status": "CLOSED",
+   "substate": "done"
+  },
+  {
+   "id": "scout_smoke_minor_batch",
+   "title": "scout_smoke: minor batch",
+   "kind": "work",
+   "status": "CLOSED",
+   "substate": "done"
+  },
+  {
+   "id": "scout_e2e",
+   "title": "Scout end to end with a real agent",
+   "kind": "work",
+   "status": "CLOSED",
+   "substate": "done"
+  },
+  {
+   "id": "minor_batches",
+   "title": "Fix the three minor batches",
+   "kind": "work",
+   "status": "CLOSED",
+   "substate": "done"
+  },
+  {
+   "id": "e2e_text_fixes",
+   "title": "SKILL.md/BREEZE.md gaps found by scout_e2e",
+   "kind": "work",
+   "status": "CLOSED",
+   "substate": "done"
+  },
+  {
+   "id": "human_needed_flight_lane_gaps_seen_in",
+   "title": "human needed: flight-lane gaps seen in scout_e2e, outside this spec: the C",
+   "kind": "human",
+   "status": "OPEN",
+   "substate": "parked"
+  },
+  {
+   "id": "minor_batches_2",
+   "title": "Fix the last two minor batches",
+   "kind": "work",
+   "status": "CLOSED",
+   "substate": "done"
+  },
+  {
+   "id": "human_needed_antony_lanes_done_locally",
+   "title": "human needed: antony-lanes done locally (e98f8fa). Next needs the human: u",
+   "kind": "human",
+   "status": "CLOSED",
+   "substate": "done"
+  },
+  {
+   "id": "human_needed_eval_host_mu_remote_workers",
+   "title": "human needed: eval host: mu remote workers die on dev0/dev1. pi on dev0 ex",
+   "kind": "human",
+   "status": "CLOSED",
+   "substate": "done"
+  },
+  {
+   "id": "eval_linux_tmp",
+   "title": "eval on Linux: checker's bwrap tmpfs /tmp hides grading packets under /tmp",
+   "kind": "work",
+   "status": "CLOSED",
+   "substate": "wontfix"
+  },
+  {
+   "id": "breeze_tmp_root",
+   "title": "breeze_check: bwrap's empty /tmp hides a --root or run folder under /tmp",
+   "kind": "work",
+   "status": "CLOSED",
+   "substate": "wontfix"
+  },
+  {
+   "id": "human_needed_q33_move_lhl_skill_tasks",
+   "title": "human needed: Q33 move lhl-skill/tasks/ into antony meta/tests? Q34 drop l",
+   "kind": "human",
+   "status": "CLOSED",
+   "substate": "done"
+  },
+  {
+   "id": "drop_sandbox_move_tasks",
+   "title": "Drop the breeze checker's sandbox; move lhl-skill tasks into meta/tests",
+   "kind": "work",
+   "status": "CLOSED",
+   "substate": "done"
+  },
+  {
+   "id": "swift_heavy_stack",
+   "title": "lean-semantics: Swift heavy_stack.swift difftest times out (300 s) since Lean 4.35",
+   "kind": "work",
+   "status": "CLOSED",
+   "substate": "done"
+  }
+ ],
+ "edges": [
+  {
+   "from": "task_0",
+   "to": "rename",
+   "kind": "blocks"
+  },
+  {
+   "from": "task_0",
+   "to": "snapshot",
+   "kind": "blocks"
+  },
+  {
+   "from": "task_0",
+   "to": "move_skill",
+   "kind": "blocks"
+  },
+  {
+   "from": "task_0",
+   "to": "skill_md",
+   "kind": "blocks"
+  },
+  {
+   "from": "task_0",
+   "to": "bundle",
+   "kind": "blocks"
+  },
+  {
+   "from": "task_0",
+   "to": "eval_v4",
+   "kind": "blocks"
+  },
+  {
+   "from": "task_0",
+   "to": "baseline",
+   "kind": "blocks"
+  },
+  {
+   "from": "task_0",
+   "to": "eval_antony",
+   "kind": "blocks"
+  },
+  {
+   "from": "task_0",
+   "to": "gate_run",
+   "kind": "blocks"
+  },
+  {
+   "from": "task_0",
+   "to": "lhl_delete",
+   "kind": "blocks"
+  },
+  {
+   "from": "task_0",
+   "to": "scout_smoke",
+   "kind": "blocks"
+  },
+  {
+   "from": "task_0",
+   "to": "eval_host",
+   "kind": "blocks"
+  },
+  {
+   "from": "task_0",
+   "to": "v4_rerun_after_runner_error",
+   "kind": "blocks"
+  },
+  {
+   "from": "task_0",
+   "to": "scout_e2e",
+   "kind": "blocks"
+  },
+  {
+   "from": "task_0",
+   "to": "minor_batches",
+   "kind": "blocks"
+  },
+  {
+   "from": "task_0",
+   "to": "e2e_text_fixes",
+   "kind": "blocks"
+  },
+  {
+   "from": "task_0",
+   "to": "minor_batches_2",
+   "kind": "blocks"
+  },
+  {
+   "from": "task_0",
+   "to": "eval_linux_tmp",
+   "kind": "blocks"
+  },
+  {
+   "from": "task_0",
+   "to": "breeze_tmp_root",
+   "kind": "blocks"
+  },
+  {
+   "from": "task_0",
+   "to": "drop_sandbox_move_tasks",
+   "kind": "blocks"
+  },
+  {
+   "from": "task_0",
+   "to": "swift_heavy_stack",
+   "kind": "blocks"
+  },
+  {
+   "from": "rename",
+   "to": "snapshot",
+   "kind": "blocks"
+  },
+  {
+   "from": "rename",
+   "to": "review_rename",
+   "kind": "blocks"
+  },
+  {
+   "from": "snapshot",
+   "to": "move_skill",
+   "kind": "blocks"
+  },
+  {
+   "from": "snapshot",
+   "to": "skill_md",
+   "kind": "blocks"
+  },
+  {
+   "from": "snapshot",
+   "to": "review_snapshot",
+   "kind": "blocks"
+  },
+  {
+   "from": "move_skill",
+   "to": "bundle",
+   "kind": "blocks"
+  },
+  {
+   "from": "move_skill",
+   "to": "scout_smoke",
+   "kind": "blocks"
+  },
+  {
+   "from": "move_skill",
+   "to": "review_move_skill",
+   "kind": "blocks"
+  },
+  {
+   "from": "skill_md",
+   "to": "bundle",
+   "kind": "blocks"
+  },
+  {
+   "from": "skill_md",
+   "to": "scout_smoke",
+   "kind": "blocks"
+  },
+  {
+   "from": "skill_md",
+   "to": "review_skill_md",
+   "kind": "blocks"
+  },
+  {
+   "from": "bundle",
+   "to": "eval_antony",
+   "kind": "blocks"
+  },
+  {
+   "from": "bundle",
+   "to": "review_bundle",
+   "kind": "blocks"
+  },
+  {
+   "from": "eval_v4",
+   "to": "baseline",
+   "kind": "blocks"
+  },
+  {
+   "from": "eval_v4",
+   "to": "eval_antony",
+   "kind": "blocks"
+  },
+  {
+   "from": "eval_v4",
+   "to": "review_eval_v4",
+   "kind": "blocks"
+  },
+  {
+   "from": "baseline",
+   "to": "gate_run",
+   "kind": "blocks"
+  },
+  {
+   "from": "eval_antony",
+   "to": "gate_run",
+   "kind": "blocks"
+  },
+  {
+   "from": "eval_antony",
+   "to": "review_eval_antony",
+   "kind": "blocks"
+  },
+  {
+   "from": "gate_run",
+   "to": "lhl_delete",
+   "kind": "blocks"
+  },
+  {
+   "from": "lhl_delete",
+   "to": "review_lhl_delete",
+   "kind": "blocks"
+  },
+  {
+   "from": "scout_smoke",
+   "to": "review_scout_smoke",
+   "kind": "blocks"
+  },
+  {
+   "from": "review_rename",
+   "to": "snapshot",
+   "kind": "blocks"
+  },
+  {
+   "from": "review_snapshot",
+   "to": "move_skill",
+   "kind": "blocks"
+  },
+  {
+   "from": "review_snapshot",
+   "to": "skill_md",
+   "kind": "blocks"
+  },
+  {
+   "from": "review_move_skill",
+   "to": "bundle",
+   "kind": "blocks"
+  },
+  {
+   "from": "review_move_skill",
+   "to": "scout_smoke",
+   "kind": "blocks"
+  },
+  {
+   "from": "review_skill_md",
+   "to": "bundle",
+   "kind": "blocks"
+  },
+  {
+   "from": "review_skill_md",
+   "to": "scout_smoke",
+   "kind": "blocks"
+  },
+  {
+   "from": "review_bundle",
+   "to": "eval_antony",
+   "kind": "blocks"
+  },
+  {
+   "from": "review_eval_v4",
+   "to": "baseline",
+   "kind": "blocks"
+  },
+  {
+   "from": "review_eval_v4",
+   "to": "eval_antony",
+   "kind": "blocks"
+  },
+  {
+   "from": "review_eval_antony",
+   "to": "gate_run",
+   "kind": "blocks"
+  },
+  {
+   "from": "rename_foreign_link",
+   "to": "review_rename_2",
+   "kind": "blocks"
+  },
+  {
+   "from": "rename_relative_link",
+   "to": "review_rename_2",
+   "kind": "blocks"
+  },
+  {
+   "from": "rename_old_headings",
+   "to": "review_rename_2",
+   "kind": "blocks"
+  },
+  {
+   "from": "rename_fast_gate_exit",
+   "to": "review_rename_2",
+   "kind": "blocks"
+  },
+  {
+   "from": "v4_resume_source",
+   "to": "review_eval_v4_2",
+   "kind": "blocks"
+  },
+  {
+   "from": "v4_install_root",
+   "to": "review_eval_v4_2",
+   "kind": "blocks"
+  },
+  {
+   "from": "v4_regrade_source",
+   "to": "review_eval_v4_2",
+   "kind": "blocks"
+  },
+  {
+   "from": "v4_resume_startup",
+   "to": "review_eval_v4_2",
+   "kind": "blocks"
+  },
+  {
+   "from": "v4_original_replay",
+   "to": "review_eval_v4_2",
+   "kind": "blocks"
+  },
+  {
+   "from": "v4_downgrade_count",
+   "to": "review_eval_v4_2",
+   "kind": "blocks"
+  },
+  {
+   "from": "review_rename_2",
+   "to": "snapshot",
+   "kind": "blocks"
+  },
+  {
+   "from": "v4_clean_worktree",
+   "to": "review_eval_v4_2",
+   "kind": "blocks"
+  },
+  {
+   "from": "review_eval_v4_2",
+   "to": "baseline",
+   "kind": "blocks"
+  },
+  {
+   "from": "review_eval_v4_2",
+   "to": "eval_antony",
+   "kind": "blocks"
+  },
+  {
+   "from": "v4_resume_mixed_output",
+   "to": "review_eval_v4_3",
+   "kind": "blocks"
+  },
+  {
+   "from": "v4_claude_budget_as_infra",
+   "to": "review_eval_v4_3",
+   "kind": "blocks"
+  },
+  {
+   "from": "v4_judge_infra_retry",
+   "to": "review_eval_v4_3",
+   "kind": "blocks"
+  },
+  {
+   "from": "v4_regrade_worktree_leak",
+   "to": "review_eval_v4_3",
+   "kind": "blocks"
+  },
+  {
+   "from": "review_eval_v4_3",
+   "to": "baseline",
+   "kind": "blocks"
+  },
+  {
+   "from": "review_eval_v4_3",
+   "to": "eval_antony",
+   "kind": "blocks"
+  },
+  {
+   "from": "review_eval_v4_3",
+   "to": "eval_host",
+   "kind": "blocks"
+  },
+  {
+   "from": "eval_host",
+   "to": "baseline",
+   "kind": "blocks"
+  },
+  {
+   "from": "snapshot_public_import",
+   "to": "review_snapshot_2",
+   "kind": "blocks"
+  },
+  {
+   "from": "snapshot_failed_sync_deletes",
+   "to": "review_snapshot_2",
+   "kind": "blocks"
+  },
+  {
+   "from": "snapshot_status_false_current",
+   "to": "review_snapshot_2",
+   "kind": "blocks"
+  },
+  {
+   "from": "snapshot_status_merge_flag",
+   "to": "review_snapshot_2",
+   "kind": "blocks"
+  },
+  {
+   "from": "snapshot_symlink_drift",
+   "to": "review_snapshot_2",
+   "kind": "blocks"
+  },
+  {
+   "from": "snapshot_manifest_no_pin",
+   "to": "review_snapshot_2",
+   "kind": "blocks"
+  },
+  {
+   "from": "review_snapshot_2",
+   "to": "move_skill",
+   "kind": "blocks"
+  },
+  {
+   "from": "review_snapshot_2",
+   "to": "skill_md",
+   "kind": "blocks"
+  },
+  {
+   "from": "v4_rerun_after_runner_error",
+   "to": "eval_host",
+   "kind": "blocks"
+  },
+  {
+   "from": "scout_bundle_scrub",
+   "to": "scout_e2e",
+   "kind": "blocks"
+  },
+  {
+   "from": "scout_checker_false_green",
+   "to": "scout_e2e",
+   "kind": "blocks"
+  },
+  {
+   "from": "scout_replay_policy",
+   "to": "scout_e2e",
+   "kind": "blocks"
+  },
+  {
+   "from": "scout_workdir_clobber",
+   "to": "scout_e2e",
+   "kind": "blocks"
+  },
+  {
+   "from": "eval_linux_tmp",
+   "to": "baseline",
+   "kind": "blocks"
+  },
+  {
+   "from": "drop_sandbox_move_tasks",
+   "to": "lhl_delete",
+   "kind": "blocks"
+  }
+ ]
+}
