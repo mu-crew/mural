@@ -1,0 +1,758 @@
+// projector: merges mu + murmur state into MuralSnapshot, owns the poll loop, and fronts
+// the on-demand reads and steering actions the HTTP layer exposes.
+// Spec: docs/specs/2026-11-26-mural.md §4.5, §5 (dedupe + urgency rules).
+
+import { execFile } from "node:child_process";
+import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
+import { homedir } from "node:os";
+import { extname, join, sep } from "node:path";
+import { type PaneView, renderState, type TmuxServer } from "@mu-crew/murmur";
+import type {
+  ActionResult,
+  ActionTarget,
+  AdapterHealth,
+  AgentPlacement,
+  AgentSummary,
+  ConversationTree,
+  InlineComment,
+  MuralSnapshot,
+  NextItem,
+  NextKind,
+  SessionBinding,
+  TaskDetail,
+  WorkGraph,
+} from "../shared/types.js";
+import type { CliActions } from "./actions.js";
+import type { MuAdapter, MuOverview } from "./adapters/mu.js";
+import type { MurmurAdapter } from "./adapters/murmur.js";
+import type { SessionSource, SessionTreeReader } from "./adapters/session/index.js";
+
+// ---- Public types --------------------------------------------------------
+
+export interface LaunchContext {
+  insideTmux: boolean;
+  tmuxSocket: string | null;
+  rexSession: string | null;
+}
+
+export interface HealthResponse {
+  mu: AdapterHealth;
+  murmur: AdapterHealth;
+  launch: LaunchContext;
+}
+
+export interface SearchHit {
+  kind: "workstream" | "agent" | "task" | "next" | "turn";
+  id: string;
+  title: string;
+  snippet?: string;
+  workstream?: string;
+  taskKey?: string;
+  sessionKey?: string;
+  nodeId?: string;
+}
+
+export interface SearchResponse {
+  query: string;
+  scope: string;
+  results: SearchHit[];
+}
+
+export type Outcome<T> = { ok: true; data: T } | { ok: false; status: 404 | 503; message: string };
+
+export interface ProjectorOptions {
+  mu: MuAdapter;
+  murmur: MurmurAdapter;
+  session: SessionTreeReader;
+  actions: CliActions;
+  pollMs?: number;
+  now?: () => number;
+  env?: NodeJS.ProcessEnv;
+  /** Extra directories `/api/assets` may serve images from (agent cwds are always allowed). */
+  assetRoots?: string[];
+  /** Locate a pi session file by session id; default scans the pi sessions dir. */
+  resolveSessionFile?: (sessionId: string) => string | undefined;
+  /** Attached tmux clients (name + activity) for jump; default `tmux list-clients`. */
+  listClients?: () => Promise<{ name: string; activity: number }[]>;
+}
+
+export interface Projector {
+  /** Returns the latest snapshot, computing one first if none is cached. */
+  snapshot(): Promise<MuralSnapshot>;
+  tick(): Promise<MuralSnapshot>;
+  /** Polling starts at the first subscriber and stops at zero. Emits only on change. */
+  subscribe(listener: (s: MuralSnapshot) => void): () => void;
+  clientCount(): number;
+  health(): Promise<HealthResponse>;
+  graph(ws: string, opts?: { closed?: boolean }): Promise<Outcome<WorkGraph>>;
+  task(ws: string, id: string): Promise<Outcome<TaskDetail>>;
+  session(key: string): Promise<Outcome<ConversationTree>>;
+  blob(key: string, nodeId: string, n: number): Promise<Outcome<{ mime: string; data: Buffer }>>;
+  asset(path: string): Promise<Outcome<{ mime: string; data: Buffer }>>;
+  search(q: string, scope?: string, target?: string): Promise<SearchResponse>;
+  send(target: ActionTarget, text: string): Promise<ActionResult>;
+  answer(target: ActionTarget, keys: string[]): Promise<ActionResult>;
+  abort(target: ActionTarget): Promise<ActionResult>;
+  jump(jumpTarget: string, client?: string): Promise<ActionResult>;
+  feedback(target: ActionTarget, comments: InlineComment[], note?: string): Promise<ActionResult>;
+  close(): void;
+}
+
+// ---- Urgency -------------------------------------------------------------
+
+/** Tier values, highest first (spec §5). */
+export const URGENCY: Record<NextKind, number> = {
+  permission: 100,
+  input: 100,
+  blocked: 100,
+  human_needed: 80,
+  crashed: 60,
+  error: 60,
+  dead: 60,
+  stalled: 40,
+  refused_delegate: 40,
+  done: 20,
+};
+
+export function sortNext(items: NextItem[]): NextItem[] {
+  return [...items].sort(
+    (a, b) =>
+      b.urgency - a.urgency || b.updatedAt.localeCompare(a.updatedAt) || a.id.localeCompare(b.id),
+  );
+}
+
+// ---- Merge helpers -------------------------------------------------------
+
+/**
+ * UPSTREAM GAP (murmur): `jumpTarget()` is not exported from the SDK. The token format
+ * (`j1:` + base64url JSON `[host_id, server, pane]`, murmur/src/jump-target.ts) is
+ * re-derived here; ask murmur to export it and delete this.
+ */
+export function jumpTargetOf(p: Pick<PaneView, "host_id" | "server" | "pane">): string {
+  const body = JSON.stringify([p.host_id, p.server, p.pane]);
+  return `j1:${Buffer.from(body, "utf8").toString("base64url")}`;
+}
+
+const serverName = (s: TmuxServer): string =>
+  s.kind === "default" ? "default" : `${s.kind}:${s.value}`;
+
+type MuPane = MuOverview["panes"][string];
+
+/**
+ * Does this mu agent live in this murmur pane? Spec key is (host, mux_server, pane_id).
+ * UPSTREAM GAP (mu/murmur): mu records the tmux server as `<pid>|<start>` while murmur uses
+ * `{kind,value}`; they are not comparable. We match host + pane id, and where both sides
+ * name the agent/workstream require them to agree (pane ids are unique only per server, so
+ * a disagreement means another server's `%N`).
+ */
+export function samePane(
+  agent: { name: string; workstream?: string },
+  mu: MuPane | undefined,
+  pane: PaneView,
+): boolean {
+  if (!mu || mu.paneId !== pane.pane) return false;
+  // A mu remote worker's pane is local and holds the ssh session (runs_on); a peer's
+  // own pane is non-local and carries the host name.
+  const hostOk =
+    mu.host === null ? pane.local : pane.local ? pane.runs_on === mu.host : pane.host === mu.host;
+  if (!hostOk) return false;
+  if (pane.agent_name && pane.agent_name !== agent.name) return false;
+  if (pane.workstream && agent.workstream && pane.workstream !== agent.workstream) return false;
+  return true;
+}
+
+function placementOf(pane: PaneView | undefined, muHost: string | null): AgentPlacement {
+  const remoteHost = pane?.runs_on ?? (pane && !pane.local ? pane.host : null) ?? muHost;
+  if (remoteHost)
+    return {
+      placement: "remote_workspace",
+      transport: "session",
+      hostKind: "your_host",
+      hostName: remoteHost,
+    };
+  return { placement: "local", transport: "none", hostKind: "local" };
+}
+
+const iso = (ms: number | null | undefined, fallback: string): string =>
+  ms === null || ms === undefined ? fallback : new Date(ms).toISOString();
+
+export const encodeSessionKey = (parts: [string, string, string, string]): string =>
+  Buffer.from(JSON.stringify(parts), "utf8").toString("base64url");
+
+const IMAGE_MIME: Record<string, string> = {
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".gif": "image/gif",
+  ".webp": "image/webp",
+};
+const ASSET_MAX_BYTES = 20 * 1024 * 1024;
+
+function defaultResolveSessionFile(env: NodeJS.ProcessEnv): (id: string) => string | undefined {
+  const cache = new Map<string, string>();
+  return (id) => {
+    if (!/^[A-Za-z0-9-]+$/.test(id)) return undefined;
+    const hit = cache.get(id);
+    if (hit && existsSync(hit)) return hit;
+    const root = join(env.PI_CODING_AGENT_DIR ?? join(homedir(), ".pi", "agent"), "sessions");
+    try {
+      for (const dir of readdirSync(root)) {
+        let files: string[];
+        try {
+          files = readdirSync(join(root, dir));
+        } catch {
+          continue;
+        }
+        const f = files.find((x) => x.endsWith(`_${id}.jsonl`));
+        if (f) {
+          cache.set(id, join(root, dir, f));
+          return join(root, dir, f);
+        }
+      }
+    } catch {
+      // no sessions dir
+    }
+    return undefined;
+  };
+}
+
+function defaultListClients(): Promise<{ name: string; activity: number }[]> {
+  return new Promise((resolve) => {
+    execFile(
+      "tmux",
+      ["list-clients", "-F", "#{client_name}\t#{client_activity}"],
+      { timeout: 3000, encoding: "utf8" },
+      (err, stdout) => {
+        if (err) return resolve([]);
+        resolve(
+          stdout
+            .split("\n")
+            .filter(Boolean)
+            .map((l) => {
+              const [name = "", act = "0"] = l.split("\t");
+              return { name, activity: Number(act) || 0 };
+            })
+            .filter((c) => c.name),
+        );
+      },
+    );
+  });
+}
+
+// ---- Projector -----------------------------------------------------------
+
+interface Computed {
+  snapshot: MuralSnapshot;
+  hash: string;
+  sources: Map<string, SessionSource>;
+  roots: string[];
+  bindings: SessionBinding[];
+}
+
+export function createProjector(o: ProjectorOptions): Projector {
+  const now = o.now ?? Date.now;
+  const env = o.env ?? process.env;
+  const pollMs = o.pollMs ?? 1000;
+  const resolveFile = o.resolveSessionFile ?? defaultResolveSessionFile(env);
+  const listClients = o.listClients ?? defaultListClients;
+  const launch: LaunchContext = {
+    insideTmux: Boolean(env.TMUX),
+    tmuxSocket: env.TMUX?.split(",")[0] || null,
+    rexSession: env.REX_SESSION ?? env.REX_SESSION_ID ?? env.REX_SESSION_NAME ?? null,
+  };
+
+  let current: Computed | null = null;
+  let inflight: Promise<Computed> | null = null;
+  const listeners = new Set<(s: MuralSnapshot) => void>();
+  let timer: ReturnType<typeof setInterval> | null = null;
+  // First-seen time for items mu/murmur give no timestamp for; keeps the snapshot hash stable.
+  const firstSeen = new Map<string, string>();
+  const stamp = (id: string, at: string): string => {
+    const v = firstSeen.get(id);
+    if (v) return v;
+    firstSeen.set(id, at);
+    return at;
+  };
+
+  async function compute(): Promise<Computed> {
+    const muRes = await o.mu.readOverview();
+    const mm = o.murmur.readStatus();
+    const ov = muRes.data;
+    const panes = mm.status?.panes ?? [];
+    const generatedAt = new Date(now()).toISOString();
+    const sources = new Map<string, SessionSource>();
+    const bindings: SessionBinding[] = [];
+    const sessionOfAgent = new Map<string, string>();
+    const usedPanes = new Set<PaneView>();
+    const agents: AgentSummary[] = [];
+    const agentById = new Map<string, AgentSummary>();
+    const next = new Map<string, NextItem>();
+    const addNext = (n: NextItem) => {
+      const prev = next.get(n.id);
+      if (!prev || prev.updatedAt < n.updatedAt) next.set(n.id, n);
+    };
+
+    const bind = (
+      agentId: string,
+      pane: PaneView | undefined,
+      mu: MuPane | undefined,
+      harness: string,
+      taskKey: string | null,
+      role: SessionBinding["role"],
+      active: boolean,
+    ) => {
+      const paneId = pane?.pane ?? mu?.paneId;
+      if (!paneId) return;
+      const server = pane ? serverName(pane.server) : (mu?.paneIdentity ?? "default");
+      const sessionId = pane?.pi_session ?? "";
+      const sessionKey = encodeSessionKey([pane?.host_id ?? "local", server, paneId, sessionId]);
+      const remote = pane ? !pane.local : false;
+      const file = harness === "pi" && sessionId && !remote ? resolveFile(sessionId) : undefined;
+      const b: SessionBinding = {
+        sessionKey,
+        harness,
+        host: pane?.host ?? "local",
+        placement: placementOf(pane, mu?.host ?? null),
+        resolution: remote ? "remote" : file ? "route_facts" : "heuristic",
+        paneId,
+        taskKey,
+        role,
+        active,
+      };
+      bindings.push(b);
+      const src: SessionSource = { ...b, ...(file ? { sessionFile: file } : {}) };
+      if (!file && pane) {
+        // Lazy: glance shells out per read, only needed when the session is opened.
+        Object.defineProperty(src, "glance", {
+          enumerable: false,
+          get: () => o.murmur.readGlance(pane.pane) ?? undefined,
+        });
+      }
+      sources.set(sessionKey, src);
+      sessionOfAgent.set(agentId, sessionKey);
+    };
+
+    // mu agents, enriched by a matching murmur pane.
+    for (const a of ov?.agents ?? []) {
+      const mp = ov?.panes[a.id];
+      const pane = panes.find((p) => !usedPanes.has(p) && samePane(a, mp, p));
+      if (pane) usedPanes.add(pane);
+      const merged: AgentSummary = {
+        ...a,
+        source: pane ? "both" : "mu",
+        placement: placementOf(pane, mp?.host ?? null),
+        ...(pane ? { jumpTarget: jumpTargetOf(pane) } : {}),
+      };
+      agents.push(merged);
+      agentById.set(a.id, merged);
+      bind(a.id, pane, mp, a.harness, a.taskKey ?? null, "worker", a.state !== "dead");
+    }
+    // murmur-only panes.
+    for (const p of panes) {
+      if (usedPanes.has(p)) continue;
+      usedPanes.add(p);
+      const jt = jumpTargetOf(p);
+      const harness = p.harness ?? p.cli ?? "unknown";
+      const rs = renderState(p);
+      const a: AgentSummary = {
+        id: `murmur:${jt}`,
+        name: p.agent_name ?? p.pi_session ?? p.window_name ?? p.pane,
+        source: "murmur",
+        harness,
+        state: rs === "running" ? "working" : rs,
+        host: p.host,
+        ...(p.workstream ? { workstream: p.workstream } : {}),
+        jumpTarget: jt,
+        placement: placementOf(p, null),
+        target: { kind: "murmur", jumpTarget: jt },
+        updatedAt: iso(p.updated_at, stamp(`agent:${jt}`, generatedAt)),
+      };
+      agents.push(a);
+      agentById.set(a.id, a);
+      bind(a.id, p, undefined, harness, null, "standalone", p.activity === "running");
+    }
+
+    // ---- Next ----
+    // mu attention first, so a matching murmur "blocked" on the same agent is not doubled.
+    const muBlocked = new Set<string>();
+    const kindOf: Partial<Record<string, NextKind>> = {
+      dead: "dead",
+      permission: "permission",
+      input: "input",
+      stalled: "stalled",
+      delegate: "refused_delegate",
+      human: "human_needed",
+    };
+    for (const at of ov?.attention ?? []) {
+      const kind = kindOf[at.kind];
+      if (!kind) continue;
+      const agentKind =
+        kind === "dead" || kind === "permission" || kind === "input" || kind === "stalled";
+      const agentId = agentKind && at.target ? `mu:${at.target}` : "";
+      const ag = agentById.get(agentId);
+      const taskKey = agentKind ? ag?.taskKey : (at.target ?? undefined);
+      const workstream = at.workstream ?? ag?.workstream;
+      if (kind === "permission" || kind === "input") muBlocked.add(agentId);
+      const actions: NextItem["actions"] = [];
+      if (ag?.target?.kind === "mu") {
+        actions.push("reply");
+        if (kind === "permission" || kind === "input") actions.push("answer");
+        actions.push("abort");
+      }
+      if (ag?.jumpTarget) actions.push("jump");
+      if (taskKey) actions.push("open_task");
+      const sessionKey = sessionOfAgent.get(agentId);
+      addNext({
+        id:
+          agentKind || !taskKey
+            ? `next:mu:${at.key}`
+            : `next:mu:${kind === "human_needed" ? "human" : "refused"}:${taskKey}`,
+        source: ag?.source === "both" ? "both" : "mu",
+        kind,
+        urgency: URGENCY[kind],
+        title: at.text,
+        summary: at.text,
+        ...(ag?.host ? { host: ag.host } : {}),
+        ...(workstream ? { workstream } : {}),
+        ...(taskKey ? { taskKey } : {}),
+        ...(sessionKey ? { sessionKey } : {}),
+        ...(ag?.jumpTarget ? { jumpTarget: ag.jumpTarget } : {}),
+        ...(ag?.placement ? { placement: ag.placement } : {}),
+        actions,
+        updatedAt: ag?.updatedAt ?? stamp(`mu:${at.key}`, generatedAt),
+      });
+    }
+    for (const h of ov?.humanNeeds ?? []) {
+      addNext({
+        id: `next:mu:human:${h.key}`,
+        source: "mu",
+        kind: "human_needed",
+        urgency: URGENCY.human_needed,
+        title: h.reason,
+        summary: h.reason,
+        workstream: h.workstream,
+        taskKey: h.key,
+        actions: ["open_task"],
+        updatedAt: stamp(`human:${h.key}`, generatedAt),
+      });
+    }
+    // Refused delegates straight from the call rows (whoever made them).
+    for (const c of ov?.delegates ?? []) {
+      if (c.state !== "refused") continue;
+      const taskKey = `${c.workstream}/${c.task}`;
+      addNext({
+        id: `next:mu:refused:${taskKey}`,
+        source: "mu",
+        kind: "refused_delegate",
+        urgency: URGENCY.refused_delegate,
+        title: `delegate ${c.task} refused`,
+        summary: c.error ?? `delegate ${c.task} was refused`,
+        workstream: c.workstream,
+        taskKey,
+        actions: ["open_task"],
+        updatedAt: c.updatedAt,
+      });
+    }
+    // murmur attention.
+    for (const p of panes) {
+      if (p.attention.length === 0) continue;
+      const jt = jumpTargetOf(p);
+      const agent = agents.find((a) => a.jumpTarget === jt);
+      const id = agent?.id ?? `murmur:${jt}`;
+      for (const at of p.attention) {
+        const kind: NextKind = at.kind;
+        if (kind === "blocked" && muBlocked.has(id)) continue;
+        const actions: NextItem["actions"] = [];
+        // MVP: standalone murmur agents get jump + glance only; mu agents get reply/abort.
+        if (agent?.target?.kind === "mu") actions.push("reply", "abort");
+        actions.push("jump");
+        if (agent?.taskKey) actions.push("open_task");
+        const workstream = agent?.workstream ?? p.workstream;
+        const sessionKey = sessionOfAgent.get(id);
+        addNext({
+          id: `next:murmur:${jt}:${kind}`,
+          source: agent?.source === "both" ? "both" : "murmur",
+          kind,
+          urgency: URGENCY[kind],
+          title: agent?.name ?? p.agent_name ?? p.pane,
+          summary: at.message || kind,
+          host: p.host,
+          ...(workstream ? { workstream } : {}),
+          ...(agent?.taskKey ? { taskKey: agent.taskKey } : {}),
+          ...(sessionKey ? { sessionKey } : {}),
+          jumpTarget: jt,
+          placement: placementOf(p, null),
+          actions,
+          updatedAt: iso(at.requested_at, stamp(`murmur:${jt}:${kind}`, generatedAt)),
+        });
+      }
+    }
+
+    const snapshot: MuralSnapshot = {
+      generatedAt,
+      health: { mu: muRes.health, murmur: mm.health },
+      next: sortNext([...next.values()]),
+      agents,
+      workstreams: ov?.workstreams ?? [],
+    };
+    const { generatedAt: _ignored, ...stable } = snapshot;
+    const roots = [
+      ...(o.assetRoots ?? []),
+      ...Object.values(ov?.panes ?? {})
+        .map((p) => p.cwd)
+        .filter((c): c is string => Boolean(c)),
+    ];
+    return { snapshot, hash: JSON.stringify(stable), sources, roots, bindings };
+  }
+
+  async function tick(): Promise<MuralSnapshot> {
+    // Coalesce overlapping ticks.
+    if (!inflight) {
+      inflight = compute().finally(() => {
+        inflight = null;
+      });
+    }
+    const c = await inflight;
+    const changed = !current || current.hash !== c.hash;
+    current = c;
+    if (changed) for (const l of [...listeners]) l(c.snapshot);
+    return c.snapshot;
+  }
+
+  async function ensure(): Promise<Computed> {
+    if (!current) await tick();
+    return current as Computed;
+  }
+
+  // Actions are serialised per agent, and each triggers an immediate tick.
+  const chains = new Map<string, Promise<unknown>>();
+  const targetKey = (t: ActionTarget) =>
+    t.kind === "mu" ? `mu:${t.workstream}/${t.agent}` : `murmur:${t.jumpTarget}`;
+  async function serial(key: string, fn: () => Promise<ActionResult>): Promise<ActionResult> {
+    const prev = chains.get(key) ?? Promise.resolve();
+    const run = prev.then(fn, fn);
+    const tail = run.catch(() => {});
+    chains.set(key, tail);
+    try {
+      return await run;
+    } finally {
+      if (chains.get(key) === tail) chains.delete(key);
+      await tick().catch(() => {}); // failures surface via health, not the action result
+    }
+  }
+
+  const unavailable = (what: string): Outcome<never> => ({
+    ok: false,
+    status: 503,
+    message: `${what} unavailable`,
+  });
+
+  return {
+    snapshot: async () => (await ensure()).snapshot,
+    tick,
+    subscribe(listener) {
+      listeners.add(listener);
+      if (!timer) {
+        void tick().catch(() => {});
+        timer = setInterval(() => {
+          void tick().catch(() => {});
+          void o.murmur.maybeCollect(true).catch(() => {});
+        }, pollMs);
+      } else if (current) listener(current.snapshot);
+      return () => {
+        listeners.delete(listener);
+        if (listeners.size === 0 && timer) {
+          clearInterval(timer);
+          timer = null;
+        }
+      };
+    },
+    clientCount: () => listeners.size,
+    async health() {
+      const s = await ensure();
+      return { ...s.snapshot.health, launch };
+    },
+
+    async graph(ws, opts) {
+      const r = await o.mu.readWorkstreamGraph(ws, opts);
+      if (!r.data)
+        return r.health.status === "ok"
+          ? { ok: false, status: 404, message: `no such workstream: ${ws}` }
+          : unavailable("mu");
+      const c = await ensure();
+      return {
+        ok: true,
+        data: {
+          ...r.data,
+          nodes: r.data.nodes.map((n) => ({
+            ...n,
+            sessionBindings: c.bindings.filter((b) => b.taskKey === n.key),
+          })),
+        },
+      };
+    },
+
+    async task(ws, id) {
+      const r = await o.mu.readTaskDetail(ws, id);
+      if (!r.data)
+        return r.health.status === "ok"
+          ? { ok: false, status: 404, message: `no such task: ${ws}/${id}` }
+          : unavailable("mu");
+      return { ok: true, data: r.data };
+    },
+
+    async session(key) {
+      const src = (await ensure()).sources.get(key);
+      if (!src) return { ok: false, status: 404, message: "unknown session" };
+      return { ok: true, data: o.session.readSession(src) };
+    },
+
+    async blob(key, nodeId, n) {
+      const file = (await ensure()).sources.get(key)?.sessionFile;
+      if (!file || !Number.isInteger(n) || n < 0)
+        return { ok: false, status: 404, message: "no blob" };
+      try {
+        for (const line of readFileSync(file, "utf8").split("\n")) {
+          if (!line.includes(nodeId)) continue;
+          let e: { id?: string; message?: { content?: unknown } };
+          try {
+            e = JSON.parse(line);
+          } catch {
+            continue;
+          }
+          const content = e.message?.content;
+          if (e.id !== nodeId || !Array.isArray(content)) continue;
+          const img = (content as { type?: string; data?: string; mimeType?: string }[])
+            .filter((b) => b?.type === "image" && typeof b.data === "string")
+            .at(n);
+          if (img?.data)
+            return {
+              ok: true,
+              data: {
+                mime: img.mimeType ?? "application/octet-stream",
+                data: Buffer.from(img.data, "base64"),
+              },
+            };
+        }
+      } catch {
+        // fall through
+      }
+      return { ok: false, status: 404, message: "no blob" };
+    },
+
+    async asset(path) {
+      const mime = IMAGE_MIME[extname(path).toLowerCase()];
+      if (!mime) return { ok: false, status: 404, message: "not an image" };
+      const c = await ensure();
+      try {
+        const real = realpathSync(path);
+        const roots = c.roots.flatMap((r) => {
+          try {
+            return [realpathSync(r)];
+          } catch {
+            return [];
+          }
+        });
+        if (!roots.some((r) => real === r || real.startsWith(r.endsWith(sep) ? r : r + sep)))
+          return { ok: false, status: 404, message: "outside known roots" };
+        const data = readFileSync(real);
+        if (data.length > ASSET_MAX_BYTES) return { ok: false, status: 404, message: "too large" };
+        return { ok: true, data: { mime, data } };
+      } catch {
+        return { ok: false, status: 404, message: "not found" };
+      }
+    },
+
+    async search(q, scope = "all", target) {
+      const needle = q.trim().toLowerCase();
+      const results: SearchHit[] = [];
+      const has = (...s: (string | undefined)[]) =>
+        s.some((x) => x?.toLowerCase().includes(needle));
+      if (!needle) return { query: q, scope, results };
+      const c = await ensure();
+      if (scope === "session" && target) {
+        const src = c.sources.get(target);
+        if (src) {
+          for (const n of Object.values(o.session.readSession(src).nodes)) {
+            if (!has(n.text)) continue;
+            const i = n.text.toLowerCase().indexOf(needle);
+            results.push({
+              kind: "turn",
+              id: n.id,
+              title: `${n.role} turn`,
+              snippet: n.text.slice(Math.max(0, i - 40), i + 80),
+              sessionKey: target,
+              nodeId: n.id,
+            });
+          }
+        }
+        return { query: q, scope, results: results.slice(0, 100) };
+      }
+      const s = c.snapshot;
+      for (const w of s.workstreams)
+        if (has(w.name))
+          results.push({ kind: "workstream", id: w.name, title: w.name, workstream: w.name });
+      for (const a of s.agents)
+        if (has(a.name, a.workstream, a.taskKey, a.harness))
+          results.push({
+            kind: "agent",
+            id: a.id,
+            title: a.name,
+            snippet: `${a.harness} · ${a.state}`,
+            ...(a.workstream ? { workstream: a.workstream } : {}),
+            ...(a.taskKey ? { taskKey: a.taskKey } : {}),
+          });
+      for (const n of s.next)
+        if (has(n.title, n.summary))
+          results.push({
+            kind: "next",
+            id: n.id,
+            title: n.title,
+            snippet: n.summary,
+            ...(n.workstream ? { workstream: n.workstream } : {}),
+            ...(n.taskKey ? { taskKey: n.taskKey } : {}),
+          });
+      for (const w of s.workstreams) {
+        const g = await o.mu.readWorkstreamGraph(w.name, { closed: true });
+        for (const n of g.data?.nodes ?? [])
+          if (has(n.id, n.title))
+            results.push({
+              kind: "task",
+              id: n.key,
+              title: n.title,
+              snippet: `${n.id} · ${n.status}`,
+              workstream: w.name,
+              taskKey: n.key,
+            });
+      }
+      return { query: q, scope, results: results.slice(0, 100) };
+    },
+
+    send: (t, text) => serial(targetKey(t), () => o.actions.send(t, text)),
+    answer: (t, keys) => serial(targetKey(t), () => o.actions.answer(t, keys)),
+    abort: (t) => serial(targetKey(t), () => o.actions.abort(t)),
+    feedback: (t, comments, note) =>
+      serial(targetKey(t), () => o.actions.feedback(t, comments, { note })),
+    jump: (jumpTarget, client) =>
+      serial(`jump:${jumpTarget}`, async () => {
+        if (client !== undefined) return o.actions.jump(jumpTarget, { client });
+        const [best] = (await listClients()).sort((a, b) => b.activity - a.activity);
+        if (!best)
+          return {
+            ok: false,
+            code: "no_client",
+            message: "no terminal client attached",
+            hint: "run `tmux attach` in a terminal",
+          };
+        return o.actions.jump(jumpTarget, { client: best.name });
+      }),
+
+    close() {
+      if (timer) clearInterval(timer);
+      timer = null;
+      listeners.clear();
+      o.mu.close();
+      o.murmur.close();
+    },
+  };
+}

@@ -1,0 +1,257 @@
+// HTTP/SSE server: Hono app over the projector, bound to 127.0.0.1 only.
+import { readFile, stat } from "node:fs/promises";
+import type { AddressInfo } from "node:net";
+import { extname, join, normalize, sep } from "node:path";
+import { serve } from "@hono/node-server";
+import { Hono } from "hono";
+import { streamSSE } from "hono/streaming";
+import type { ActionTarget, InlineComment } from "../shared/types.js";
+import type { Outcome, Projector } from "./projector.js";
+
+export const HOST = "127.0.0.1";
+
+const MIME: Record<string, string> = {
+  ".html": "text/html; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".json": "application/json; charset=utf-8",
+  ".map": "application/json; charset=utf-8",
+  ".svg": "image/svg+xml",
+  ".png": "image/png",
+  ".ico": "image/x-icon",
+  ".woff2": "font/woff2",
+  ".wasm": "application/wasm",
+};
+
+export interface AppOptions {
+  projector: Projector;
+  /** Directory of the compiled SPA (`dist/client`). */
+  staticDir?: string;
+  /** Port the server is (or will be) on; used for Host/Origin checks. 0 = accept any port. */
+  port?: () => number;
+  heartbeatMs?: number;
+}
+
+const isString = (v: unknown): v is string => typeof v === "string";
+
+function parseTarget(v: unknown): ActionTarget | null {
+  const t = v as Record<string, unknown> | null;
+  if (!t || typeof t !== "object") return null;
+  if (t.kind === "mu" && isString(t.workstream) && isString(t.agent) && isString(t.harness))
+    return { kind: "mu", workstream: t.workstream, agent: t.agent, harness: t.harness };
+  if (t.kind === "murmur" && isString(t.jumpTarget))
+    return { kind: "murmur", jumpTarget: t.jumpTarget };
+  return null;
+}
+
+export function createApp(opts: AppOptions): Hono {
+  const { projector } = opts;
+  const app = new Hono();
+
+  // DNS-rebinding + CSRF guard: only loopback Hosts; writes only from same-origin/no-Origin.
+  app.use("*", async (c, next) => {
+    const host = c.req.header("host") ?? "";
+    const m = /^(127\.0\.0\.1|localhost|\[::1\])(?::(\d+))?$/.exec(host);
+    const port = opts.port?.() ?? 0;
+    if (!m || (port && m[2] !== String(port))) return c.json({ error: "bad host" }, 403);
+    if (c.req.method !== "GET" && c.req.method !== "HEAD") {
+      const origin = c.req.header("origin");
+      if (origin && new URL(origin).host !== host) return c.json({ error: "bad origin" }, 403);
+      if (!(c.req.header("content-type") ?? "").includes("application/json"))
+        return c.json({ error: "content-type must be application/json" }, 415);
+    }
+    await next();
+  });
+
+  const out = <T>(c: { json: (b: unknown, s?: 404 | 503) => Response }, r: Outcome<T>) =>
+    r.ok ? c.json(r.data) : c.json({ error: r.message }, r.status);
+
+  app.get("/api/health", async (c) => c.json(await projector.health()));
+
+  app.get("/api/events", (c) =>
+    streamSSE(c, async (stream) => {
+      let last = "";
+      const send = async (s: { generatedAt: string }) => {
+        const { generatedAt: _t, ...rest } = s;
+        const sig = JSON.stringify(rest);
+        if (sig === last) return;
+        last = sig;
+        await stream.writeSSE({ event: "snapshot", data: JSON.stringify(s) });
+      };
+      let closed = false;
+      const done = new Promise<void>((resolve) => {
+        stream.onAbort(() => {
+          closed = true;
+          resolve();
+        });
+      });
+      // Serialise writes; drop on error.
+      let chain: Promise<unknown> = Promise.resolve();
+      const unsub = projector.subscribe((s) => {
+        chain = chain.then(() => (closed ? undefined : send(s))).catch(() => {});
+      });
+      // First frame immediately, even when nothing has changed since the last tick.
+      projector
+        .snapshot()
+        .then((s) => {
+          chain = chain.then(() => (closed ? undefined : send(s))).catch(() => {});
+        })
+        .catch(() => {});
+      const hb = setInterval(() => {
+        chain = chain.then(() => (closed ? undefined : stream.write(": hb\n\n"))).catch(() => {});
+      }, opts.heartbeatMs ?? 15_000);
+      await done;
+      clearInterval(hb);
+      unsub();
+    }),
+  );
+
+  app.get("/api/graphs/:ws", async (c) => {
+    const closed = ["1", "true"].includes(c.req.query("closed") ?? "");
+    return out(c, await projector.graph(c.req.param("ws"), { closed }));
+  });
+  app.get("/api/tasks/:ws/:id", async (c) =>
+    out(c, await projector.task(c.req.param("ws"), c.req.param("id"))),
+  );
+  app.get("/api/sessions/:key", async (c) => out(c, await projector.session(c.req.param("key"))));
+
+  const bytes = (
+    c: { body: (b: Uint8Array, s: 200, h: Record<string, string>) => Response },
+    r: Outcome<{ mime: string; data: Buffer }>,
+  ) =>
+    r.ok
+      ? c.body(new Uint8Array(r.data.data), 200, {
+          "content-type": r.data.mime,
+          "x-content-type-options": "nosniff",
+          "content-security-policy": "sandbox",
+          "cache-control": "private, max-age=60",
+        })
+      : (c as unknown as { json: (b: unknown, s: number) => Response }).json(
+          { error: r.message },
+          r.status,
+        );
+
+  app.get("/api/sessions/:key/blob/:nodeId/:n", async (c) =>
+    bytes(
+      c as never,
+      await projector.blob(c.req.param("key"), c.req.param("nodeId"), Number(c.req.param("n"))),
+    ),
+  );
+  app.get("/api/assets", async (c) => {
+    const path = c.req.query("path");
+    if (!path) return c.json({ error: "path required" }, 400);
+    return bytes(c as never, await projector.asset(path));
+  });
+  app.get("/api/search", async (c) =>
+    c.json(
+      await projector.search(c.req.query("q") ?? "", c.req.query("scope"), c.req.query("target")),
+    ),
+  );
+
+  const body = async (c: { req: { json: () => Promise<unknown> } }) => {
+    try {
+      const b = await c.req.json();
+      return b && typeof b === "object" ? (b as Record<string, unknown>) : null;
+    } catch {
+      return null;
+    }
+  };
+  const bad = (c: { json: (b: unknown, s: 400) => Response }, msg: string) =>
+    c.json({ ok: false, code: "usage", message: msg }, 400);
+
+  app.post("/api/actions/send", async (c) => {
+    const b = await body(c);
+    const t = parseTarget(b?.target);
+    if (!b || !t || !isString(b.text)) return bad(c, "need { target, text }");
+    return c.json(await projector.send(t, b.text));
+  });
+  app.post("/api/actions/answer", async (c) => {
+    const b = await body(c);
+    const t = parseTarget(b?.target);
+    if (!b || !t || !Array.isArray(b.keys) || !b.keys.every(isString))
+      return bad(c, "need { target, keys: string[] }");
+    return c.json(await projector.answer(t, b.keys as string[]));
+  });
+  app.post("/api/actions/abort", async (c) => {
+    const b = await body(c);
+    const t = parseTarget(b?.target);
+    if (!t) return bad(c, "need { target }");
+    return c.json(await projector.abort(t));
+  });
+  app.post("/api/actions/jump", async (c) => {
+    const b = await body(c);
+    if (!b || !isString(b.jumpTarget) || (b.client !== undefined && !isString(b.client)))
+      return bad(c, "need { jumpTarget, client? }");
+    return c.json(await projector.jump(b.jumpTarget, b.client as string | undefined));
+  });
+  app.post("/api/actions/feedback", async (c) => {
+    const b = await body(c);
+    const t = parseTarget(b?.target);
+    if (!b || !t || !Array.isArray(b.comments) || (b.note !== undefined && !isString(b.note)))
+      return bad(c, "need { target, comments, note? }");
+    return c.json(
+      await projector.feedback(t, b.comments as InlineComment[], b.note as string | undefined),
+    );
+  });
+
+  app.all("/api/*", (c) => c.json({ error: "not found" }, 404));
+
+  // Static SPA with index.html fallback for client routes.
+  if (opts.staticDir) {
+    const root = normalize(opts.staticDir);
+    app.get("*", async (c) => {
+      const rel = normalize(decodeURIComponent(c.req.path)).replace(/^[/\\]+/, "");
+      let file = join(root, rel);
+      if (file !== root && !file.startsWith(root + sep)) return c.text("forbidden", 403);
+      try {
+        if (!(await stat(file)).isFile()) throw new Error("dir");
+      } catch {
+        if (extname(rel)) return c.text("not found", 404);
+        file = join(root, "index.html");
+      }
+      try {
+        const data = await readFile(file);
+        return c.body(new Uint8Array(data), 200, {
+          "content-type": MIME[extname(file)] ?? "application/octet-stream",
+          "x-content-type-options": "nosniff",
+        });
+      } catch {
+        return c.text("SPA not built; run `npm run build`", 404);
+      }
+    });
+  }
+  return app;
+}
+
+export interface RunningServer {
+  port: number;
+  url: string;
+  close(): Promise<void>;
+}
+
+/** Binds strictly to 127.0.0.1. `port: 0` picks a free port. */
+export function startServer(
+  opts: Omit<AppOptions, "port"> & { port: number },
+): Promise<RunningServer> {
+  return new Promise((resolve, reject) => {
+    let actual = opts.port;
+    const app = createApp({ ...opts, port: () => actual });
+    const server = serve(
+      { fetch: app.fetch, port: opts.port, hostname: HOST },
+      (info: AddressInfo) => {
+        actual = info.port;
+        resolve({
+          port: info.port,
+          url: `http://${HOST}:${info.port}`,
+          close: () =>
+            new Promise<void>((res) => {
+              server.close(() => res());
+              // @ts-expect-error node >=18.2
+              server.closeAllConnections?.();
+            }),
+        });
+      },
+    );
+    server.on("error", reject);
+  });
+}

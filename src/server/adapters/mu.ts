@@ -42,6 +42,14 @@ export interface MuOverview {
   attention: DashboardAttention[];
   humanNeeds: DashboardHumanNeed[];
   delegates: DelegateRow[];
+  /**
+   * Pane facts per agent (keyed by AgentSummary.id), for the projector's dedupe against
+   * murmur. Additive; `paneIdentity` is mu's `<pid>|<start>` tmux-server identity.
+   */
+  panes: Record<
+    string,
+    { paneId: string; paneIdentity?: string; host: string | null; cwd: string | null }
+  >;
 }
 
 export interface MuAdapterOptions {
@@ -189,6 +197,17 @@ export function createMuAdapter(options: MuAdapterOptions = {}): MuAdapter {
           attention: snap.attention,
           humanNeeds: snap.human_needs,
           delegates: listDelegates(d),
+          panes: Object.fromEntries(
+            snap.agents.map((a) => [
+              `mu:${a.workstream}/${a.name}`,
+              {
+                paneId: a.pane_id,
+                ...(a.pane_identity !== undefined ? { paneIdentity: a.pane_identity } : {}),
+                host: a.host ?? null,
+                cwd: a.cwd ?? null,
+              },
+            ]),
+          ),
         };
       }),
 
