@@ -2,8 +2,8 @@ import { appendFileSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import type { SessionBinding } from "../src/shared/types.js";
 import { createSessionAdapter, PiJsonlReader } from "../src/server/adapters/session/index.js";
+import type { SessionBinding } from "../src/shared/types.js";
 
 const binding: SessionBinding = {
   sessionKey: "k",
@@ -18,11 +18,17 @@ const T = "2026-01-01T00:00:00Z";
 const line = (o: unknown) => `${JSON.stringify(o)}\n`;
 const header = { type: "session", version: 3, id: "sess-1", timestamp: T, cwd: "/x" };
 const user = (id: string, parentId: string | null, text: string) => ({
-  type: "message", id, parentId, timestamp: T,
+  type: "message",
+  id,
+  parentId,
+  timestamp: T,
   message: { role: "user", content: [{ type: "text", text }] },
 });
 const asst = (id: string, parentId: string | null, content: unknown[]) => ({
-  type: "message", id, parentId, timestamp: T,
+  type: "message",
+  id,
+  parentId,
+  timestamp: T,
   message: { role: "assistant", content },
 });
 
@@ -43,7 +49,10 @@ describe("PiJsonlReader", () => {
       { type: "model_change", id: "m1", parentId: null, timestamp: T },
       user("u1", "m1", "# Hello\nhi"),
       { type: "thinking_level_change", id: "t1", parentId: "u1", timestamp: T },
-      asst("a1", "t1", [{ type: "thinking", thinking: "x" }, { type: "text", text: "yo" }]),
+      asst("a1", "t1", [
+        { type: "thinking", thinking: "x" },
+        { type: "text", text: "yo" },
+      ]),
       { type: "message", id: "s1", parentId: "a1", message: { role: "system", content: "big" } },
       { type: "usage", id: "us", parentId: "a1", timestamp: T },
     );
@@ -124,25 +133,62 @@ describe("PiJsonlReader", () => {
       user("u1", null, "go"),
       asst("a1", "u1", [
         { type: "text", text: "see\n```html\n<html><title>Demo</title></html>\n```" },
-        { type: "toolCall", id: "c1", name: "edit", arguments: { path: "a.ts", edits: [{ oldText: "x", newText: "y" }] } },
-        { type: "toolCall", id: "c2", name: "edit", arguments: { path: "b.ts", edits: [{ oldText: "p", newText: "q" }] } },
+        {
+          type: "toolCall",
+          id: "c1",
+          name: "edit",
+          arguments: { path: "a.ts", edits: [{ oldText: "x", newText: "y" }] },
+        },
+        {
+          type: "toolCall",
+          id: "c2",
+          name: "edit",
+          arguments: { path: "b.ts", edits: [{ oldText: "p", newText: "q" }] },
+        },
         { type: "toolCall", id: "c3", name: "shot", arguments: {} },
       ]),
       {
-        type: "message", id: "r1", parentId: "a1", timestamp: T,
-        message: { role: "toolResult", toolCallId: "c1", toolName: "edit", isError: false, durationMs: 5,
+        type: "message",
+        id: "r1",
+        parentId: "a1",
+        timestamp: T,
+        message: {
+          role: "toolResult",
+          toolCallId: "c1",
+          toolName: "edit",
+          isError: false,
+          durationMs: 5,
           content: [{ type: "text", text: "ok" }],
-          details: { patch: "--- a/a.ts\n+++ b/a.ts\n@@ -1 +1 @@\n-x\n+y\n" } },
+          details: { patch: "--- a/a.ts\n+++ b/a.ts\n@@ -1 +1 @@\n-x\n+y\n" },
+        },
       },
       {
-        type: "message", id: "r2", parentId: "r1", timestamp: T,
-        message: { role: "toolResult", toolCallId: "c2", toolName: "edit", isError: true,
-          content: [{ type: "text", text: "z".repeat(70 * 1024) }] },
+        type: "message",
+        id: "r2",
+        parentId: "r1",
+        timestamp: T,
+        message: {
+          role: "toolResult",
+          toolCallId: "c2",
+          toolName: "edit",
+          isError: true,
+          content: [{ type: "text", text: "z".repeat(70 * 1024) }],
+        },
       },
       {
-        type: "message", id: "r3", parentId: "r2", timestamp: T,
-        message: { role: "toolResult", toolCallId: "c3", toolName: "shot",
-          content: [{ type: "image", data: small, mimeType: "image/png" }, { type: "image", data: big, mimeType: "image/png" }] },
+        type: "message",
+        id: "r3",
+        parentId: "r2",
+        timestamp: T,
+        message: {
+          role: "toolResult",
+          toolCallId: "c3",
+          toolName: "shot",
+          content: [
+            { type: "image", data: small, mimeType: "image/png" },
+            { type: "image", data: big, mimeType: "image/png" },
+          ],
+        },
       },
     );
     const t = read();
@@ -164,7 +210,13 @@ describe("PiJsonlReader", () => {
   });
 
   it("maps compaction and branch_summary to summary nodes", () => {
-    write(header, user("u1", null, "q"), { type: "compaction", id: "c1", parentId: "u1", timestamp: T, summary: "S" });
+    write(header, user("u1", null, "q"), {
+      type: "compaction",
+      id: "c1",
+      parentId: "u1",
+      timestamp: T,
+      summary: "S",
+    });
     const n = read().nodes.c1;
     expect(n).toMatchObject({ role: "summary", kind: "compaction", text: "S" });
   });
@@ -173,14 +225,24 @@ describe("PiJsonlReader", () => {
 describe("GlanceFallbackReader via adapter", () => {
   it("returns pane_only with ANSI stripped for non-pi harnesses", () => {
     const t = createSessionAdapter().readSession({
-      ...binding, harness: "claude", glance: "\u001b[31mred\u001b[0m text",
+      ...binding,
+      harness: "claude",
+      glance: "\u001b[31mred\u001b[0m text",
     });
-    expect(t).toMatchObject({ capability: "pane_only", fallbackGlance: "red text", rootIds: [], activeLeafId: null });
+    expect(t).toMatchObject({
+      capability: "pane_only",
+      fallbackGlance: "red text",
+      rootIds: [],
+      activeLeafId: null,
+    });
   });
 
   it("falls back for remote, and flags a missing session file", () => {
     const a = createSessionAdapter();
-    expect(a.readSession({ ...binding, resolution: "remote", sessionFile: file, glance: "g" }).capability).toBe("pane_only");
+    expect(
+      a.readSession({ ...binding, resolution: "remote", sessionFile: file, glance: "g" })
+        .capability,
+    ).toBe("pane_only");
     const t = a.readSession({ ...binding, sessionFile: join(dir, "nope.jsonl"), glance: "g" });
     expect(t.capability).toBe("pane_only");
     expect(t.degraded).toEqual(["session_file_missing"]);
