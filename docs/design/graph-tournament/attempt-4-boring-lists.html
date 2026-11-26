@@ -1,0 +1,178 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<title>mural – Goal page (attempt 4: boring lists)</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+:root{color-scheme:dark;--bg:#0e0f12;--panel:#14161b;--line:#262a33;--fg:#e6e6e6;--dim:#8b92a1;
+--open:#8b92a1;--claim:#4ea1ff;--block:#e5a93d;--done:#4a8a62;--bad:#ef5b5b;--ok:#4cc38a;--pi:#b79cff}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:13px/1.3 ui-sans-serif,system-ui,sans-serif;height:100vh;display:flex;flex-direction:column}
+.mono{font-family:ui-monospace,Menlo,monospace}
+header{display:flex;gap:14px;align-items:center;padding:8px 14px;border-bottom:1px solid var(--line);background:var(--panel)}
+header nav a{color:var(--dim);margin-right:12px;text-decoration:none}header nav a.on{color:var(--fg);border-bottom:2px solid var(--claim)}
+.crumbs{padding:6px 14px;border-bottom:1px solid var(--line);color:var(--dim)}
+.crumbs a{color:var(--fg);text-decoration:none;cursor:pointer}.crumbs a:hover{text-decoration:underline}.crumbs .sep{margin:0 6px;color:#555}
+main{flex:1;display:grid;grid-template-columns:210px 1fr 360px;min-height:0}
+aside,section{overflow:auto;min-height:0}
+aside{border-right:1px solid var(--line);padding:8px;background:var(--panel)}
+aside h4{margin:10px 6px 4px;font-size:10px;letter-spacing:.08em;color:var(--dim);text-transform:uppercase}
+aside div{padding:4px 6px;border-radius:4px;cursor:pointer;display:flex;gap:6px}
+aside div.on{background:#1f2430}
+#peek{border-left:1px solid var(--line);padding:12px;background:var(--panel)}
+#peek h3{margin:0 0 6px;font-size:13px}#peek p{color:var(--dim);margin:4px 0}
+.grp{padding:6px 14px 2px;font-size:10px;letter-spacing:.08em;color:var(--dim);text-transform:uppercase}
+.row{height:24px;display:flex;align-items:center;gap:6px;padding:0 14px;cursor:pointer;white-space:nowrap;border-left:2px solid transparent}
+.row:hover{background:#171a21}.row.sel{background:#1c2230;border-left-color:var(--claim)}
+.tw{width:12px;color:var(--dim);text-align:center;flex:none}
+.id{color:var(--dim)}.dim{color:var(--dim)}.pv{color:#999;font-size:11px;overflow:hidden;text-overflow:ellipsis}
+/* shape = type */
+.g{display:inline-flex;align-items:center;justify-content:center;width:14px;height:14px;font-size:10px;flex:none}
+.task{border-left:3px solid var(--c,var(--open));background:#1a1d24;border-radius:1px;width:15px}
+.chk{width:11px;height:11px;transform:rotate(45deg);border:2px solid var(--c);margin:0 3px;flex:none}
+.th{border-radius:7px;border:1.5px solid var(--c,var(--dim));color:var(--pi);width:20px;font-weight:700;font-size:10px}
+.th.live::after{content:"";width:5px;height:5px;border-radius:50%;background:var(--claim);position:absolute;margin:-12px -16px 0 0;animation:p 1.2s infinite}
+.th.closed{border-style:dashed}
+@keyframes p{50%{opacity:.2}}
+.fk{color:var(--c,var(--dim));font-weight:700}
+.wv{width:18px;height:12px;border-radius:2px;background:repeating-linear-gradient(#2b3140 0 3px,#14161b 3px 4px);border:1px solid #394055;flex:none}
+.act{width:11px;height:11px;border-radius:50%;border:2px solid var(--dim);flex:none}
+.act.you{border-color:#ddd}.act.agent{border-width:4px;border-color:#789}.act.daemon{width:4px;height:4px;border-width:2px;margin:0 3px}
+.verb{color:var(--dim);font-size:11px}
+.inf{border:1px dashed #777;color:#aaa;border-radius:3px;padding:0 4px;font-size:10px}
+.row.inferred{opacity:.75}.row.inferred .g{filter:saturate(.2)}
+.tally b{font-weight:600;margin-right:4px}.ok{color:var(--ok)}.bad{color:var(--bad)}.pend{color:var(--dim)}
+.tag{font-size:10px;color:var(--dim);border:1px solid var(--line);border-radius:8px;padding:0 6px}
+.abandon{text-decoration:line-through;color:#6d7380}
+.hidden{display:none}
+kbd{background:#222;border:1px solid #333;border-radius:3px;padding:0 4px;font:11px ui-monospace,monospace}
+footer{padding:5px 14px;border-top:1px solid var(--line);color:var(--dim);font-size:11px;background:var(--panel)}
+.legend{display:flex;gap:12px;flex-wrap:wrap;margin-top:10px;font-size:11px;color:var(--dim)}
+.legend span{display:flex;align-items:center;gap:4px}
+</style></head><body>
+<header>
+  <strong>mural</strong>
+  <nav><a>Next</a><a>Agents</a><a>Graph</a><a class="on">Goal</a></nav>
+  <span class="dim" style="margin-left:auto">Mock data. Shapes follow ground-truth.md (2026-11-26). <kbd>j</kbd><kbd>k</kbd> move · <kbd>l</kbd>/<kbd>h</kbd> expand · <kbd>Enter</kbd> open · <kbd>u</kbd> goal</span>
+</header>
+<div class="crumbs mono" id="crumbs"></div>
+<main>
+<aside>
+  <h4>Pinned goals</h4>
+  <div class="on"><span class="g task" style="--c:var(--claim)"></span><span class="mono">mural-graph/graph_design</span></div>
+  <div><span class="g task" style="--c:var(--claim)"></span><span class="mono">vtmux-osc75xx/osc75xx</span></div>
+  <div><span class="g task" style="--c:var(--block)"></span><span class="mono">aiv-blog/blog-p0</span></div>
+  <h4>Recent</h4>
+  <div><span class="g task"></span><span class="mono">crew-ladder/…</span></div>
+  <div class="legend" style="flex-direction:column;gap:5px;padding:8px 6px">
+    <span><i class="g task"></i> task</span>
+    <span><i class="chk" style="--c:var(--ok)"></i> delegate check</span>
+    <span><i class="g th">π</i> thread</span>
+    <span><i class="g fk">⎇</i> fork point</span>
+    <span><i class="wv"></i> wave</span>
+    <span><i class="act you"></i>you <i class="act agent"></i>agent <i class="act daemon"></i>daemon</span>
+    <span class="verb">+ created ▶ claimed ⇢ dispatched ✎ noted ⚖ judged ✔ closed</span>
+  </div>
+</aside>
+<section id="list" tabindex="0"></section>
+<div id="peek"></div>
+</main>
+<footer>Solid glyph = exact. Dashed + <span class="inf">~inferred</span> = heuristic, only in “Probably”, never counted in tallies. 6 of 6 direct blockers shown; 1 hidden closed group.</footer>
+
+<script>
+// rows: [depth, kind, label, extra...]; kind drives glyph. prov: exact|inferred
+const R = [
+ {g:"Serving"},
+ {id:"t0",d:0,k:"task",c:"var(--claim)",key:"mural-graph/graph_design",title:"Choose + harden goal-anchored thread↔task graph",meta:"6 blockers · 4 open",open:1,peek:["Goal","Pinned task. Subtree = the track (blocks edges, exact). Notes and verdicts live in TaskDetailView."]},
+ {id:"t1",d:1,k:"task",c:"var(--claim)",key:"task_0",title:"context recorded",st:"closed",c2:"var(--done)",meta:"closed",peek:["task_0","closed by mtrojer (OS user): ‘you ○’, no thread link. We do not guess the orchestrator."]},
+ {id:"a4",d:1,k:"task",c:"var(--claim)",key:"attempt_4",title:"boring lists, breadcrumbs, deep links",meta:"claimed ▶ attempt-4",open:1,peek:["attempt_4","Live owner attempt-4 → sessionFile resolves (exact). Enter opens the thread; ?turn= jumps to the last anchor."]},
+ {id:"th4",d:2,k:"thread",h:"π",live:1,key:"pi:01a2…c9e1",title:"attempt-4 · delegate",meta:"live · edit docs/design/…",actor:"agent",open:1,peek:["pi:01a2…c9e1","Delegate session, 3 turns. Opened from live mu ctl sessionFile. Identity is harness:uuid, not pane or title."]},
+ {id:"tu1",d:3,k:"turn",key:"turn 1",title:"“Read mu task notes attempt_4 … do exactly what it says”",verb:"+",meta:"user prompt"},
+ {id:"tu2",d:3,k:"turn",key:"turn 2",title:"“Start from the least novel UI …”",verb:"⇢",meta:"user prompt"},
+ {id:"a1",d:1,k:"task",c:"var(--block)",key:"attempt_1",title:"canvas dual view",meta:"blocked: waits on ground truth",peek:["attempt_1","Blocked task: amber bar. Cause is a blocks edge (exact)."]},
+ {id:"a2",d:1,k:"task",c:"var(--done)",key:"attempt_2",title:"timeline lanes",meta:"closed ✔",chk:[2,0,0]},
+ {id:"a3",d:1,k:"task",c:"var(--claim)",key:"attempt_3",title:"focus-neighbourhood canvas",meta:"claimed ▶ attempt-3"},
+ {id:"rf",d:1,k:"task",c:"var(--open)",key:"refute_round",title:"refute rounds",meta:"open",chk:[0,1,2]},
+ {g:"Threads that served this goal"},
+ {id:"or",d:0,k:"thread",h:"π",key:"pi:01a216a7…",title:"Mural Web Frontend MVP",meta:"orchestrator · idle",actor:"agent",open:1,peek:["pi:01a216a7…","Pane title changed twice (Brainstorm Web Frontend For Mu Crew → Mural Web Frontend MVP). The key stays pi:uuid, so the thread does not split."]},
+ {id:"w1",d:1,k:"wave",key:"wave “attempt-fanout”",title:"called from pi:01a216a7…",size:4,tally:[3,0,1],pruned:0,open:1,meta:"×4",peek:["wave attempt-fanout","Exact: delegate_calls.caller + wave label. Expands to a sortable table."]},
+ {id:"w2",d:1,k:"wave",key:"wave “docs-refute”",title:"called from pi:01a216a7…",size:77,tally:[58,5,3],pruned:11,open:0,meta:"×77 · 11 pruned",peek:["wave docs-refute ×77","Expanded rows are paged (25) and sortable, failed first. 11 pruned: shown as a count, not missing nodes."]},
+ {id:"fk",d:1,k:"fork",at:"turn 12a6fb3c",heads:2,state:"path",key:"⎇ 2",title:"fork point: “try boring lists first?”",meta:"2 heads",open:1,peek:["⎇ 2 at 12a6fb3c","Branch point on a user-prompt node. The path head is bold; abandoned heads collapse."]},
+ {id:"fk1",d:2,k:"fork",state:"path",key:"head A",title:"path → pi:01a1e95c…",meta:"active · joined ✔"},
+ {id:"fk2",d:2,k:"fork",state:"abandoned",key:"head B",title:"pi:01a1e942… (forked, parent session)",meta:"abandoned",ab:1,peek:["pi:01a1e942…","Real pi fork: parentSession path + 51 shared entry ids; fork turn = last shared id 12a6fb3c. Exact, no heuristic."]},
+ {id:"cl",d:1,k:"group",title:"294 closed threads ▸",meta:"grouped under 41 tasks"},
+ {id:"rm",d:0,k:"thread",h:"π",key:"pi:8cf4e600…",title:"remote · session unavailable",meta:"cap pane_only · @8cf4e600 · no turn or fork rows",actor:"you",closed:1,peek:["remote pane_only","Remote actor ids resolve locally 0/28. No forks drawn: unknown, not zero. Peek shows glance only."]},
+ {g:"Probably (inferred, dashed, not counted)"},
+ {id:"p1",d:0,k:"thread",h:"π",key:"~pi:01a2…77aa",title:"worker-3 · worktree + time window",meta:"local disk only · covers 28–41%",actor:"agent",closed:1,inferred:1,peek:["~ inferred","Heuristic: agent name + workstream + cwd + time window with exactly one match. Deleted when upstream actor_session lands."]}
+];
+const chev=(r)=>r.open===undefined?"":(r.open?"▾":"▸");
+function glyph(r){
+ if(r.k==="task")return `<i class="g task" style="--c:${r.c}"></i>`;
+ if(r.k==="thread")return `<i class="g th ${r.live?"live":""} ${r.closed?"closed":""}">${r.h}</i>`;
+ if(r.k==="wave")return `<i class="wv"></i>`;
+ if(r.k==="fork")return `<i class="g fk" style="--c:${r.state==="path"?"var(--ok)":"#6d7380"}">⎇</i>`;
+ if(r.k==="turn")return `<span class="verb g">${r.verb||"·"}</span>`;
+ return `<i class="g">≡</i>`;
+}
+function tally(t){return `<span class="tally mono"><b class="ok">${t[0]}✓</b><b class="bad">${t[1]}✗</b><b class="pend">${t[2]}…</b></span>`}
+function chkChips(c){return c?`<i class="chk" style="--c:var(--ok)" title="confirmed"></i><span class="ok">${c[0]}</span><i class="chk" style="--c:var(--bad)" title="refuted"></i><span class="bad">${c[1]}</span><i class="chk" style="--c:var(--dim)" title="pending"></i><span class="dim">${c[2]}</span>`:""}
+function actor(a){return a?`<i class="act ${a}" title="${a}"></i>`:""}
+function html(){
+ return R.map((r,i)=>{
+  if(r.g)return `<div class="grp">${r.g}</div>`;
+  const ind=r.d*18;
+  const wv=r.k==="wave"?tally(r.tally)+(r.pruned?` <span class="tag">${r.pruned} pruned</span>`:""):"";
+  return `<div class="row ${r.inferred?"inferred":""}" data-i="${i}" data-id="${r.id}" style="padding-left:${14+ind}px">
+   <span class="tw">${chev(r)}</span>${glyph(r)}
+   <span class="mono id">${r.key}</span>
+   <span class="${r.ab?"abandon":""}" style="overflow:hidden;text-overflow:ellipsis">${r.title}</span>
+   ${r.inferred?'<span class="inf">~inferred</span>':""}${chkChips(r.chk)}${wv}${r.k==="thread"?actor(r.actor):""}
+   <span class="pv" style="margin-left:auto">${r.meta||""}</span></div>`}).join("");
+}
+const list=document.getElementById("list"),peek=document.getElementById("peek"),crumbs=document.getElementById("crumbs");
+let sel=3;
+function visibleRows(){ // hide children of collapsed rows
+ const rows=[...list.querySelectorAll(".row")];return rows;
+}
+function render(){
+ list.innerHTML=html();
+ // collapse logic
+ const rows=[...list.querySelectorAll(".row")];
+ let hideBelow=null;
+ rows.forEach(el=>{const r=R[+el.dataset.i];
+  if(hideBelow!==null&&r.d>hideBelow){el.classList.add("hidden");return}
+  hideBelow=null;if(r.open===0)hideBelow=r.d;});
+ // groups: hide group headers' nothing
+ select(sel,false);
+}
+function pathTo(i){const out=[];let d=R[i].d;for(let j=i;j>=0;j--){if(R[j].g)continue;if(R[j].d<=d){out.unshift(R[j]);d=R[j].d-1;if(R[j].d===0)break}}return out}
+function select(i,scroll=true){
+ sel=i;const r=R[i];
+ list.querySelectorAll(".row").forEach(el=>el.classList.toggle("sel",+el.dataset.i===i));
+ const p=pathTo(i);
+ crumbs.innerHTML=`<a onclick="select(1)">goal</a>`+p.map(x=>`<span class="sep">›</span><a onclick="select(${R.indexOf(x)})">${x.key}</a>`).join("");
+ const pk=r.peek||[r.key,r.title];
+ peek.innerHTML=`<h3 class="mono">${pk[0]}</h3><p>${pk[1]}</p><p class="mono dim">#/${r.k==="task"?"goal/"+r.key:r.k==="turn"?"thread/…?turn=…":"thread/"+r.key}</p>`+
+  (r.k==="wave"&&r.open?waveTable(r):"");
+ if(scroll){const el=list.querySelector(`[data-i="${i}"]`);el&&el.scrollIntoView({block:"nearest"})}
+}
+function waveTable(r){
+ const rows=[["delegate-7e1","✗","refuted","mural-020/t14","2m11s"],["delegate-7e2","✗","refused","mural-020/t15","—"],["delegate-7e3","…","running","mural-021/t3","41s"],["delegate-7e4","✓","confirmed","mural-020/t9","1m52s"]];
+ return `<table class="mono" style="width:100%;margin-top:8px;font-size:11px;border-collapse:collapse">
+ <tr class="dim"><td>call</td><td></td><td>verdict</td><td>judged</td><td>dur</td></tr>`+
+ rows.map(x=>`<tr><td>${x[0]}</td><td class="${x[1]==="✓"?"ok":x[1]==="✗"?"bad":"pend"}">${x[1]}</td><td>${x[2]}</td><td>${x[3]}</td><td>${x[4]}</td></tr>`).join("")+
+ `</table><p class="dim">sorted failed first · page 1 of 20 · / to filter</p>`;
+}
+list.addEventListener("click",e=>{const el=e.target.closest(".row");if(!el)return;const i=+el.dataset.i;
+ if(e.target.classList.contains("tw")&&R[i].open!==undefined){R[i].open=R[i].open?0:1;sel=i;render()}else select(i)});
+function vis(){return [...list.querySelectorAll(".row:not(.hidden)")].map(e=>+e.dataset.i)}
+document.addEventListener("keydown",e=>{
+ const v=vis();const at=v.indexOf(sel);
+ if(e.key==="j")select(v[Math.min(at+1,v.length-1)]);
+ else if(e.key==="k")select(v[Math.max(at-1,0)]);
+ else if(e.key==="l"&&R[sel].open===0){R[sel].open=1;render()}
+ else if(e.key==="h"&&R[sel].open===1){R[sel].open=0;render()}
+ else if(e.key==="u")select(1);
+});
+render();
+</script>
+</body></html>
