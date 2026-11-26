@@ -43,7 +43,6 @@ import {
   ThreadActionsMenu,
   ThreadDrawer,
 } from "../components/ThreadDrawer";
-import { CommentButton } from "../components/Vocab";
 import { RunningToolPill, WorkRunCard } from "../components/WorkRunCard";
 import { useWorktreeSummary, WorktreeDiffPanel } from "../components/WorktreeDiffPanel";
 import { useLiveSession } from "../hooks/useLiveSession";
@@ -241,11 +240,6 @@ function TurnCard({
   saveComment: (body: string, kind: Parameters<ReturnType<typeof useComments>["add"]>[3]) => void;
   cancelComment: () => void;
 }) {
-  const turnAnchor: PendingComment = {
-    anchor: { type: "turn", turnId: node.id },
-    quote: node.text.split("\n").slice(0, 20).join("\n"),
-    label: `Comment on ${node.role} turn`,
-  };
   const mine =
     pending && "turnId" in pending.anchor && pending.anchor.turnId === node.id ? pending : null;
   const files = useContext(FileLinksContext);
@@ -266,13 +260,7 @@ function TurnCard({
         <span>{title}</span>
         {node.retracted && <span>retracted</span>}
         <time className="normal-case">{node.timestamp}</time>
-        <CommentButton
-          dataAction="comment-turn"
-          onClick={() => startComment(turnAnchor)}
-          className="ml-auto"
-          title="Comment on this turn"
-        />
-        {actions}
+        <span className="ml-auto">{actions}</span>
       </header>
       {node.text && (
         <TurnBoundary text={node.text}>
@@ -665,9 +653,14 @@ function ThreadBody({
     return () => window.removeEventListener("keydown", onKey, true);
   });
 
-  const actionContext = (a: ThreadAnchor, item: ThreadActionContext["item"]) => (
+  const actionContext = (
+    a: ThreadAnchor,
+    item: ThreadActionContext["item"],
+    onComment?: () => void,
+  ) => (
     <ThreadActionsMenu
       context={{ ...a, item, capability: tree.capability, harness: tree.harness }}
+      onComment={onComment}
     />
   );
   const threadAnchor: ThreadAnchor = {
@@ -692,7 +685,13 @@ function ThreadBody({
       cancelComment={() => setPending(null)}
       saveComment={saveComment}
       {...(prominence ? { prominence } : {})}
-      actions={actionContext({ ...anchor, turnId: n.id }, { kind: "turn", id: n.id })}
+      actions={actionContext({ ...anchor, turnId: n.id }, { kind: "turn", id: n.id }, () =>
+        setPending({
+          anchor: { type: "turn", turnId: n.id },
+          quote: n.text.slice(0, 200) || n.role,
+          label: `Comment on ${n.role} turn`,
+        }),
+      )}
     />
   );
 

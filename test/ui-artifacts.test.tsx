@@ -245,14 +245,12 @@ describe("ArtifactPreviewBody", () => {
     expect(h).toMatch(/data-line="2"[^>]*bg-yellow-500/);
   });
 
-  it("markdown renders GFM and offers a comment when enabled", () => {
+  it("markdown renders GFM cleanly (comment action lives in ArtifactPreview header menu)", () => {
     const base = info({ kind: "markdown", text: "# Hi\n\n- [x] done" });
-    expect(renderToStaticMarkup(<ArtifactPreviewBody info={base} />)).not.toContain(
-      "comment-artifact",
-    );
-    const h = renderToStaticMarkup(<ArtifactPreviewBody info={base} onComment={() => {}} />);
+    const h = renderToStaticMarkup(<ArtifactPreviewBody info={base} />);
     expect(h).toContain("data-md-preview");
-    expect(h).toContain("comment-artifact");
+    expect(h).toContain("<h1>Hi</h1>");
+    expect(h).not.toContain("comment-artifact");
   });
 
   it("image, binary and truncated fall back sensibly", () => {

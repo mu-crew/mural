@@ -4,7 +4,6 @@ import { type FileInfo, type LoadedFile, loadFileInfo, type PreviewTarget } from
 import { isTypingTarget } from "../lib/nav";
 import { CommentBox } from "./Composer";
 import { CodeBlock, MarkdownBody } from "./Markdown";
-import { CommentButton } from "./Vocab";
 
 const btn = "rounded border border-zinc-700 px-1.5 py-0.5 text-xs hover:bg-zinc-800";
 
@@ -90,40 +89,10 @@ function artifactCommentKind(kind: FileInfo["kind"]): "markdown" | "html" | "ima
   return "markdown";
 }
 
-function MarkdownPreview({
-  info,
-  onComment,
-}: {
-  info: FileInfo;
-  onComment?: ((p: { quote: string; label: string; anchor: CommentAnchor }) => void) | undefined;
-}) {
+function MarkdownPreview({ info }: { info: FileInfo }) {
   const text = info.text ?? "";
   return (
     <div data-md-preview>
-      {onComment && (
-        <div className="mb-2">
-          <CommentButton
-            dataAction="comment-artifact"
-            onClick={() =>
-              onComment({
-                // Selected text if any, else the document head.
-                quote:
-                  globalThis.getSelection?.()?.toString().trim() ||
-                  text.split("\n").slice(0, 20).join("\n"),
-                label: `Comment on ${info.path}`,
-                anchor: {
-                  type: "artifact",
-                  turnId: "",
-                  kind: "markdown",
-                  index: 0,
-                  title: info.path,
-                  src: info.path,
-                },
-              })
-            }
-          />
-        </div>
-      )}
       <MarkdownBody text={text} />
       {info.truncated && <Fallback info={info} why="Truncated at 1 MB." />}
     </div>
@@ -134,7 +103,6 @@ function MarkdownPreview({
 export function ArtifactPreviewBody({
   info,
   line,
-  onComment,
 }: {
   info: FileInfo;
   line?: number | undefined;
@@ -146,69 +114,30 @@ export function ArtifactPreviewBody({
       root.current?.querySelector(`[data-line="${line}"]`)?.scrollIntoView?.({ block: "center" });
   }, [line]);
   const hasText = info.text !== undefined;
-  const triggerArtifactComment = () => {
-    if (!onComment) return;
-    const selected = globalThis.getSelection?.()?.toString().trim();
-    const fallbackQuote =
-      info.kind === "image"
-        ? info.path
-        : (info.text ?? "").split("\n").slice(0, 20).join("\n") || info.path;
-    onComment({
-      quote: selected || fallbackQuote,
-      label: `Comment on ${info.path}${line ? `:${line}` : ""}`,
-      anchor: {
-        type: "artifact",
-        turnId: "",
-        kind: artifactCommentKind(info.kind),
-        index: 0,
-        title: info.path,
-        src: info.path,
-      },
-    });
-  };
   return (
     <div ref={root} data-artifact-kind={info.kind} className="flex min-h-0 flex-1 flex-col">
-      {info.kind === "markdown" && hasText && <MarkdownPreview info={info} onComment={onComment} />}
+      {info.kind === "markdown" && hasText && <MarkdownPreview info={info} />}
       {info.kind === "html" && hasText && (
-        <>
-          {onComment && (
-            <div className="mb-2">
-              <CommentButton dataAction="comment-artifact" onClick={triggerArtifactComment} />
-            </div>
-          )}
-          <HtmlPreview
-            html={info.text as string}
-            title={info.path}
-            openHref={info.rawUrl}
-            truncated={info.truncated}
-          />
-        </>
+        <HtmlPreview
+          html={info.text as string}
+          title={info.path}
+          openHref={info.rawUrl}
+          truncated={info.truncated}
+        />
       )}
       {info.kind === "code" && hasText && (
         <>
-          {onComment && (
-            <div className="mb-2">
-              <CommentButton dataAction="comment-artifact" onClick={triggerArtifactComment} />
-            </div>
-          )}
           <CodeBlock code={info.text as string} lang={info.lang} lineNumbers highlightLine={line} />
           {info.truncated && <Fallback info={info} why="Truncated at 1 MB." />}
         </>
       )}
       {info.kind === "image" && (
-        <>
-          {onComment && (
-            <div className="mb-2">
-              <CommentButton dataAction="comment-artifact" onClick={triggerArtifactComment} />
-            </div>
-          )}
-          <img
-            data-artifact-image
-            src={info.rawUrl}
-            alt={info.path}
-            className="max-h-full max-w-full rounded border border-zinc-700"
-          />
-        </>
+        <img
+          data-artifact-image
+          src={info.rawUrl}
+          alt={info.path}
+          className="max-h-full max-w-full rounded border border-zinc-700"
+        />
       )}
       {(info.kind === "binary" || (info.kind !== "image" && !hasText)) && (
         <Fallback info={info} why="Binary or too large to preview." />
@@ -252,6 +181,7 @@ export function ArtifactPreview({
 }) {
   useEscapeClose(onClose);
   const [loaded, setLoaded] = useState<LoadedFile | null>(null);
+  const [menuOpen, setMenuOpen] = useState(false);
   const [pending, setPending] = useState<{
     quote: string;
     label: string;
@@ -270,6 +200,36 @@ export function ArtifactPreview({
   }, [path, sessionKey, fetchImpl]);
 
   const title = target.type === "file" ? target.path : (target.title ?? "HTML artifact");
+  const okInfo = loaded?.state === "ok" ? loaded.info : null;
+  const openArtifactComment = () => {
+    setMenuOpen(false);
+    const selected = globalThis.getSelection?.()?.toString().trim();
+    if (target.type === "html") {
+      setPending({
+        quote: selected || target.html.slice(0, 200),
+        label: `Comment on ${title}`,
+        anchor: { type: "artifact", turnId: "", kind: "html", index: 0, title },
+      });
+      return;
+    }
+    if (!okInfo) return;
+    const fallback =
+      okInfo.kind === "image"
+        ? okInfo.path
+        : (okInfo.text ?? "").split("\n").slice(0, 20).join("\n") || okInfo.path;
+    setPending({
+      quote: selected || fallback,
+      label: `Comment on ${okInfo.path}${target.line ? `:${target.line}` : ""}`,
+      anchor: {
+        type: "artifact",
+        turnId: "",
+        kind: artifactCommentKind(okInfo.kind),
+        index: 0,
+        title: okInfo.path,
+        src: okInfo.path,
+      },
+    });
+  };
   return (
     <aside
       data-artifact-preview
@@ -284,6 +244,50 @@ export function ArtifactPreview({
         >
           {title}
         </span>
+        {(onAddComment || okInfo?.rawUrl) && (
+          <div className="relative" data-thread-actions>
+            <button
+              type="button"
+              aria-label="Artifact actions"
+              aria-expanded={menuOpen}
+              onClick={() => setMenuOpen((o) => !o)}
+              className="rounded border border-zinc-700 px-1.5 py-0.5 text-xs text-zinc-300 hover:bg-zinc-800"
+            >
+              …
+            </button>
+            {menuOpen && (
+              <div
+                role="menu"
+                className="absolute right-0 z-30 mt-1 w-48 rounded border border-zinc-600 bg-zinc-900 p-1 text-xs shadow-xl"
+              >
+                {onAddComment && (target.type === "html" || okInfo) && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    data-action="comment-artifact"
+                    onClick={openArtifactComment}
+                    className="mb-1 flex w-full items-center gap-1.5 rounded border border-amber-500/50 bg-amber-500/15 px-2 py-1 text-left font-medium text-amber-200 hover:bg-amber-500/25"
+                  >
+                    <span aria-hidden="true">💬</span>
+                    <span>Comment</span>
+                  </button>
+                )}
+                {okInfo?.rawUrl && (
+                  <a
+                    role="menuitem"
+                    href={okInfo.rawUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    onClick={() => setMenuOpen(false)}
+                    className="block w-full rounded px-2 py-1 text-left text-zinc-200 hover:bg-zinc-800"
+                  >
+                    Open in new tab ↗
+                  </a>
+                )}
+              </div>
+            )}
+          </div>
+        )}
         <button
           type="button"
           aria-label="Close preview"

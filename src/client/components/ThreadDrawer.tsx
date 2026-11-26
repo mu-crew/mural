@@ -412,9 +412,11 @@ export function ThreadDrawer({
 /** `…` Thread Actions menu: renders the single THREAD_ACTIONS registry (v0.4.0 Fork/Split seam). */
 export function ThreadActionsMenu({
   context,
+  onComment,
   defaultOpen = false,
 }: {
   context: ThreadActionContext;
+  onComment?: (() => void) | undefined;
   defaultOpen?: boolean;
 }) {
   const [open, setOpen] = useState(defaultOpen);
@@ -445,6 +447,21 @@ export function ThreadActionsMenu({
           role="menu"
           className="absolute right-0 z-30 mt-1 w-52 rounded border border-zinc-600 bg-zinc-900 p-1 text-xs shadow-xl"
         >
+          {onComment && (
+            <button
+              type="button"
+              role="menuitem"
+              data-action="comment-turn"
+              onClick={() => {
+                setOpen(false);
+                onComment();
+              }}
+              className="mb-1 flex w-full items-center gap-1.5 rounded border border-amber-500/50 bg-amber-500/15 px-2 py-1 text-left font-medium text-amber-200 hover:bg-amber-500/25"
+            >
+              <span aria-hidden="true">💬</span>
+              <span>Comment</span>
+            </button>
+          )}
           {THREAD_ACTIONS.map((a) => {
             const en = a.enabled(context);
             return (
