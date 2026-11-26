@@ -5,7 +5,7 @@
 import { execFile } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { extname, join, sep } from "node:path";
+import { extname, isAbsolute, join, sep } from "node:path";
 import { type PaneView, renderState, type TmuxServer } from "@mu-crew/murmur";
 import type {
   ActionResult,
@@ -803,7 +803,22 @@ export function createProjector(o: ProjectorOptions): Projector {
     },
 
     async sessionCwd(key) {
-      return (await ensure()).sessionCwds.get(key) ?? null;
+      const snap = await ensure();
+      const known = snap.sessionCwds.get(key);
+      if (known) return known;
+      // Standalone local session: fall back to the cwd recorded in the transcript header.
+      const src = snap.sources.get(key);
+      if (!src?.sessionFile) return null;
+      try {
+        const cwd = o.session.readSession(src).cwd;
+        if (cwd && isAbsolute(cwd)) {
+          snap.sessionCwds.set(key, cwd);
+          return cwd;
+        }
+      } catch {
+        // unreadable transcript
+      }
+      return null;
     },
 
     async blob(key, nodeId, n) {

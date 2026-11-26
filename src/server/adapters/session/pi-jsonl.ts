@@ -270,6 +270,7 @@ export function buildTree(
     branchPoints,
   };
   if (typeof header?.id === "string") tree.sessionId = header.id;
+  if (typeof header?.cwd === "string" && header.cwd) tree.cwd = header.cwd;
   if (typeof header?.parentSession === "string") {
     tree.forkedFrom = { sessionRef: header.parentSession };
   }

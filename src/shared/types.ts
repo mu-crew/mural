@@ -226,6 +226,8 @@ export interface TurnNode {
 export interface ConversationTree {
   sessionKey: string;
   sessionId?: string;
+  /** Working directory recorded in the transcript header, when present. */
+  cwd?: string;
   sourceFile?: string;
   harness: string;
   capability: "tree" | "linear" | "pane_only";

@@ -217,14 +217,14 @@ export function createApp(opts: AppOptions): Hono {
     } catch {
       return c.json({ error: "bad path" }, 403);
     }
-    const r = files.artifact(c.req.param("rootId"), rel);
-    if (!r.ok) return c.json({ error: r.message }, r.status);
-    return c.body(new Uint8Array(r.data.data), 200, {
-      "content-type": r.data.mime,
+    const hardening = {
       "content-security-policy": "sandbox allow-scripts",
       "x-content-type-options": "nosniff",
       "cache-control": "no-store",
-    });
+    };
+    const r = files.artifact(c.req.param("rootId"), rel);
+    if (!r.ok) return c.json({ error: r.message }, r.status, hardening);
+    return c.body(new Uint8Array(r.data.data), 200, { "content-type": r.data.mime, ...hardening });
   });
   app.get("/api/search", async (c) =>
     c.json(

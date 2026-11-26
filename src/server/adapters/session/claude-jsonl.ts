@@ -76,6 +76,7 @@ export function buildClaudeTree(
   const msgNode = new Map<string, string>(); // message.id -> node id
   const callOwner = new Map<string, ToolCall>();
   let sessionId: string | undefined;
+  let cwd: string | undefined;
   let leafUuid: string | undefined;
   let forkedFrom: ConversationTree["forkedFrom"];
 
@@ -92,6 +93,7 @@ export function buildClaudeTree(
 
   for (const e of entries) {
     if (!e || typeof e !== "object") continue;
+    if (!cwd && typeof e.cwd === "string" && e.cwd) cwd = e.cwd;
     if (e.type === "last-prompt" && typeof e.leafUuid === "string") leafUuid = e.leafUuid;
     if (e.type === "fork-context-ref" && typeof e.parentSessionId === "string" && !forkedFrom) {
       forkedFrom = { sessionRef: e.parentSessionId, nodeId: e.parentLastUuid };
@@ -219,6 +221,7 @@ export function buildClaudeTree(
     branchPoints,
   };
   if (sessionId) tree.sessionId = sessionId;
+  if (cwd) tree.cwd = cwd;
   if (forkedFrom) tree.forkedFrom = forkedFrom;
   if (degraded.length) tree.degraded = degraded;
   return tree;

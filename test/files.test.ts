@@ -7,7 +7,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createFiles } from "../src/server/files.js";
 import { type RunningServer, startServer } from "../src/server/http.js";
@@ -30,6 +30,27 @@ beforeAll(async () => {
   for (const d of [cwd, join(cwd, "report"), outside, join(tmp, "pi"), join(tmp, "state")])
     mkdirSync(d, { recursive: true });
   writeFileSync(join(outside, "secret.txt"), "secret");
+  for (const d of ["sessions", "skills"]) mkdirSync(join(tmp, "pi", d), { recursive: true });
+  mkdirSync(join(tmp, "state", "worktrees"), { recursive: true });
+  mkdirSync(join(cwd, ".git"), { recursive: true });
+  writeFileSync(join(cwd, ".git", "config"), "x");
+  for (const n of [
+    ".env",
+    ".env.local",
+    "k.pem",
+    "t.key",
+    "id_rsa",
+    "auth.json",
+    "mcp.json",
+    "x.db",
+    "x.db-wal",
+    "x.db-shm",
+  ])
+    writeFileSync(join(cwd, n), "s");
+  writeFileSync(join(tmp, "pi", "auth.json"), "tok");
+  writeFileSync(join(tmp, "pi", "sessions", "s.jsonl"), "{}");
+  writeFileSync(join(tmp, "state", "mu.db"), "db");
+  writeFileSync(join(tmp, "state", "worktrees", "w.txt"), "w");
   writeFileSync(join(cwd, "a.ts"), "export const a = 1;\n");
   writeFileSync(join(cwd, "README.md"), "# hi\n");
   writeFileSync(join(cwd, "pic.png"), "PNG");
@@ -42,9 +63,15 @@ beforeAll(async () => {
   symlinkSync(join(outside, "secret.txt"), join(cwd, "link.txt"));
   symlinkSync(outside, join(cwd, "linkdir"));
   const projector = {
-    sessionCwd: async (k: string) => (k === "s1" ? cwd : null),
+    sessionCwd: async (k: string) =>
+      k === "s1" ? cwd : k === "root" ? "/" : k === "home" ? tmp : k === "up" ? dirname(tmp) : null,
   } as unknown as Projector;
-  const files = createFiles({ piAgentDir: join(tmp, "pi"), stateDir: join(tmp, "state"), env: {} });
+  const files = createFiles({
+    piAgentDir: join(tmp, "pi"),
+    stateDir: join(tmp, "state"),
+    env: {},
+    home: tmp,
+  });
   server = await startServer({ projector, port: 0, files });
 });
 afterAll(() => server.close());
@@ -61,7 +88,7 @@ describe("GET /api/files", () => {
       truncated: false,
     });
     expect(f.text).toContain("export const a");
-    expect(f.rawUrl).toMatch(/^\/artifact\/[0-9a-f]{12}\/a\.ts$/);
+    expect(f.rawUrl).toMatch(/^\/artifact\/[0-9a-f]{24}\/a\.ts$/);
   });
   it("accepts absolute paths and classifies kinds", async () => {
     expect(((await (await info(join(cwd, "README.md"))).json()) as FileInfo).kind).toBe("markdown");
@@ -126,5 +153,63 @@ describe("GET /artifact/:rootId/*", () => {
       expect([403, 404], p).toContain((await get(p)).status);
     expect([403, 404]).toContain((await get(`/artifact/${root}/link.txt`)).status);
     expect((await get("/artifact/deadbeef0000/a.ts")).status).toBe(404);
+  });
+});
+
+describe("root and deny-list hardening", () => {
+  it("drops roots that are /, $HOME or an ancestor of $HOME", async () => {
+    expect((await info(join(cwd, "a.ts"), "root")).status).toBe(403);
+    expect((await info(join(cwd, "a.ts"), "home")).status).toBe(403);
+    expect((await info(join(cwd, "a.ts"), "up")).status).toBe(403);
+  });
+  it("denies secret-looking files and .git/.ssh segments", async () => {
+    for (const n of [
+      ".env",
+      ".env.local",
+      "k.pem",
+      "t.key",
+      "id_rsa",
+      "auth.json",
+      "mcp.json",
+      "x.db",
+      "x.db-wal",
+      "x.db-shm",
+      ".git/config",
+    ])
+      expect((await info(n)).status, n).toBe(403);
+  });
+  it("exposes only non-secret pi-agent and mu-state subtrees", async () => {
+    expect((await info(join(tmp, "pi", "sessions", "s.jsonl"))).status).toBe(200);
+    expect((await info(join(tmp, "pi", "auth.json"))).status).toBe(403);
+    expect((await info(join(tmp, "state", "mu.db"))).status).toBe(403);
+    expect((await info(join(tmp, "state", "worktrees", "w.txt"))).status).toBe(200);
+  });
+  it("artifact denies deny-listed files and hardens errors", async () => {
+    const f = (await (await info("a.ts")).json()) as FileInfo;
+    const root = f.rawUrl.split("/")[2];
+    for (const p of [
+      `/artifact/${root}/.env`,
+      `/artifact/${root}/nope`,
+      "/artifact/deadbeef0000/a.ts",
+    ]) {
+      const r = await get(p);
+      expect(r.status).toBeGreaterThanOrEqual(403);
+      expect(r.headers.get("content-security-policy")).toBe("sandbox allow-scripts");
+      expect(r.headers.get("x-content-type-options")).toBe("nosniff");
+      expect(r.headers.get("cache-control")).toBe("no-store");
+    }
+  });
+  it("root ids are random per process and stable per root", async () => {
+    const a = (await (await info("a.ts")).json()) as FileInfo;
+    const b = (await (await info("README.md")).json()) as FileInfo;
+    expect(a.rawUrl.split("/")[2]).toBe(b.rawUrl.split("/")[2]);
+    const other = createFiles({
+      piAgentDir: join(tmp, "pi"),
+      stateDir: join(tmp, "state"),
+      env: {},
+      home: tmp,
+    });
+    const o = other.info("a.ts", cwd);
+    expect(o.ok && o.data.rawUrl.split("/")[2]).not.toBe(a.rawUrl.split("/")[2]);
   });
 });

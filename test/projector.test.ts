@@ -271,6 +271,16 @@ describe("projector lifecycle + actions", () => {
     }
   });
 
+  it("standalone local session takes sessionCwd from the transcript header cwd", async () => {
+    const f = fakes({ panes: [pane({ pane: "%2", pi_session: "sid", harness: "pi" })] });
+    const base = f.session.readSession;
+    f.session.readSession = (src) => ({ ...base(src), cwd: "/work/standalone" });
+    const p = createProjector({ ...mkOpts(f), resolveSessionFile: () => "/x.jsonl" });
+    const snap = await p.tick();
+    const key = snap.agents[0]?.sessionKey as string;
+    expect(await p.sessionCwd(key)).toBe("/work/standalone");
+  });
+
   it("graph nodes carry branchCount from active bound sessions", async () => {
     const f = fakes({
       ov: muOverview({

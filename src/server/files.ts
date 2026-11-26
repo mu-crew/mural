@@ -1,7 +1,8 @@
 // Read-only file preview + artifact serving. Every path is realpath'd and must sit inside an
-// allowed root (session cwd, agent worktree, ~/.pi/agent, mu state dir); roots are exposed only
-// as opaque ids, never raw paths.
-import { createHash } from "node:crypto";
+// allowed root (session cwd, agent worktree, non-secret ~/.pi/agent subdirs, mu delegate-sessions
+// and worktrees); roots are exposed only as per-process random ids, never raw paths. Roots that
+// are "/", $HOME or an ancestor of $HOME are dropped, and a deny-list hides secret-looking files.
+import { randomBytes } from "node:crypto";
 import { readFileSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
@@ -100,12 +101,35 @@ const real = (p: string): string | null => {
   }
 };
 
+const DENY_NAME = [
+  /^\.env/,
+  /\.pem$/,
+  /\.key$/,
+  /^id_/,
+  /^auth\.json$/,
+  /^mcp\.json$/,
+  /\.db$/,
+  /\.db-wal$/,
+  /\.db-shm$/,
+];
+const DENY_SEGMENT = new Set([".git", ".ssh"]);
+
+/** True when a resolved path hits the secret deny-list (by basename or any segment). */
+export function denied(p: string): boolean {
+  const parts = p.split(/[\\/]/).filter(Boolean);
+  if (parts.some((s) => DENY_SEGMENT.has(s))) return true;
+  const base = parts[parts.length - 1] ?? "";
+  return DENY_NAME.some((re) => re.test(base));
+}
+
 export interface FilesOptions {
   /** Defaults to `~/.pi/agent`. */
   piAgentDir?: string;
   /** Defaults to mu's state dir (`MU_DB_PATH` dir, `MU_STATE_DIR`, else `$XDG_STATE_HOME/mu5`). */
   stateDir?: string;
   env?: NodeJS.ProcessEnv;
+  /** Defaults to `os.homedir()`. */
+  home?: string;
 }
 
 export interface Files {
@@ -117,24 +141,36 @@ export interface Files {
 
 export function createFiles(opts: FilesOptions = {}): Files {
   const env = opts.env ?? process.env;
-  const home = homedir();
+  const home = opts.home ?? homedir();
   const stateDir =
     opts.stateDir ??
     (env.MU_DB_PATH
       ? dirname(env.MU_DB_PATH)
       : (env.MU_STATE_DIR ?? join(env.XDG_STATE_HOME || join(home, ".local", "state"), "mu5")));
-  const fixed = [opts.piAgentDir ?? join(home, ".pi", "agent"), stateDir];
-  // rootId -> realpath root; ids are stable (hash of the root) and only ever issued by us.
+  const piDir = opts.piAgentDir ?? join(home, ".pi", "agent");
+  const fixed = [
+    ...["sessions", "skills", "prompts"].map((d) => join(piDir, d)),
+    ...["delegate-sessions", "worktrees"].map((d) => join(stateDir, d)),
+  ];
+  const realHome = real(home) ?? home;
+  // Never expose "/", $HOME, or anything containing $HOME.
+  const tooBroad = (r: string) => r === sep || inside(r, realHome);
+  // rootId -> realpath root, and back; random per process, only ever issued by us.
   const issued = new Map<string, string>();
+  const ids = new Map<string, string>();
   const idOf = (root: string) => {
-    const id = createHash("sha256").update(root).digest("hex").slice(0, 12);
-    issued.set(id, root);
+    let id = ids.get(root);
+    if (!id) {
+      id = randomBytes(12).toString("hex");
+      ids.set(root, id);
+      issued.set(id, root);
+    }
     return id;
   };
   const rootsFor = (cwd: string | null) =>
     [...(cwd ? [cwd] : []), ...fixed].flatMap((r) => {
       const rr = real(r);
-      return rr ? [rr] : [];
+      return rr && !tooBroad(rr) ? [rr] : [];
     });
 
   /** Realpath + root containment + regular file + size. */
@@ -146,6 +182,7 @@ export function createFiles(opts: FilesOptions = {}): Files {
     if (!rp) return { ok: false, status: 404, message: "not found" };
     const root = roots.find((r) => inside(r, rp));
     if (!root) return { ok: false, status: 403, message: "outside allowed roots" };
+    if (denied(rp)) return { ok: false, status: 403, message: "denied" };
     const st = statSync(rp);
     if (!st.isFile()) return { ok: false, status: 404, message: "not a regular file" };
     if (st.size > MAX_FILE_BYTES) return { ok: false, status: 403, message: "file too large" };

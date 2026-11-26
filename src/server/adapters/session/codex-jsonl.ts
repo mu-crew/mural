@@ -195,6 +195,7 @@ export function buildCodexTree(
     branchPoints: [],
   };
   if (typeof meta?.id === "string") tree.sessionId = meta.id;
+  if (typeof meta?.cwd === "string" && meta.cwd) tree.cwd = meta.cwd;
   const parent = meta?.forked_from_id ?? meta?.parent_thread_id;
   if (typeof parent === "string") tree.forkedFrom = { sessionRef: parent };
   if (degraded.length) tree.degraded = degraded;
