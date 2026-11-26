@@ -713,6 +713,7 @@ export function GoalBody({
                 key={peek.sessionKey}
                 sessionKey={peek.sessionKey}
                 telemetry={agents.find((a) => a.sessionKey === peek.sessionKey)?.telemetry}
+                agentState={agents.find((a) => a.sessionKey === peek.sessionKey)?.state}
                 {...(peek.turn ? { turn: peek.turn } : {})}
                 onTurnChange={(t) => setPeek((p) => (p ? { ...p, turn: t } : p))}
               />

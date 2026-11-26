@@ -3,7 +3,7 @@
 // and worktrees); roots are exposed only as per-process random ids, never raw paths. Roots that
 // are "/", $HOME or an ancestor of $HOME are dropped, and a deny-list hides secret-looking files.
 import { randomBytes } from "node:crypto";
-import { readFileSync, realpathSync, statSync } from "node:fs";
+import { readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { FileInfo } from "../shared/types.js";
@@ -197,7 +197,28 @@ export function createFiles(opts: FilesOptions = {}): Files {
       else if (p.startsWith("~/")) p = join(home, p.slice(2));
       if (!isAbsolute(p)) {
         if (!cwd) return { ok: false, status: 404, message: "no session cwd for relative path" };
-        p = resolve(cwd, p);
+        const direct = resolve(cwd, p);
+        if (real(direct)) {
+          p = direct;
+        } else {
+          // Multi-repo workspace fallback: check 1-level child dirs under cwd (still strictly inside cwd root).
+          let found: string | null = null;
+          try {
+            const entries = readdirSync(cwd, { withFileTypes: true }).slice(0, 60);
+            for (const ent of entries) {
+              if (!ent.isDirectory() || ent.name.startsWith(".") || ent.name === "node_modules")
+                continue;
+              const cand = resolve(cwd, ent.name, p);
+              if (real(cand)) {
+                found = cand;
+                break;
+              }
+            }
+          } catch {
+            // unreadable cwd
+          }
+          p = found ?? direct;
+        }
       }
       const r = check(p, rootsFor(cwd));
       if (!r.ok) return r;
