@@ -43,6 +43,7 @@ import {
   ThreadActionsMenu,
   ThreadDrawer,
 } from "../components/ThreadDrawer";
+import { CommentButton } from "../components/Vocab";
 import { RunningToolPill, WorkRunCard } from "../components/WorkRunCard";
 import { useWorktreeSummary, WorktreeDiffPanel } from "../components/WorktreeDiffPanel";
 import { useLiveSession } from "../hooks/useLiveSession";
@@ -265,14 +266,12 @@ function TurnCard({
         <span>{title}</span>
         {node.retracted && <span>retracted</span>}
         <time className="normal-case">{node.timestamp}</time>
-        <button
-          type="button"
-          data-action="comment-turn"
+        <CommentButton
+          dataAction="comment-turn"
           onClick={() => startComment(turnAnchor)}
-          className="ml-auto normal-case text-blue-300 hover:underline"
-        >
-          Comment
-        </button>
+          className="ml-auto"
+          title="Comment on this turn"
+        />
         {actions}
       </header>
       {node.text && (

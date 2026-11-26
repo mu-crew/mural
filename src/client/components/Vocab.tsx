@@ -221,3 +221,41 @@ export function ActorBadge({ name, osUser }: { name: string | null | undefined; 
     </span>
   );
 }
+
+/** Unified comment button across turns, HTML frames, and all artifact previews (amber = comment). */
+export function CommentButton({
+  onClick,
+  label = "Comment",
+  className = "",
+  dataAction,
+  title = "Add review comment",
+}: {
+  onClick: () => void;
+  label?: string;
+  className?: string;
+  dataAction?: string;
+  title?: string;
+}) {
+  return (
+    <button
+      type="button"
+      {...(dataAction ? { "data-action": dataAction } : {})}
+      title={title}
+      onClick={onClick}
+      className={`inline-flex items-center gap-1 rounded border border-amber-500/60 bg-amber-500/15 px-2 py-0.5 text-xs font-medium normal-case text-amber-200 transition-colors hover:border-amber-400 hover:bg-amber-500/25 ${className}`}
+    >
+      <svg
+        aria-hidden="true"
+        viewBox="0 0 16 16"
+        className="h-3.5 w-3.5 shrink-0 fill-none stroke-current"
+        strokeWidth={1.6}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      >
+        <path d="M2.5 3.5h11v8H7l-3 2v-2H2.5z" />
+        <path d="M8 5.8v3.4M6.3 7.5h3.4" />
+      </svg>
+      <span>{label}</span>
+    </button>
+  );
+}

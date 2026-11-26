@@ -4,6 +4,7 @@ import { type FileInfo, type LoadedFile, loadFileInfo, type PreviewTarget } from
 import { isTypingTarget } from "../lib/nav";
 import { CommentBox } from "./Composer";
 import { CodeBlock, MarkdownBody } from "./Markdown";
+import { CommentButton } from "./Vocab";
 
 const btn = "rounded border border-zinc-700 px-1.5 py-0.5 text-xs hover:bg-zinc-800";
 
@@ -83,6 +84,12 @@ function Fallback({ info, why }: { info: FileInfo; why: string }) {
   );
 }
 
+function artifactCommentKind(kind: FileInfo["kind"]): "markdown" | "html" | "image" {
+  if (kind === "html") return "html";
+  if (kind === "image") return "image";
+  return "markdown";
+}
+
 function MarkdownPreview({
   info,
   onComment,
@@ -94,30 +101,28 @@ function MarkdownPreview({
   return (
     <div data-md-preview>
       {onComment && (
-        <button
-          type="button"
-          data-action="comment-artifact"
-          className={`${btn} mb-2 text-blue-300`}
-          onClick={() =>
-            onComment({
-              // Selected text if any, else the document head.
-              quote:
-                globalThis.getSelection?.()?.toString().trim() ||
-                text.split("\n").slice(0, 20).join("\n"),
-              label: `Comment on ${info.path}`,
-              anchor: {
-                type: "artifact",
-                turnId: "",
-                kind: "markdown",
-                index: 0,
-                title: info.path,
-                src: info.path,
-              },
-            })
-          }
-        >
-          Comment
-        </button>
+        <div className="mb-2">
+          <CommentButton
+            dataAction="comment-artifact"
+            onClick={() =>
+              onComment({
+                // Selected text if any, else the document head.
+                quote:
+                  globalThis.getSelection?.()?.toString().trim() ||
+                  text.split("\n").slice(0, 20).join("\n"),
+                label: `Comment on ${info.path}`,
+                anchor: {
+                  type: "artifact",
+                  turnId: "",
+                  kind: "markdown",
+                  index: 0,
+                  title: info.path,
+                  src: info.path,
+                },
+              })
+            }
+          />
+        </div>
       )}
       <MarkdownBody text={text} />
       {info.truncated && <Fallback info={info} why="Truncated at 1 MB." />}
@@ -141,30 +146,69 @@ export function ArtifactPreviewBody({
       root.current?.querySelector(`[data-line="${line}"]`)?.scrollIntoView?.({ block: "center" });
   }, [line]);
   const hasText = info.text !== undefined;
+  const triggerArtifactComment = () => {
+    if (!onComment) return;
+    const selected = globalThis.getSelection?.()?.toString().trim();
+    const fallbackQuote =
+      info.kind === "image"
+        ? info.path
+        : (info.text ?? "").split("\n").slice(0, 20).join("\n") || info.path;
+    onComment({
+      quote: selected || fallbackQuote,
+      label: `Comment on ${info.path}${line ? `:${line}` : ""}`,
+      anchor: {
+        type: "artifact",
+        turnId: "",
+        kind: artifactCommentKind(info.kind),
+        index: 0,
+        title: info.path,
+        src: info.path,
+      },
+    });
+  };
   return (
     <div ref={root} data-artifact-kind={info.kind} className="flex min-h-0 flex-1 flex-col">
       {info.kind === "markdown" && hasText && <MarkdownPreview info={info} onComment={onComment} />}
       {info.kind === "html" && hasText && (
-        <HtmlPreview
-          html={info.text as string}
-          title={info.path}
-          openHref={info.rawUrl}
-          truncated={info.truncated}
-        />
+        <>
+          {onComment && (
+            <div className="mb-2">
+              <CommentButton dataAction="comment-artifact" onClick={triggerArtifactComment} />
+            </div>
+          )}
+          <HtmlPreview
+            html={info.text as string}
+            title={info.path}
+            openHref={info.rawUrl}
+            truncated={info.truncated}
+          />
+        </>
       )}
       {info.kind === "code" && hasText && (
         <>
+          {onComment && (
+            <div className="mb-2">
+              <CommentButton dataAction="comment-artifact" onClick={triggerArtifactComment} />
+            </div>
+          )}
           <CodeBlock code={info.text as string} lang={info.lang} lineNumbers highlightLine={line} />
           {info.truncated && <Fallback info={info} why="Truncated at 1 MB." />}
         </>
       )}
       {info.kind === "image" && (
-        <img
-          data-artifact-image
-          src={info.rawUrl}
-          alt={info.path}
-          className="max-h-full max-w-full rounded border border-zinc-700"
-        />
+        <>
+          {onComment && (
+            <div className="mb-2">
+              <CommentButton dataAction="comment-artifact" onClick={triggerArtifactComment} />
+            </div>
+          )}
+          <img
+            data-artifact-image
+            src={info.rawUrl}
+            alt={info.path}
+            className="max-h-full max-w-full rounded border border-zinc-700"
+          />
+        </>
       )}
       {(info.kind === "binary" || (info.kind !== "image" && !hasText)) && (
         <Fallback info={info} why="Binary or too large to preview." />

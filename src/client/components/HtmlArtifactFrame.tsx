@@ -1,3 +1,5 @@
+import { CommentButton } from "./Vocab";
+
 interface Props {
   html: string;
   title?: string | undefined;
@@ -29,13 +31,11 @@ export function HtmlArtifactFrame({ html, title, height = 320, onComment, onOpen
           </button>
         )}
         {onComment && (
-          <button
-            type="button"
+          <CommentButton
             onClick={onComment}
-            className={`${onOpenFull ? "" : "ml-auto "}text-blue-300 hover:underline`}
-          >
-            Comment
-          </button>
+            className={onOpenFull ? "" : "ml-auto"}
+            title="Comment on HTML artifact"
+          />
         )}
       </figcaption>
       <iframe
