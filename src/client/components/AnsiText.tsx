@@ -119,7 +119,21 @@ export function parseAnsi(input: string): AnsiSpan[] {
 const RULE_LINE_RE = /^[\s─━═┄┅┈┉-]+$/;
 const WIDE_PAD_RE = / {8,}/g;
 
-/** Clean raw TUI pane captures for web display: drop wide box-drawing rule lines, collapse wide status padding, trim trailing whitespace. */
+// pi's bottom footer: a bare cwd line (optionally with a branch) above `↑in ↓out R.. W.. $cost ..`.
+const FOOTER_USAGE_RE = /^↑\S+.*\$\d/;
+const FOOTER_CWD_RE = /^~?\/\S*(?: \([^)]*\))?$/;
+
+function stripPiFooter(lines: string[]): string[] {
+  const plain = (l: string) => l.replace(SGR_RE, "").trim();
+  let end = lines.length;
+  while (end > 0 && plain(lines[end - 1] ?? "") === "") end--;
+  if (end === 0 || !FOOTER_USAGE_RE.test(plain(lines[end - 1] ?? ""))) return lines;
+  end--;
+  if (end > 0 && FOOTER_CWD_RE.test(plain(lines[end - 1] ?? ""))) end--;
+  return lines.slice(0, end);
+}
+
+/** Clean raw TUI pane captures for web display: drop wide box-drawing rule lines, collapse wide status padding, trim trailing whitespace, drop pi's redundant footer (usage + cwd lines). */
 export function cleanGlanceForWeb(input: string): string {
   const out: string[] = [];
   let blanks = 0;
@@ -134,8 +148,9 @@ export function cleanGlanceForWeb(input: string): string {
     blanks = 0;
     out.push(rawLine.replace(/[ \t]+$/g, "").replace(WIDE_PAD_RE, "  "));
   }
-  while (out.length > 0 && out[out.length - 1] === "") out.pop();
-  return out.join("\n");
+  const kept = stripPiFooter(out);
+  while (kept.length > 0 && kept[kept.length - 1] === "") kept.pop();
+  return kept.join("\n");
 }
 
 export function AnsiText({ text, className = "" }: { text: string; className?: string }) {

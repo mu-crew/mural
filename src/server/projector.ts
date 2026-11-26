@@ -13,6 +13,7 @@ import type {
   AdapterHealth,
   AgentPlacement,
   AgentSummary,
+  AgentTelemetry,
   ConversationTree,
   GoalData,
   GoalFork,
@@ -217,6 +218,30 @@ function placementOf(pane: PaneView | undefined, muHost: string | null): AgentPl
       hostName: remoteHost,
     };
   return { placement: "local", transport: "none", hostKind: "local" };
+}
+
+/** Telemetry straight from a murmur pane (no extra reads); undefined when nothing is known. */
+export function telemetryOf(
+  pane: PaneView | undefined,
+  cwd: string | null | undefined,
+): AgentTelemetry | undefined {
+  const t: AgentTelemetry = {};
+  const c = cwd ?? (pane as { cwd?: string | null } | undefined)?.cwd;
+  if (c) t.cwd = c;
+  if (pane) {
+    if (pane.model) t.model = pane.model;
+    if (pane.provider) t.provider = pane.provider;
+    if (pane.effort) t.effort = pane.effort;
+    if (pane.context_pct != null) t.contextPct = pane.context_pct;
+    if (pane.context_tokens != null) t.contextTokens = pane.context_tokens;
+    if (pane.context_window != null) t.contextWindow = pane.context_window;
+    if (pane.usage) {
+      t.cacheRead = pane.usage.cache_read;
+      t.cacheWrite = pane.usage.cache_write;
+      t.costTotal = pane.usage.cost_total;
+    }
+  }
+  return Object.keys(t).length ? t : undefined;
 }
 
 const iso = (ms: number | null | undefined, fallback: string): string =>
@@ -527,6 +552,7 @@ export function createProjector(o: ProjectorOptions): Projector {
         source: pane ? "both" : "mu",
         placement: placementOf(pane, mp?.host ?? null),
         ...(pane ? { jumpTarget: jumpTargetOf(pane) } : {}),
+        ...(telemetryOf(pane, mp?.cwd) ? { telemetry: telemetryOf(pane, mp?.cwd) } : {}),
       };
       agents.push(merged);
       agentById.set(a.id, merged);
@@ -541,6 +567,7 @@ export function createProjector(o: ProjectorOptions): Projector {
       const jt = jumpTargetOf(p);
       const harness = p.harness ?? p.cli ?? "unknown";
       const rs = renderState(p);
+      const tel = telemetryOf(p, null);
       const a: AgentSummary = {
         id: `murmur:${jt}`,
         name: p.agent_name ?? p.pi_session ?? p.window_name ?? p.pane,
@@ -552,6 +579,7 @@ export function createProjector(o: ProjectorOptions): Projector {
         jumpTarget: jt,
         placement: placementOf(p, null),
         target: { kind: "murmur", jumpTarget: jt },
+        ...(tel ? { telemetry: tel } : {}),
         updatedAt: iso(p.updated_at, stamp(`agent:${jt}`, generatedAt)),
       };
       agents.push(a);
