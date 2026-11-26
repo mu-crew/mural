@@ -116,12 +116,34 @@ export function parseAnsi(input: string): AnsiSpan[] {
   return out;
 }
 
+const RULE_LINE_RE = /^[\s─━═┄┅┈┉-]+$/;
+const WIDE_PAD_RE = / {8,}/g;
+
+/** Clean raw TUI pane captures for web display: drop wide box-drawing rule lines, collapse wide status padding, trim trailing whitespace. */
+export function cleanGlanceForWeb(input: string): string {
+  const out: string[] = [];
+  let blanks = 0;
+  for (const rawLine of input.split("\n")) {
+    const plain = rawLine.replace(SGR_RE, "").trim();
+    if (plain.length >= 10 && RULE_LINE_RE.test(plain)) continue;
+    if (plain === "") {
+      blanks++;
+      if (blanks <= 1) out.push("");
+      continue;
+    }
+    blanks = 0;
+    out.push(rawLine.replace(/[ \t]+$/g, "").replace(WIDE_PAD_RE, "  "));
+  }
+  while (out.length > 0 && out[out.length - 1] === "") out.pop();
+  return out.join("\n");
+}
+
 export function AnsiText({ text, className = "" }: { text: string; className?: string }) {
-  const spans = parseAnsi(text);
+  const spans = parseAnsi(cleanGlanceForWeb(text));
   return (
     <pre
       data-glance
-      className={`overflow-x-hidden whitespace-pre-wrap break-words font-mono text-xs leading-relaxed text-zinc-200 ${className}`}
+      className={`overflow-x-hidden whitespace-pre-wrap break-all font-mono text-xs leading-relaxed text-zinc-200 ${className}`}
     >
       {spans.map((s, i) => (
         // biome-ignore lint/suspicious/noArrayIndexKey: static parsed ANSI span list
