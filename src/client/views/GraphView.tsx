@@ -1,0 +1,265 @@
+import {
+  type Edge,
+  type Node,
+  type NodeMouseHandler,
+  ReactFlow,
+  ReactFlowProvider,
+  useReactFlow,
+} from "@xyflow/react";
+import "@xyflow/react/dist/style.css";
+import { useEffect, useMemo, useRef, useState } from "react";
+import type { WorkGraph, WorkNode, WorkstreamSummary } from "../../shared/types";
+import { WorkNodeCard, type WorkNodeData } from "../components/WorkNodeCard";
+import { cardCenter, layoutGraph, searchNodes } from "../lib/graph-layout";
+import { isTypingTarget } from "../lib/nav";
+
+export interface GraphViewProps {
+  workstreams: WorkstreamSummary[];
+  /** Initial workstream; defaults to the first. */
+  workstream?: string;
+  onSelect?: (node: WorkNode) => void;
+  onOpen?: (node: WorkNode) => void;
+  onBranch?: (node: WorkNode) => void;
+  keysEnabled?: boolean;
+  /** Injectable for tests. */
+  fetchGraph?: (workstream: string, closed: boolean) => Promise<WorkGraph>;
+}
+
+const nodeTypes = { work: WorkNodeCard };
+
+async function defaultFetch(ws: string, closed: boolean): Promise<WorkGraph> {
+  const r = await fetch(`/api/graphs/${encodeURIComponent(ws)}?closed=${closed ? "1" : "0"}`);
+  if (!r.ok) throw new Error(`graph ${r.status}`);
+  return r.json();
+}
+
+/** Pure projection of a graph + selection + search into React Flow nodes/edges. */
+export function buildFlow(
+  graph: WorkGraph,
+  query: string,
+  selected: string | null,
+  onBranch?: (n: WorkNode) => void,
+) {
+  const layout = layoutGraph(graph);
+  const matches = searchNodes(graph.nodes, query);
+  const hit = matches ? new Set(matches) : null;
+  const nodes: Node[] = graph.nodes.map((n) => ({
+    id: n.key,
+    type: "work",
+    position: layout.positions.get(n.key) ?? { x: 0, y: 0 },
+    selected: n.key === selected,
+    data: {
+      node: n,
+      dimmed: hit ? !hit.has(n.key) : false,
+      matched: hit ? hit.has(n.key) : false,
+      umbrella: layout.umbrella.get(n.key),
+      onBranch,
+    } satisfies WorkNodeData,
+  }));
+  const style = (k: WorkGraph["edges"][number]["kind"]) =>
+    k === "judges"
+      ? { stroke: "#a78bfa", strokeDasharray: "4 3" }
+      : k === "spawned"
+        ? { stroke: "#52525b", strokeDasharray: "2 3" }
+        : { stroke: "#71717a" };
+  const toEdge = (e: WorkGraph["edges"][number]): Edge => ({
+    id: `${e.kind}:${e.from}>${e.to}`,
+    source: e.from,
+    target: e.to,
+    style: style(e.kind),
+    animated: false,
+  });
+  const edges = layout.layoutEdges.map(toEdge);
+  // on-demand (umbrella/judges) edges only for the selected node
+  if (selected) {
+    for (const e of layout.onDemandEdges) {
+      if (e.from === selected || e.to === selected) edges.push(toEdge(e));
+    }
+  }
+  return { nodes, edges, layout, matches };
+}
+
+/** Resolve a React Flow node id to its WorkNode and fire the callback. */
+export function selectNodeByKey(
+  graph: WorkGraph | null,
+  key: string,
+  cb?: (n: WorkNode) => void,
+): WorkNode | undefined {
+  const n = graph?.nodes.find((x) => x.key === key);
+  if (n) cb?.(n);
+  return n;
+}
+
+function Canvas(props: GraphViewProps) {
+  const { workstreams, onSelect, onOpen, onBranch, keysEnabled = true } = props;
+  const fetchRef = useRef(props.fetchGraph ?? defaultFetch);
+  fetchRef.current = props.fetchGraph ?? defaultFetch;
+  const [ws, setWs] = useState(props.workstream ?? workstreams[0]?.name ?? "");
+  const [showClosed, setShowClosed] = useState(false);
+  const [graph, setGraph] = useState<WorkGraph | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [selected, setSelected] = useState<string | null>(null);
+  const [searching, setSearching] = useState(false);
+  const [query, setQuery] = useState("");
+  const [cursor, setCursor] = useState(0);
+  const { setCenter, getViewport, setViewport } = useReactFlow();
+  const savedViewport = useRef<ReturnType<typeof getViewport> | null>(null);
+  const searchInput = useRef<HTMLInputElement>(null);
+  const latestSeq = workstreams.find((w) => w.name === ws)?.latestSeq;
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: latestSeq is a refetch trigger
+  useEffect(() => {
+    if (!ws) return;
+    let live = true;
+    fetchRef.current(ws, showClosed).then(
+      (g) => {
+        if (!live) return;
+        setGraph(g);
+        setError(null);
+      },
+      (e) => live && setError(String(e.message ?? e)),
+    );
+    return () => {
+      live = false;
+    };
+  }, [ws, showClosed, latestSeq]);
+
+  const flow = useMemo(
+    () => (graph ? buildFlow(graph, query, selected, onBranch) : null),
+    [graph, query, selected, onBranch],
+  );
+  const matches = flow?.matches ?? null;
+
+  // auto-enable show-closed when a search has no visible match
+  useEffect(() => {
+    if (searching && query.trim() && matches?.length === 0 && !showClosed) setShowClosed(true);
+  }, [searching, query, matches, showClosed]);
+
+  // pan to the current match
+  useEffect(() => {
+    if (!flow || !matches?.length) return;
+    const key = matches[cursor % matches.length];
+    const p = key && flow.layout.positions.get(key);
+    if (!p) return;
+    const c = cardCenter(p);
+    setCenter(c.x, c.y, { zoom: Math.max(getViewport().zoom, 0.9), duration: 250 });
+  }, [flow, matches, cursor, setCenter, getViewport]);
+
+  const closeSearch = () => {
+    setSearching(false);
+    setQuery("");
+    setCursor(0);
+    if (savedViewport.current) setViewport(savedViewport.current, { duration: 250 });
+    savedViewport.current = null;
+  };
+
+  useEffect(() => {
+    if (!keysEnabled) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "/" && !isTypingTarget(e.target)) {
+        e.preventDefault();
+        savedViewport.current = getViewport();
+        setSearching(true);
+        setTimeout(() => searchInput.current?.focus(), 0);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [keysEnabled, getViewport]);
+
+  const onNodeClick: NodeMouseHandler = (_e, n) => {
+    setSelected(n.id);
+    selectNodeByKey(graph, n.id, onSelect);
+  };
+  const onNodeDoubleClick: NodeMouseHandler = (_e, n) => selectNodeByKey(graph, n.id, onOpen);
+
+  return (
+    <div className="flex h-full w-full flex-col">
+      <div className="flex items-center gap-3 border-b border-zinc-800 px-3 py-1.5 text-xs">
+        <select
+          aria-label="Workstream"
+          value={ws}
+          onChange={(e) => setWs(e.target.value)}
+          className="rounded border border-zinc-700 bg-zinc-900 px-1.5 py-0.5"
+        >
+          {workstreams.map((w) => (
+            <option key={w.name} value={w.name}>
+              {w.name} ({w.openTasks} open)
+            </option>
+          ))}
+        </select>
+        <label className="flex items-center gap-1 text-zinc-400">
+          <input
+            type="checkbox"
+            checked={showClosed}
+            onChange={(e) => setShowClosed(e.target.checked)}
+          />
+          show closed
+        </label>
+        {!showClosed && graph?.collapsedClosed ? (
+          <button
+            type="button"
+            onClick={() => setShowClosed(true)}
+            className="rounded border border-zinc-700 px-1.5 text-zinc-400"
+          >
+            +{graph.collapsedClosed} closed
+          </button>
+        ) : null}
+        {searching ? (
+          <>
+            <input
+              ref={searchInput}
+              aria-label="Search nodes"
+              value={query}
+              placeholder="search nodes…"
+              onChange={(e) => {
+                setQuery(e.target.value);
+                setCursor(0);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === "Escape") closeSearch();
+                else if (e.key === "Enter" || e.key === "ArrowDown") {
+                  e.preventDefault();
+                  setCursor((c) => c + 1);
+                } else if (e.key === "ArrowUp") {
+                  e.preventDefault();
+                  setCursor((c) => Math.max(0, c - 1 + (matches?.length ?? 1)));
+                }
+              }}
+              className="w-56 rounded border border-zinc-700 bg-zinc-900 px-1.5 py-0.5"
+            />
+            <span data-field="match-count" className="text-zinc-500">
+              {matches ? `${matches.length} match${matches.length === 1 ? "" : "es"}` : ""}
+            </span>
+          </>
+        ) : (
+          <span className="text-zinc-600">/ to search</span>
+        )}
+        {error && <span className="text-red-400">{error}</span>}
+      </div>
+      <div className="min-h-0 flex-1">
+        <ReactFlow
+          nodes={flow?.nodes ?? []}
+          edges={flow?.edges ?? []}
+          nodeTypes={nodeTypes}
+          onNodeClick={onNodeClick}
+          onNodeDoubleClick={onNodeDoubleClick}
+          nodesDraggable={false}
+          nodesConnectable={false}
+          fitView
+          minZoom={0.1}
+          colorMode="dark"
+          proOptions={{ hideAttribution: true }}
+        />
+      </div>
+    </div>
+  );
+}
+
+export function GraphView(props: GraphViewProps) {
+  return (
+    <ReactFlowProvider>
+      <Canvas {...props} />
+    </ReactFlowProvider>
+  );
+}
