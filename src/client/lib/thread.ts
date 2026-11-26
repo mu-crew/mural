@@ -1,0 +1,64 @@
+import type { ConversationTree, TurnNode } from "../../shared/types";
+
+/** Root → leaf node ids (the linear path viewed for one `/tree` leaf). */
+export function pathTo(tree: ConversationTree, leafId: string | null): TurnNode[] {
+  const out: TurnNode[] = [];
+  const seen = new Set<string>();
+  for (let id = leafId; id && !seen.has(id); ) {
+    seen.add(id);
+    const n = tree.nodes[id];
+    if (!n) break;
+    out.unshift(n);
+    id = n.parentId;
+  }
+  return out;
+}
+
+/** Fallback leaf when activeLeafId is null: last node in insertion order. */
+export function defaultLeaf(tree: ConversationTree): string | null {
+  if (tree.activeLeafId) return tree.activeLeafId;
+  const ids = Object.keys(tree.nodes);
+  return ids[ids.length - 1] ?? null;
+}
+
+export function turnText(n: TurnNode): string {
+  return [
+    n.text,
+    ...n.headings,
+    ...n.toolCalls.flatMap((t) => [
+      t.name,
+      t.summary,
+      t.input,
+      t.output,
+      ...(t.diffs ?? []).flatMap((d) => [d.path, d.hunks]),
+    ]),
+    n.settledDelegate?.summary,
+  ]
+    .filter(Boolean)
+    .join("\n");
+}
+
+/** Inline `/` search: case-insensitive substring over turns and tool calls. */
+export function turnMatches(n: TurnNode, q: string): boolean {
+  const s = q.trim().toLowerCase();
+  return !s || turnText(n).toLowerCase().includes(s);
+}
+
+/** data:/http(s): as is; local paths → /api/assets; blobId → session blob endpoint. */
+export function imageSrc(
+  img: { src?: string | undefined; blobId?: string | undefined },
+  sessionKey: string,
+  nodeId: string,
+  index: number,
+): string | undefined {
+  if (img.blobId)
+    return `/api/sessions/${encodeURIComponent(sessionKey)}/blob/${encodeURIComponent(nodeId)}/${index}`;
+  return assetSrc(img.src);
+}
+
+export function assetSrc(src: string | undefined): string | undefined {
+  if (!src) return undefined;
+  if (/^(data:image\/|https?:\/\/|\/api\/)/i.test(src)) return src;
+  if (/^[a-z][a-z0-9+.-]*:/i.test(src) && !/^file:/i.test(src)) return undefined; // javascript:, etc.
+  return `/api/assets?path=${encodeURIComponent(src.replace(/^file:\/\//i, ""))}`;
+}
