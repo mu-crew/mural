@@ -142,6 +142,23 @@ describe("mu adapter", () => {
     expect(det?.delegates[0]?.callId).toBe("call1");
     expect((await a.readTaskDetail("w", "zzz")).data).toBeNull();
     expect((await a.readWorkstreamGraph("missing")).data).toBeNull();
+
+    // A delegate living in scratch that judges w/b shows on w's graph and in b's detail.
+    registerDelegateCall(db, {
+      callId: "call2",
+      caller: "me",
+      workstream: "scratch",
+      request: { text: "refute b", label: "refute-b" },
+      record: { workstream: "w", task: "b" },
+    });
+    const g2 = (await a.readWorkstreamGraph("w")).data;
+    const foreign = g2?.nodes.find((x) => x.key.startsWith("scratch/"));
+    expect(foreign?.kind).toBe("delegate");
+    expect(foreign?.title).toBe("delegate: refute-b");
+    expect(g2?.edges).toContainEqual({ from: foreign?.key, to: "w/b", kind: "judges" });
+    expect(g2?.nodes.find((x) => x.id === "b")?.checksTally?.pending).toBe(1);
+    const detB = (await a.readTaskDetail("w", "b")).data;
+    expect(detB?.delegates.map((x) => x.callId)).toContain("call2");
     a.close();
   });
 });
