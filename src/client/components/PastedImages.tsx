@@ -36,6 +36,9 @@ export function usePastedImages() {
       setImages([]);
       setNotice(null);
     },
+    /** Put back images (e.g. after "Abort & edit"), respecting the attachment limit. */
+    restore: (imgs: PastedImage[]) =>
+      setImages((cur) => [...imgs, ...cur].slice(0, MAX_PASTED_IMAGES)),
     remove: (i: number) => setImages((c) => c.filter((_, j) => j !== i)),
   };
 }

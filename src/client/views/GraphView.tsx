@@ -134,8 +134,11 @@ function Canvas(props: GraphViewProps) {
     setWs((cur) => resolveWorkstream(cur, workstreams));
   }, [workstreams]);
   const [showClosed, setShowClosed] = useState(false);
-  const [graph, setGraph] = useState<WorkGraph | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  // Results are keyed by workstream so a previous workstream's graph never shows under a new one.
+  const [loaded, setLoaded] = useState<{ ws: string; graph: WorkGraph } | null>(null);
+  const [failed, setFailed] = useState<{ ws: string; message: string } | null>(null);
+  const graph = loaded?.ws === ws ? loaded.graph : null;
+  const error = failed?.ws === ws ? failed.message : null;
   const [selected, setSelectedState] = useState<string | null>(() => graphState.getSelected(ws));
   const setSelected = (key: string | null) => {
     graphState.setSelected(ws, key);
@@ -169,10 +172,10 @@ function Canvas(props: GraphViewProps) {
     fetchRef.current(ws, showClosed).then(
       (g) => {
         if (!live) return;
-        setGraph(g);
-        setError(null);
+        setLoaded({ ws, graph: g });
+        setFailed(null);
       },
-      (e) => live && setError(String(e.message ?? e)),
+      (e) => live && setFailed({ ws, message: String(e.message ?? e) }),
     );
     return () => {
       live = false;
@@ -191,15 +194,22 @@ function Canvas(props: GraphViewProps) {
     if (searching && query.trim() && matches?.length === 0 && !showClosed) setShowClosed(true);
   }, [searching, query, matches, showClosed]);
 
-  // pan to the current match
+  // pan to the current match, but only when the target or its position changed (not per live tick)
+  const centered = useRef("");
   useEffect(() => {
-    if (!flow || !matches?.length) return;
+    if (!flow || !matches?.length) {
+      centered.current = "";
+      return;
+    }
     const key = matches[cursor % matches.length];
     const p = key && flow.layout.positions.get(key);
     if (!p) return;
+    const sig = `${ws}|${query}|${cursor}|${key}|${p.x},${p.y}`;
+    if (centered.current === sig) return;
+    centered.current = sig;
     const c = cardCenter(p);
     setCenter(c.x, c.y, { zoom: Math.max(getViewport().zoom, 0.9), duration: 250 });
-  }, [flow, matches, cursor, setCenter, getViewport]);
+  }, [flow, matches, cursor, ws, query, setCenter, getViewport]);
 
   const closeSearch = () => {
     setSearching(false);

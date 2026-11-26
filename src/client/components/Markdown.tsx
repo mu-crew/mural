@@ -1,7 +1,7 @@
 // biome-ignore-all lint/suspicious/noArrayIndexKey: split parts, lines and tokens are static
 
 import { Children, createContext, type ReactNode, useContext } from "react";
-import Markdown from "react-markdown";
+import Markdown, { defaultUrlTransform } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import type { TaskRefMap } from "../lib/dag-context";
 import { useHighlight } from "../lib/highlight";
@@ -163,6 +163,14 @@ export function CodeBlock({
   );
 }
 
+const RASTER_DATA_URL = /^data:image\/(?:png|jpeg|gif|webp);base64,[a-z0-9+/=]+$/i;
+
+/** Default sanitizer, plus pasted raster images (`data:image/...;base64,`) on `<img src>` only. */
+function urlTransform(url: string, key: string, node: { tagName?: string }): string {
+  if (key === "src" && node.tagName === "img" && RASTER_DATA_URL.test(url)) return url;
+  return defaultUrlTransform(url);
+}
+
 /** Browser-native GFM. Raw HTML is NOT interpreted (no rehype-raw); HTML artifacts use the sandboxed frame. */
 export function MarkdownBody({ text }: { text: string }) {
   const links = useContext(TaskLinksContext);
@@ -171,6 +179,7 @@ export function MarkdownBody({ text }: { text: string }) {
     <div data-markdown className="prose-sm max-w-none space-y-2 text-sm leading-6 text-zinc-200">
       <Markdown
         remarkPlugins={[remarkGfm]}
+        urlTransform={urlTransform}
         components={{
           code({ className, children }) {
             const code = String(children);

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type {
+  ActionResult,
   ActionTarget,
   AgentSummary,
   GoalData,
@@ -128,10 +129,15 @@ export function enrichThread(
 ): ThreadDetail {
   const agent = lookupAgent(agents, d.sessionKey);
   const item = next.find((i) => i.sessionKey === d.sessionKey);
-  if (!agent && !item) return d;
+  if (!agent && !item) {
+    // The session left the snapshot: never keep steering whatever its old agent became.
+    if (!d.target) return d;
+    const { target: _stale, ...rest } = d;
+    return rest;
+  }
   const binding = d.binding ?? (agent ? bindingFromAgent(agent, d.sessionKey) : undefined);
+  // Always re-derive from the current snapshot so a rebound agent can't keep an old target.
   const target =
-    d.target ??
     (agent ? actionTargetForAgent(agent) : undefined) ??
     (item?.jumpTarget ? { kind: "murmur" as const, jumpTarget: item.jumpTarget } : undefined);
   const jumpTarget = d.jumpTarget ?? agent?.jumpTarget ?? item?.jumpTarget;
@@ -146,15 +152,17 @@ export function enrichThread(
   const out: ThreadDetail = {
     ...d,
     ...(binding ? { binding } : {}),
-    ...(target ? { target } : {}),
     ...(jumpTarget ? { jumpTarget } : {}),
     ...(blocked !== undefined ? { blocked } : {}),
     ...(workstream ? { workstream } : {}),
     ...(current ? { current } : {}),
   };
-  const same = (Object.keys(out) as (keyof ThreadDetail)[]).every(
-    (k) => JSON.stringify(out[k]) === JSON.stringify(d[k]),
-  );
+  if (target) out.target = target;
+  else delete out.target;
+  const same =
+    (Object.keys(out) as (keyof ThreadDetail)[]).every(
+      (k) => JSON.stringify(out[k]) === JSON.stringify(d[k]),
+    ) && Object.keys(d).every((k) => k in out);
   return same ? d : out;
 }
 
@@ -301,8 +309,10 @@ export function App() {
   useEffect(() => {
     window.history.replaceState({ muralIdx: 0 }, "", `#${route}`);
   }, []);
-  const [palette, setPalette] = useState(false);
-  const [help, setHelp] = useState(false);
+  // One global dialog at a time: the palette and help can never stack.
+  const [dialog, setDialog] = useState<"palette" | "help" | null>(null);
+  const palette = dialog === "palette";
+  const help = dialog === "help";
   const [uiScale, setUiScale] = useState<number>(() => {
     try {
       const saved = Number(globalThis.localStorage?.getItem("mural:ui-scale"));
@@ -333,11 +343,11 @@ export function App() {
     const onKey = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
-        setPalette((p) => !p);
+        setDialog((d) => (d === "palette" ? null : "palette"));
       } else if (e.key === "?" && !isTypingTarget(e.target)) {
-        setHelp((h) => !h);
+        setDialog((d) => (d === "help" ? null : "help"));
       } else if (e.key === "Escape" && !isTypingTarget(e.target)) {
-        if (help) setHelp(false);
+        if (help) setDialog(null);
         else if (detail) setDetail(null);
       }
     };
@@ -398,7 +408,7 @@ export function App() {
       nav.current = h;
       const st = routeToState(parseRoute(window.location.hash));
       setView(st.view);
-      if (st.workstream) setActiveWorkstream(st.workstream);
+      setActiveWorkstream(st.workstream);
       if (st.goal) setGoal(st.goal);
       if (st.detail?.kind === "thread")
         openSession(st.detail.sessionKey, undefined, {
@@ -497,7 +507,10 @@ export function App() {
   );
 
   const onNextAction = useCallback(
-    (item: NextItem, action: NextItem["actions"][number]) => {
+    async (
+      item: NextItem,
+      action: NextItem["actions"][number],
+    ): Promise<ActionResult | undefined> => {
       const agent = findAgent(item.sessionKey);
       const target = agent
         ? actionTargetForAgent(agent)
@@ -505,10 +518,11 @@ export function App() {
           ? { kind: "murmur" as const, jumpTarget: item.jumpTarget }
           : undefined;
       const plan = planNextAction(item, action, target);
-      if (!plan) return;
-      if (plan.kind === "post") void postAction(plan.path, plan.body);
-      else if (plan.kind === "open_task" && item.taskKey) openTask(item.taskKey);
+      if (!plan) return undefined;
+      if (plan.kind === "post") return postAction(plan.path, plan.body);
+      if (plan.kind === "open_task" && item.taskKey) openTask(item.taskKey);
       else onOpenNext(item);
+      return undefined;
     },
     [findAgent, openTask, onOpenNext],
   );
@@ -592,7 +606,7 @@ export function App() {
         keywords: c.title,
         run: () => openGoal(c.workstream, c.id),
       })),
-      { id: "help", label: "Show keyboard shortcuts", hint: "?", run: () => setHelp(true) },
+      { id: "help", label: "Show keyboard shortcuts", hint: "?", run: () => setDialog("help") },
       ...workstreams.map((w) => ({
         id: `ws:${w.name}`,
         label: `Graph: ${w.name}`,
@@ -639,7 +653,7 @@ export function App() {
         graphCount={graphCount}
         health={snapshot?.health}
         reconnecting={reconnecting}
-        onPalette={() => setPalette(true)}
+        onPalette={() => setDialog("palette")}
         canBack={canBack(nav.current)}
         canForward={canForward(nav.current)}
         onBack={goBack}
@@ -662,6 +676,7 @@ export function App() {
       >
         {detail?.kind === "thread" ? (
           <ThreadView
+            key={detail.sessionKey}
             sessionKey={detail.sessionKey}
             binding={detail.binding}
             target={detail.target}
@@ -739,8 +754,8 @@ export function App() {
           />
         )}
       </main>
-      <CommandPalette open={palette} items={items} onClose={() => setPalette(false)} />
-      <ShortcutHelp open={help} onClose={() => setHelp(false)} />
+      <CommandPalette open={palette} items={items} onClose={() => setDialog(null)} />
+      <ShortcutHelp open={help} onClose={() => setDialog(null)} />
     </div>
   );
 }

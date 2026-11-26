@@ -127,7 +127,6 @@ function TurnImages({ node, tree }: { node: TurnNode; tree: ConversationTree }) 
       {node.images?.map((img, i) => {
         const src = imageSrc(img, tree.sessionKey, node.id, i);
         return src ? (
-          // biome-ignore lint/suspicious/noArrayIndexKey: stable positional index
           <img
             // biome-ignore lint/suspicious/noArrayIndexKey: stable positional index
             key={i}
@@ -1179,6 +1178,7 @@ function ThreadBody({
                 target={target}
                 jumpTarget={jumpTarget}
                 blocked={blocked ?? false}
+                agentState={agentState}
                 historical={historical}
                 comments={comments}
                 turnOrder={path.map((n) => n.id)}

@@ -17,13 +17,18 @@ export async function highlight(code: string, lang: string | undefined): Promise
 }
 
 export function useHighlight(code: string, lang: string | undefined): Tok[][] | null {
-  const [toks, setToks] = useState<Tok[][] | null>(null);
+  // Keyed by (code, lang): tokens for older text must never paint over the new text.
+  const [res, setRes] = useState<{
+    code: string;
+    lang: string | undefined;
+    toks: Tok[][] | null;
+  }>();
   useEffect(() => {
     let live = true;
-    highlight(code, lang).then((t) => live && setToks(t));
+    highlight(code, lang).then((toks) => live && setRes({ code, lang, toks }));
     return () => {
       live = false;
     };
   }, [code, lang]);
-  return toks;
+  return res && res.code === code && res.lang === lang ? res.toks : null;
 }

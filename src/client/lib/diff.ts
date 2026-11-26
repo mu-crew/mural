@@ -38,19 +38,24 @@ export function parseUnified(hunks: string): DiffRow[] {
 }
 
 const TOKEN = /\s+|\w+|[^\w\s]/g;
+/** Max ta.length * tb.length for the LCS matrix (~40KB of Int32). */
+const MAX_TOKEN_PRODUCT = 10_000;
 const tokens = (s: string) => s.match(TOKEN) ?? [];
 
 /** Ranges of `a` and `b` that are not in their token-level LCS. */
 export function wordDiff(a: string, b: string): { a: [number, number][]; b: [number, number][] } {
   const ta = tokens(a);
   const tb = tokens(b);
-  const dp: number[][] = Array.from({ length: ta.length + 1 }, () =>
-    new Array(tb.length + 1).fill(0),
-  );
+  if (ta.length * tb.length > MAX_TOKEN_PRODUCT) {
+    // Too big for an LCS matrix: emphasise whole lines rather than freeze the UI.
+    return { a: a ? [[0, a.length]] : [], b: b ? [[0, b.length]] : [] };
+  }
+  const w = tb.length + 1;
+  const dp = new Int32Array((ta.length + 1) * w);
+  const at = (i: number, j: number) => dp[i * w + j] ?? 0;
   for (let i = ta.length - 1; i >= 0; i--)
     for (let j = tb.length - 1; j >= 0; j--)
-      dp[i]![j] =
-        ta[i] === tb[j] ? dp[i + 1]![j + 1]! + 1 : Math.max(dp[i + 1]![j]!, dp[i]![j + 1]!);
+      dp[i * w + j] = ta[i] === tb[j] ? at(i + 1, j + 1) + 1 : Math.max(at(i + 1, j), at(i, j + 1));
   const ka = new Set<number>();
   const kb = new Set<number>();
   let i = 0;
@@ -59,7 +64,7 @@ export function wordDiff(a: string, b: string): { a: [number, number][]; b: [num
     if (ta[i] === tb[j]) {
       ka.add(i++);
       kb.add(j++);
-    } else if (dp[i + 1]![j]! >= dp[i]![j + 1]!) i++;
+    } else if (at(i + 1, j) >= at(i, j + 1)) i++;
     else j++;
   }
   const ranges = (t: string[], keep: Set<number>) => {
@@ -92,8 +97,9 @@ function markWordDiffs(rows: DiffRow[]): void {
     while (rows[a]?.kind === "add") a++;
     const pairs = Math.min(d - i, a - d);
     for (let k = 0; k < pairs; k++) {
-      const del = rows[i + k]!;
-      const add = rows[d + k]!;
+      const del = rows[i + k];
+      const add = rows[d + k];
+      if (!del || !add) continue;
       const w = wordDiff(del.text, add.text);
       if (w.a.length) del.emph = w.a;
       if (w.b.length) add.emph = w.b;
@@ -107,8 +113,10 @@ export function collapseContext(rows: DiffRow[], keep = 3, min = 8): FoldItem[] 
   const out: FoldItem[] = [];
   let id = 0;
   for (let i = 0; i < rows.length; ) {
-    if (rows[i]!.kind !== "ctx") {
-      out.push({ fold: false, row: rows[i]! });
+    const cur = rows[i];
+    if (!cur) break;
+    if (cur.kind !== "ctx") {
+      out.push({ fold: false, row: cur });
       i++;
       continue;
     }
@@ -136,18 +144,31 @@ export interface SplitRow {
 export function toSplit(rows: DiffRow[]): SplitRow[] {
   const out: SplitRow[] = [];
   for (let i = 0; i < rows.length; ) {
-    const r = rows[i]!;
-    if (r.kind === "hunk") out.push({ hunk: r }), i++;
-    else if (r.kind === "ctx") out.push({ left: r, right: r }), i++;
-    else {
+    const r = rows[i];
+    if (!r) break;
+    if (r.kind === "hunk") {
+      out.push({ hunk: r });
+      i++;
+    } else if (r.kind === "ctx") {
+      out.push({ left: r, right: r });
+      i++;
+    } else {
       const dels: DiffRow[] = [];
       const adds: DiffRow[] = [];
-      while (rows[i]?.kind === "del") dels.push(rows[i++]!);
-      while (rows[i]?.kind === "add") adds.push(rows[i++]!);
+      for (let x = rows[i]; x?.kind === "del"; x = rows[i]) {
+        dels.push(x);
+        i++;
+      }
+      for (let x = rows[i]; x?.kind === "add"; x = rows[i]) {
+        adds.push(x);
+        i++;
+      }
       for (let k = 0; k < Math.max(dels.length, adds.length); k++) {
         const s: SplitRow = {};
-        if (dels[k]) s.left = dels[k]!;
-        if (adds[k]) s.right = adds[k]!;
+        const left = dels[k];
+        const right = adds[k];
+        if (left) s.left = left;
+        if (right) s.right = right;
         out.push(s);
       }
     }

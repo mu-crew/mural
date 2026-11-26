@@ -91,9 +91,8 @@ export function DiffViewer({
       .slice(0, rows.indexOf(r) + 1)
       .filter((x) => x.kind === "hunk")
       .pop()?.text;
-  const comment = (r: DiffRow) => {
+  const comment = (r: DiffRow, side: "old" | "new") => {
     if (!onComment) return;
-    const side = r.kind === "del" ? "old" : "new";
     const n = (side === "old" ? r.oldNo : r.newNo) ?? 0;
     const h = header(r);
     onComment({
@@ -106,12 +105,12 @@ export function DiffViewer({
     if (wide) setWide(false);
   };
 
-  const gutter = (r: DiffRow, n: number | undefined) => (
+  const gutter = (r: DiffRow, n: number | undefined, side: "old" | "new") => (
     <button
       type="button"
       data-gutter="line"
       disabled={!onComment || n === undefined}
-      onClick={() => comment(r)}
+      onClick={() => comment(r, side)}
       title={onComment ? "Comment on this line" : undefined}
       className="w-10 shrink-0 select-none px-1 text-right text-zinc-500 hover:text-blue-300 disabled:hover:text-zinc-500"
     >
@@ -126,8 +125,8 @@ export function DiffViewer({
       </div>
     ) : (
       <div key={key} data-row={r.kind} className={`flex ${ROW_BG[r.kind]}`}>
-        {gutter(r, r.oldNo)}
-        {gutter(r, r.newNo)}
+        {gutter(r, r.oldNo, "old")}
+        {gutter(r, r.newNo, "new")}
         <span className="w-4 shrink-0 select-none text-center text-zinc-500">{SIGN[r.kind]}</span>
         <span className="whitespace-pre-wrap break-all">
           <Code row={r} toks={tokOf(r)} />
@@ -138,7 +137,7 @@ export function DiffViewer({
   const half = (r: DiffRow | undefined, key: string, side: "old" | "new") =>
     r ? (
       <div key={key} data-row={r.kind} className={`flex min-w-0 flex-1 ${ROW_BG[r.kind]}`}>
-        {gutter(r, side === "old" ? r.oldNo : r.newNo)}
+        {gutter(r, side === "old" ? r.oldNo : r.newNo, side)}
         <span className="whitespace-pre-wrap break-all pl-1">
           <Code row={r} toks={tokOf(r)} />
         </span>
