@@ -12,7 +12,7 @@ const mk = (o: Record<string, unknown> = {}) => {
     loadIdentity: vi.fn(() => identity),
     status: vi.fn(() => ({ counts: {}, panes: [pane], peers: [] })),
     glance: vi.fn(() => "\u001b[1mhi\u001b[0m"),
-    collect: vi.fn(async () => []),
+    runCollect: vi.fn(async () => {}),
     StoreTooNewError: TooNew,
     now: () => t,
     ...o,
@@ -73,14 +73,25 @@ describe("murmur adapter", () => {
     const { a, deps, tick } = mk();
     a.readStatus();
     expect(await a.maybeCollect(false)).toBeNull();
-    expect(deps.collect).not.toHaveBeenCalled();
+    expect(deps.runCollect).not.toHaveBeenCalled();
     await a.maybeCollect(true);
     tick(COLLECT_FLOOR_MS - 1);
     expect(await a.maybeCollect(true)).toBeNull();
-    expect(deps.collect).toHaveBeenCalledTimes(1);
+    expect(deps.runCollect).toHaveBeenCalledTimes(1);
     tick(1);
     await a.maybeCollect(true);
-    expect(deps.collect).toHaveBeenCalledTimes(2);
+    expect(deps.runCollect).toHaveBeenCalledTimes(2);
+  });
+
+  it("collect failure is reported in health and does not throw", async () => {
+    const { a } = mk({
+      runCollect: vi.fn(async () => {
+        throw new Error("boom");
+      }),
+    });
+    a.readStatus();
+    expect(await a.maybeCollect(true)).toBeNull();
+    expect(a.health()).toMatchObject({ status: "io_error", message: "boom" });
   });
 
   it("close closes the store", () => {

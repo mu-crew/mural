@@ -1,4 +1,4 @@
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
 import { request as httpRequest } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -111,6 +111,22 @@ describe("http server", () => {
     expect((await json("/api/assets")).status).toBe(400);
   });
 
+  it("assets: symlink to non-image and oversized/non-regular files refused", async () => {
+    writeFileSync(join(dir, "env.txt"), "SECRET");
+    symlinkSync(join(dir, "env.txt"), join(dir, "evil.png"));
+    const r = await json(`/api/assets?path=${encodeURIComponent(join(dir, "evil.png"))}`);
+    expect(r.status).toBe(404);
+    expect(await r.text()).not.toContain("SECRET");
+    writeFileSync(join(dir, "big.png"), Buffer.alloc(20 * 1024 * 1024 + 1));
+    expect(
+      (await json(`/api/assets?path=${encodeURIComponent(join(dir, "big.png"))}`)).status,
+    ).toBe(404);
+    mkdirSync(join(dir, "d.png"));
+    expect((await json(`/api/assets?path=${encodeURIComponent(join(dir, "d.png"))}`)).status).toBe(
+      404,
+    );
+  });
+
   it("search finds tasks, agents, next items", async () => {
     const r = await (await json("/api/search?q=task%20a")).json();
     expect(r.results.map((x: { kind: string }) => x.kind)).toContain("task");
@@ -162,6 +178,8 @@ describe("http server", () => {
     expect((await json("/api/actions/abort", {}, { origin: "http://evil.example" })).status).toBe(
       403,
     );
+    for (const origin of ["null", "not a url"])
+      expect((await json("/api/actions/abort", {}, { origin })).status).toBe(403);
     const r = await fetch(`${base}/api/actions/abort`, {
       method: "POST",
       headers: { "content-type": "text/plain" },

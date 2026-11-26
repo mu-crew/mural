@@ -3,7 +3,7 @@
 // Spec: docs/specs/2026-11-26-mural.md §4.5, §5 (dedupe + urgency rules).
 
 import { execFile } from "node:child_process";
-import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { extname, join, sep } from "node:path";
 import { type PaneView, renderState, type TmuxServer } from "@mu-crew/murmur";
@@ -346,6 +346,8 @@ export function createProjector(o: ProjectorOptions): Projector {
       agents.push(merged);
       agentById.set(a.id, merged);
       bind(a.id, pane, mp, a.harness, a.taskKey ?? null, "worker", a.state !== "dead");
+      const sk = sessionOfAgent.get(a.id);
+      if (sk) merged.sessionKey = sk;
     }
     // murmur-only panes.
     for (const p of panes) {
@@ -370,6 +372,8 @@ export function createProjector(o: ProjectorOptions): Projector {
       agents.push(a);
       agentById.set(a.id, a);
       bind(a.id, p, undefined, harness, null, "standalone", p.activity === "running");
+      const sk = sessionOfAgent.get(a.id);
+      if (sk) a.sessionKey = sk;
     }
 
     // ---- Next ----
@@ -463,8 +467,7 @@ export function createProjector(o: ProjectorOptions): Projector {
         const kind: NextKind = at.kind;
         if (kind === "blocked" && muBlocked.has(id)) continue;
         const actions: NextItem["actions"] = [];
-        // MVP: standalone murmur agents get jump + glance only; mu agents get reply/abort.
-        if (agent?.target?.kind === "mu") actions.push("reply", "abort");
+        if (agent?.target) actions.push("reply", "abort");
         actions.push("jump");
         if (agent?.taskKey) actions.push("open_task");
         const workstream = agent?.workstream ?? p.workstream;
@@ -584,10 +587,20 @@ export function createProjector(o: ProjectorOptions): Projector {
         ok: true,
         data: {
           ...r.data,
-          nodes: r.data.nodes.map((n) => ({
-            ...n,
-            sessionBindings: c.bindings.filter((b) => b.taskKey === n.key),
-          })),
+          nodes: r.data.nodes.map((n) => {
+            const sessionBindings = c.bindings.filter((b) => b.taskKey === n.key);
+            let branchCount = 0;
+            for (const b of sessionBindings) {
+              const src = b.active ? c.sources.get(b.sessionKey) : undefined;
+              if (!src) continue;
+              try {
+                branchCount += o.session.readSession(src).branchPoints.length;
+              } catch {
+                // unreadable session: no branches to count
+              }
+            }
+            return { ...n, sessionBindings, branchCount };
+          }),
         },
       };
     },
@@ -641,11 +654,11 @@ export function createProjector(o: ProjectorOptions): Projector {
     },
 
     async asset(path) {
-      const mime = IMAGE_MIME[extname(path).toLowerCase()];
-      if (!mime) return { ok: false, status: 404, message: "not an image" };
       const c = await ensure();
       try {
         const real = realpathSync(path);
+        const mime = IMAGE_MIME[extname(real).toLowerCase()];
+        if (!mime) return { ok: false, status: 404, message: "not an image" };
         const roots = c.roots.flatMap((r) => {
           try {
             return [realpathSync(r)];
@@ -655,9 +668,10 @@ export function createProjector(o: ProjectorOptions): Projector {
         });
         if (!roots.some((r) => real === r || real.startsWith(r.endsWith(sep) ? r : r + sep)))
           return { ok: false, status: 404, message: "outside known roots" };
-        const data = readFileSync(real);
-        if (data.length > ASSET_MAX_BYTES) return { ok: false, status: 404, message: "too large" };
-        return { ok: true, data: { mime, data } };
+        const st = statSync(real);
+        if (!st.isFile()) return { ok: false, status: 404, message: "not a file" };
+        if (st.size > ASSET_MAX_BYTES) return { ok: false, status: 404, message: "too large" };
+        return { ok: true, data: { mime, data: readFileSync(real) } };
       } catch {
         return { ok: false, status: 404, message: "not found" };
       }
@@ -736,6 +750,8 @@ export function createProjector(o: ProjectorOptions): Projector {
     jump: (jumpTarget, client) =>
       serial(`jump:${jumpTarget}`, async () => {
         if (client !== undefined) return o.actions.jump(jumpTarget, { client });
+        // Rex jumps need no tmux client; let the CLI resolve the target.
+        if (launch.rexSession) return o.actions.jump(jumpTarget);
         const [best] = (await listClients()).sort((a, b) => b.activity - a.activity);
         if (!best)
           return {

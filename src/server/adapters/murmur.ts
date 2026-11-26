@@ -1,4 +1,6 @@
-// murmur-adapter: SDK-only (openStore readonly, status, glance, collect). No raw SQL.
+// murmur-adapter: SDK-only reads (openStore readonly, status, glance). No raw SQL.
+// Collection writes, so it goes through the `murmur collect` CLI, never this read-only handle.
+import { execFile } from "node:child_process";
 import * as sdk from "@mu-crew/murmur";
 import type { AdapterHealth } from "../../shared/types.js";
 
@@ -11,8 +13,8 @@ export interface MurmurDeps {
   loadIdentity: typeof sdk.loadIdentity;
   status: typeof sdk.status;
   glance: typeof sdk.glance;
-  collect: typeof sdk.collect;
-  channel: sdk.Channel;
+  /** Runs one collection pass out of process; default `murmur collect --quiet --floored`. */
+  runCollect: () => Promise<void>;
   StoreTooNewError: typeof sdk.StoreTooNewError;
   now: () => number;
 }
@@ -20,7 +22,8 @@ export interface MurmurDeps {
 export interface MurmurAdapter {
   readStatus(): { health: AdapterHealth; status: sdk.Status | null };
   readGlance(target: string, lines?: number): string | null;
-  maybeCollect(active?: boolean): Promise<sdk.CollectResult[] | null>;
+  /** Resolves true when a collect ran, null when skipped (inactive, floored, or in flight). */
+  maybeCollect(active?: boolean): Promise<true | null>;
   health(): AdapterHealth;
   close(): void;
 }
@@ -30,8 +33,12 @@ const defaults: MurmurDeps = {
   loadIdentity: sdk.loadIdentity,
   status: sdk.status,
   glance: sdk.glance,
-  collect: sdk.collect,
-  channel: sdk.ssh,
+  runCollect: () =>
+    new Promise<void>((resolve, reject) => {
+      execFile("murmur", ["collect", "--quiet", "--floored"], { timeout: 60_000 }, (err) =>
+        err ? reject(err) : resolve(),
+      );
+    }),
   StoreTooNewError: sdk.StoreTooNewError,
   now: () => Date.now(),
 };
@@ -45,7 +52,7 @@ export function createMurmurAdapter(overrides: Partial<MurmurDeps> = {}): Murmur
   let store: Store | null = null;
   let lastHealth: AdapterHealth = { status: "ok" };
   let lastCollectAt = Number.NEGATIVE_INFINITY;
-  let collecting: Promise<sdk.CollectResult[]> | null = null;
+  let collecting: Promise<void> | null = null;
 
   const fail = (e: unknown): AdapterHealth => {
     if (e instanceof d.StoreTooNewError) {
@@ -109,14 +116,14 @@ export function createMurmurAdapter(overrides: Partial<MurmurDeps> = {}): Murmur
       }
     },
     async maybeCollect(active = true) {
-      const s = store;
-      if (!active || !s || collecting) return null;
+      if (!active || !store || collecting) return null;
       const now = d.now();
       if (now - lastCollectAt < COLLECT_FLOOR_MS) return null;
       lastCollectAt = now;
-      collecting = d.collect(s, d.channel, now);
+      collecting = d.runCollect();
       try {
-        return await collecting;
+        await collecting;
+        return true;
       } catch (e) {
         lastHealth = fail(e);
         return null;

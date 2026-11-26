@@ -56,7 +56,15 @@ export function createApp(opts: AppOptions): Hono {
     if (!m || (port && m[2] !== String(port))) return c.json({ error: "bad host" }, 403);
     if (c.req.method !== "GET" && c.req.method !== "HEAD") {
       const origin = c.req.header("origin");
-      if (origin && new URL(origin).host !== host) return c.json({ error: "bad origin" }, 403);
+      if (origin) {
+        let originHost: string | null = null;
+        try {
+          originHost = new URL(origin).host;
+        } catch {
+          // "null" (sandboxed iframes) or malformed
+        }
+        if (originHost !== host) return c.json({ error: "bad origin" }, 403);
+      }
       if (!(c.req.header("content-type") ?? "").includes("application/json"))
         return c.json({ error: "content-type must be application/json" }, 415);
     }

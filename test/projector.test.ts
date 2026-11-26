@@ -22,20 +22,21 @@ const muAgent = (name: string, o: Record<string, unknown> = {}) => ({
   ...o,
 });
 
-const mk = (f: ReturnType<typeof fakes>) =>
-  createProjector({
-    mu: f.mu,
-    murmur: f.murmur,
-    session: f.session,
-    actions: f.actions,
-    now: () => 5_000,
-    env: {},
-    resolveSessionFile: () => undefined,
-    listClients: async () => [
-      { name: "c1", activity: 1 },
-      { name: "c2", activity: 9 },
-    ],
-  });
+const mkOpts = (f: ReturnType<typeof fakes>) => ({
+  mu: f.mu,
+  murmur: f.murmur,
+  session: f.session,
+  actions: f.actions,
+  now: () => 5_000,
+  env: {},
+  resolveSessionFile: () => undefined,
+  listClients: async () => [
+    { name: "c1", activity: 1 },
+    { name: "c2", activity: 9 },
+  ],
+});
+
+const mk = (f: ReturnType<typeof fakes>) => createProjector(mkOpts(f));
 
 describe("projector merge", () => {
   it("dedupes a mu agent and its murmur pane by (host, pane) into one 'both' agent", async () => {
@@ -78,7 +79,11 @@ describe("projector merge", () => {
     const snap = await mk(f).tick();
     expect(snap.agents).toMatchObject([{ source: "murmur", target: { kind: "murmur" } }]);
     expect(snap.next).toHaveLength(1);
-    expect(snap.next[0]).toMatchObject({ source: "murmur", kind: "blocked", actions: ["jump"] });
+    expect(snap.next[0]).toMatchObject({
+      source: "murmur",
+      kind: "blocked",
+      actions: ["reply", "abort", "jump"],
+    });
   });
 
   it("does not double a murmur 'blocked' when mu reports permission for the same agent", async () => {
@@ -230,5 +235,58 @@ describe("projector lifecycle + actions", () => {
       listClients: async () => [],
     });
     expect(await p.jump("j1:abc")).toMatchObject({ ok: false, code: "no_client" });
+  });
+
+  it("jump with a Rex session skips the tmux client lookup", async () => {
+    const f = fakes();
+    const p = createProjector({
+      mu: f.mu,
+      murmur: f.murmur,
+      session: f.session,
+      actions: f.actions,
+      env: { REX_SESSION: "r1" },
+      listClients: async () => [],
+    });
+    expect(await p.jump("j1:abc")).toMatchObject({ ok: true });
+    expect(f.calls).toEqual(["jump:j1:abc:undefined"]);
+  });
+
+  it("populates sessionKey on mu and murmur-only agents, matching /sessions/:key", async () => {
+    const f = fakes({
+      ov: muOverview({
+        agents: [muAgent("worker-1")],
+        panes: { "mu:w/worker-1": { paneId: "%7", host: null, cwd: null } },
+      }),
+      panes: [pane({ pane: "%7", agent_name: "worker-1", workstream: "w" }), pane({ pane: "%2" })],
+    });
+    const p = mk(f);
+    const snap = await p.tick();
+    expect(snap.agents).toHaveLength(2);
+    for (const a of snap.agents) {
+      expect(a.sessionKey).toBeTruthy();
+      expect(await p.session(a.sessionKey as string)).toMatchObject({ ok: true });
+    }
+  });
+
+  it("graph nodes carry branchCount from active bound sessions", async () => {
+    const f = fakes({
+      ov: muOverview({
+        agents: [muAgent("worker-1")],
+        panes: { "mu:w/worker-1": { paneId: "%7", host: null, cwd: null } },
+      }),
+      panes: [pane({ pane: "%7", agent_name: "worker-1", workstream: "w" })],
+    });
+    const session = {
+      readSession: (src: never) => ({
+        ...f.session.readSession(src),
+        branchPoints: [
+          { nodeId: "a", leafIds: ["b", "c"] },
+          { nodeId: "d", leafIds: ["e", "f"] },
+        ],
+      }),
+    };
+    const p = createProjector({ ...mkOpts(f), session });
+    const g = await p.graph("w");
+    expect(g.ok && g.data.nodes[0]?.branchCount).toBe(2);
   });
 });
