@@ -1,0 +1,48 @@
+import type { ActionResult } from "../../shared/types";
+
+export async function postAction(path: string, body: unknown): Promise<ActionResult> {
+  try {
+    const res = await fetch(`/api/actions/${path}`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    return (await res.json()) as ActionResult;
+  } catch (e) {
+    return { ok: false, code: "failed", message: e instanceof Error ? e.message : String(e) };
+  }
+}
+
+export type Tone = "success" | "warning" | "error" | "note";
+/** Map an ActionResult to how it must be surfaced (undelivered=error, unconfirmed=warning, already_idle=note). */
+export function describeResult(
+  r: ActionResult,
+  ctx: { jumpTarget?: string } = {},
+): { tone: Tone; text: string } {
+  const msg = r.message ? `: ${r.message}` : "";
+  switch (r.code) {
+    case "ok":
+      return { tone: "success", text: r.client ? `Jumped (client ${r.client})` : "Done" };
+    case "undelivered":
+      return { tone: "error", text: `Not delivered${msg}` };
+    case "unconfirmed":
+      return { tone: "warning", text: `Sent, but not confirmed${msg}` };
+    case "already_idle":
+      return { tone: "note", text: `Agent was already idle${msg}` };
+    case "no_client":
+      return {
+        tone: "warning",
+        text: `No tmux client attached. ${r.hint ?? (ctx.jumpTarget ? `Run: tmux attach -t ${ctx.jumpTarget}` : "")}`.trim(),
+      };
+    case "remote_unsupported_v1":
+      return {
+        tone: "warning",
+        text: `Remote agents cannot be jumped to in v1. ${r.hint ?? ""}`.trim(),
+      };
+    default:
+      return {
+        tone: r.ok ? "success" : "error",
+        text: `${r.code}${msg}${r.hint ? ` — ${r.hint}` : ""}`,
+      };
+  }
+}

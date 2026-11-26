@@ -1,0 +1,217 @@
+import { useMemo, useState } from "react";
+import {
+  collapseContext,
+  type DiffRow,
+  langFromPath,
+  parseUnified,
+  type Seg,
+  type SplitRow,
+  segments,
+  type Tok,
+  toSplit,
+} from "../lib/diff";
+import { useHighlight } from "../lib/highlight";
+
+export interface DiffCommentRequest {
+  path: string;
+  side: "old" | "new";
+  lines: { start: number; end: number };
+  hunk?: { header: string };
+  quote: string;
+}
+
+interface Props {
+  path: string;
+  /** Unified diff text (hunks). */
+  hunks: string;
+  language?: string | undefined;
+  initialMode?: "unified" | "split";
+  /** Start with every context fold expanded. */
+  expanded?: boolean;
+  onComment?: (req: DiffCommentRequest) => void;
+}
+
+const ROW_BG = { add: "bg-green-500/10", del: "bg-red-500/10", ctx: "", hunk: "bg-blue-500/10" };
+const EMPH_BG = { add: "bg-green-500/35", del: "bg-red-500/35" };
+const SIGN = { add: "+", del: "-", ctx: " ", hunk: "" };
+
+function Code({ row, toks }: { row: DiffRow; toks?: Tok[] | undefined }) {
+  const segs: Seg[] = segments(row.text, toks, row.emph);
+  const emphBg = row.kind === "add" || row.kind === "del" ? EMPH_BG[row.kind] : "";
+  return (
+    <>
+      {segs.map((s, i) => (
+        <span
+          // biome-ignore lint/suspicious/noArrayIndexKey: static segments
+          key={i}
+          data-emph={s.emph ? "true" : undefined}
+          className={s.emph ? `${emphBg} rounded-sm` : undefined}
+          style={s.color ? { color: s.color } : undefined}
+        >
+          {s.text}
+        </span>
+      ))}
+    </>
+  );
+}
+
+export function DiffViewer({
+  path,
+  hunks,
+  language,
+  initialMode = "unified",
+  expanded = false,
+  onComment,
+}: Props) {
+  const [mode, setMode] = useState(initialMode);
+  const [open, setOpen] = useState<Set<number>>(new Set());
+  const rows = useMemo(() => parseUnified(hunks), [hunks]);
+  const lang = language ?? langFromPath(path);
+  const oldSide = useMemo(() => rows.filter((r) => r.kind === "ctx" || r.kind === "del"), [rows]);
+  const newSide = useMemo(() => rows.filter((r) => r.kind === "ctx" || r.kind === "add"), [rows]);
+  const oldToks = useHighlight(oldSide.map((r) => r.text).join("\n"), lang);
+  const newToks = useHighlight(newSide.map((r) => r.text).join("\n"), lang);
+  const tokOf = (r: DiffRow): Tok[] | undefined => {
+    if (r.kind === "hunk") return undefined;
+    if (r.kind === "del") return oldToks?.[oldSide.indexOf(r)];
+    return newToks?.[newSide.indexOf(r)];
+  };
+  const items = useMemo(() => collapseContext(rows), [rows]);
+  const stats = {
+    add: rows.filter((r) => r.kind === "add").length,
+    del: rows.filter((r) => r.kind === "del").length,
+  };
+
+  const header = (r: DiffRow) =>
+    rows
+      .slice(0, rows.indexOf(r) + 1)
+      .filter((x) => x.kind === "hunk")
+      .pop()?.text;
+  const comment = (r: DiffRow) => {
+    if (!onComment) return;
+    const side = r.kind === "del" ? "old" : "new";
+    const n = (side === "old" ? r.oldNo : r.newNo) ?? 0;
+    const h = header(r);
+    onComment({
+      path,
+      side,
+      lines: { start: n, end: n },
+      ...(h ? { hunk: { header: h } } : {}),
+      quote: `${SIGN[r.kind]}${r.text}`,
+    });
+  };
+
+  const gutter = (r: DiffRow, n: number | undefined) => (
+    <button
+      type="button"
+      data-gutter="line"
+      disabled={!onComment || n === undefined}
+      onClick={() => comment(r)}
+      title={onComment ? "Comment on this line" : undefined}
+      className="w-10 shrink-0 select-none px-1 text-right text-zinc-500 hover:text-blue-300 disabled:hover:text-zinc-500"
+    >
+      {n ?? ""}
+    </button>
+  );
+
+  const unifiedRow = (r: DiffRow, key: string) =>
+    r.kind === "hunk" ? (
+      <div key={key} className={`${ROW_BG.hunk} px-2 text-blue-300`}>
+        {r.text}
+      </div>
+    ) : (
+      <div key={key} data-row={r.kind} className={`flex ${ROW_BG[r.kind]}`}>
+        {gutter(r, r.oldNo)}
+        {gutter(r, r.newNo)}
+        <span className="w-4 shrink-0 select-none text-center text-zinc-500">{SIGN[r.kind]}</span>
+        <span className="whitespace-pre-wrap break-all">
+          <Code row={r} toks={tokOf(r)} />
+        </span>
+      </div>
+    );
+
+  const half = (r: DiffRow | undefined, key: string, side: "old" | "new") =>
+    r ? (
+      <div key={key} data-row={r.kind} className={`flex min-w-0 flex-1 ${ROW_BG[r.kind]}`}>
+        {gutter(r, side === "old" ? r.oldNo : r.newNo)}
+        <span className="whitespace-pre-wrap break-all pl-1">
+          <Code row={r} toks={tokOf(r)} />
+        </span>
+      </div>
+    ) : (
+      <div key={key} className="flex-1 bg-zinc-800/40" />
+    );
+
+  const splitRow = (s: SplitRow, key: string) =>
+    s.hunk ? (
+      <div key={key} className={`${ROW_BG.hunk} px-2 text-blue-300`}>
+        {s.hunk.text}
+      </div>
+    ) : (
+      <div key={key} className="flex divide-x divide-zinc-700">
+        {half(s.left, `${key}l`, "old")}
+        {half(s.right, `${key}r`, "new")}
+      </div>
+    );
+
+  const body = items.flatMap((it, i): (DiffRow | string)[] => {
+    if (!it.fold) return [it.row];
+    return expanded || open.has(it.id) ? it.rows : [`fold:${it.id}:${it.rows.length}:${i}`];
+  });
+  // render, grouping consecutive DiffRows so split pairing sees whole runs
+  const out: React.ReactNode[] = [];
+  let run: DiffRow[] = [];
+  const flush = () => {
+    if (mode === "split")
+      for (const [i, s] of toSplit(run).entries()) out.push(splitRow(s, `s${out.length}-${i}`));
+    else for (const [i, r] of run.entries()) out.push(unifiedRow(r, `u${out.length}-${i}`));
+    run = [];
+  };
+  for (const b of body) {
+    if (typeof b === "string") {
+      flush();
+      const [, id, count] = b.split(":");
+      out.push(
+        <button
+          type="button"
+          key={b}
+          data-fold={id}
+          onClick={() => setOpen((s) => new Set(s).add(Number(id)))}
+          className="w-full bg-zinc-800/60 px-2 py-0.5 text-left text-zinc-400 hover:text-zinc-200"
+        >
+          {`⋯ ${count} unchanged lines`}
+        </button>,
+      );
+    } else run.push(b);
+  }
+  flush();
+
+  return (
+    <div
+      data-diff-viewer
+      data-mode={mode}
+      className="overflow-hidden rounded border border-zinc-700 text-xs"
+    >
+      <div className="flex items-center gap-2 border-b border-zinc-700 bg-zinc-800 px-2 py-1">
+        <span className="font-mono text-zinc-200">{path}</span>
+        <span className="text-green-400">+{stats.add}</span>
+        <span className="text-red-400">-{stats.del}</span>
+        {lang && <span className="text-zinc-500">{lang}</span>}
+        <span className="ml-auto flex gap-1">
+          {(["unified", "split"] as const).map((m) => (
+            <button
+              type="button"
+              key={m}
+              aria-pressed={mode === m}
+              onClick={() => setMode(m)}
+              className={`rounded px-1.5 py-0.5 ${mode === m ? "bg-zinc-600 text-white" : "text-zinc-400"}`}
+            >
+              {m}
+            </button>
+          ))}
+        </span>
+      </div>
+      <div className="overflow-x-auto bg-zinc-900 font-mono leading-5">{out}</div>
+    </div>
+  );
+}

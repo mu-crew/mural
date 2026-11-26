@@ -1,0 +1,337 @@
+import { useState } from "react";
+import type { ActionResult, ActionTarget, CommentAnchor, InlineComment } from "../../shared/types";
+import { describeResult, postAction, type Tone } from "../lib/api";
+
+export const HISTORICAL_BANNER =
+  "Viewing a historical /tree branch — read-only. Switch back to the active branch to send, answer, or abort.";
+
+export interface ComposerMode {
+  send: boolean;
+  answer: boolean;
+  abort: boolean;
+  jump: boolean;
+}
+
+/** Which actions apply (spec §9): hook harness blocked → Answer; pi → Send only; murmur → Send/Abort/Jump. */
+export function composerMode(
+  target: ActionTarget | undefined,
+  blocked: boolean,
+  jumpTarget?: string,
+): ComposerMode {
+  if (!target) return { send: false, answer: false, abort: false, jump: !!jumpTarget };
+  if (target.kind === "murmur") return { send: true, answer: false, abort: true, jump: true };
+  const hookBlocked = target.harness !== "pi" && blocked;
+  return { send: !hookBlocked, answer: hookBlocked, abort: true, jump: !!jumpTarget };
+}
+
+const TONE: Record<Tone, string> = {
+  success: "text-green-400",
+  warning: "text-yellow-400",
+  error: "text-red-400",
+  note: "text-zinc-400",
+};
+
+const KINDS: NonNullable<InlineComment["kind"]>[] = ["issue", "suggestion", "question", "nit"];
+
+/** Small inline comment form (used on turns, diff lines, artifacts). */
+export function CommentBox({
+  label,
+  onSave,
+  onCancel,
+}: {
+  label: string;
+  onSave: (body: string, kind: InlineComment["kind"]) => void;
+  onCancel: () => void;
+}) {
+  const [body, setBody] = useState("");
+  const [kind, setKind] = useState<InlineComment["kind"]>(null);
+  return (
+    <div
+      data-comment-box
+      className="my-1 rounded border border-blue-400/40 bg-zinc-900 p-2 text-xs"
+    >
+      <div className="mb-1 text-zinc-500">{label}</div>
+      <textarea
+        aria-label="Comment"
+        value={body}
+        onChange={(e) => setBody(e.target.value)}
+        rows={2}
+        className="w-full rounded border border-zinc-700 bg-zinc-950 p-1 text-zinc-200"
+      />
+      <div className="mt-1 flex items-center gap-1">
+        {KINDS.map((k) => (
+          <button
+            type="button"
+            key={k}
+            aria-pressed={kind === k}
+            onClick={() => setKind(kind === k ? null : k)}
+            className={`rounded border px-1.5 ${kind === k ? "border-blue-400 text-blue-300" : "border-zinc-700 text-zinc-400"}`}
+          >
+            {k}
+          </button>
+        ))}
+        <button
+          type="button"
+          disabled={!body.trim()}
+          onClick={() => onSave(body.trim(), kind)}
+          className="ml-auto rounded bg-blue-600 px-2 py-0.5 text-white disabled:opacity-40"
+        >
+          Add to review
+        </button>
+        <button type="button" onClick={onCancel} className="px-1 text-zinc-400">
+          Cancel
+        </button>
+      </div>
+    </div>
+  );
+}
+
+const anchorLabel = (a: CommentAnchor) =>
+  a.type === "diff" ? `${a.path}:${a.lines.start} (${a.side})` : `${a.type} · ${a.turnId}`;
+
+interface Props {
+  target?: ActionTarget | undefined;
+  jumpTarget?: string | undefined;
+  /** mu agent is waiting on a permission/input prompt. */
+  blocked?: boolean;
+  /** Viewing a historical /tree branch: composer + review Send are disabled. */
+  historical?: boolean;
+  comments?: InlineComment[];
+  /** Turn ids in the current view; comments whose turn is absent show as detached. */
+  turnOrder?: string[];
+  onRemoveComment?: (id: string) => void;
+  onMarkSent?: (ids: string[]) => void;
+  post?: (path: string, body: unknown) => Promise<ActionResult>;
+  /** Test/initial-state hooks. */
+  initialConfirmAbort?: boolean;
+  initialTrayOpen?: boolean;
+}
+
+export function Composer({
+  target,
+  jumpTarget,
+  blocked = false,
+  historical = false,
+  comments = [],
+  turnOrder,
+  onRemoveComment,
+  onMarkSent,
+  post = postAction,
+  initialConfirmAbort = false,
+  initialTrayOpen = false,
+}: Props) {
+  const [text, setText] = useState("");
+  const [keys, setKeys] = useState("");
+  const [confirmAbort, setConfirmAbort] = useState(initialConfirmAbort);
+  const [trayOpen, setTrayOpen] = useState(initialTrayOpen);
+  const [busy, setBusy] = useState(false);
+  const [status, setStatus] = useState<{ tone: Tone; text: string; clients?: string[] } | null>(
+    null,
+  );
+  const mode = composerMode(target, blocked, jumpTarget);
+  const locked = historical || !target;
+  const drafts = comments.filter((c) => c.state === "draft");
+
+  const run = async (path: string, body: unknown, after?: (r: ActionResult) => void) => {
+    setBusy(true);
+    const r = await post(path, body);
+    setBusy(false);
+    const d = describeResult(r, jumpTarget ? { jumpTarget } : {});
+    const clients = (r.data as { clients?: string[] } | undefined)?.clients;
+    setStatus({ ...d, ...(clients?.length && !r.ok ? { clients } : {}) });
+    if (r.ok) after?.(r);
+    return r;
+  };
+
+  const send = () => run("send", { target, text }, () => setText(""));
+  const answer = () =>
+    run("answer", { target, keys: keys.split(/\s+/).filter(Boolean) }, () => setKeys(""));
+  const abort = () => {
+    setConfirmAbort(false);
+    return run("abort", { target });
+  };
+  const jump = (client?: string) => run("jump", { jumpTarget, ...(client ? { client } : {}) });
+  const sendReview = () =>
+    run("feedback", { target, comments: drafts }, () => onMarkSent?.(drafts.map((c) => c.id)));
+
+  const btn = "rounded px-3 py-1 text-sm disabled:opacity-40";
+  return (
+    <div data-composer className="border-t border-zinc-700 bg-zinc-900 p-2">
+      {historical && (
+        <div
+          role="alert"
+          data-banner="historical"
+          className="mb-2 rounded border border-yellow-500/40 bg-yellow-500/10 px-2 py-1 text-xs text-yellow-300"
+        >
+          {HISTORICAL_BANNER}
+        </div>
+      )}
+      {!target && !historical && (
+        <div
+          data-banner="no-target"
+          className="mb-2 rounded border border-zinc-600 px-2 py-1 text-xs text-zinc-400"
+        >
+          No steerable agent is bound to this thread
+          {jumpTarget ? "; jump is still available." : "."}
+        </div>
+      )}
+
+      {(comments.length > 0 || trayOpen) && (
+        <div data-review-tray className="mb-2 rounded border border-zinc-700 p-2 text-xs">
+          <button
+            type="button"
+            aria-expanded={trayOpen}
+            onClick={() => setTrayOpen((o) => !o)}
+            className="font-medium text-zinc-200"
+          >
+            Review ({drafts.length})
+          </button>
+          {trayOpen && (
+            <ul className="mt-1 space-y-1">
+              {comments.map((c) => {
+                const detached = !!turnOrder && !turnOrder.includes(c.anchor.turnId);
+                return (
+                  <li
+                    key={c.id}
+                    data-comment={c.state}
+                    className={`flex gap-2 ${c.state === "sent" ? "opacity-50" : ""}`}
+                  >
+                    <span className="text-zinc-500">{c.kind ?? "note"}</span>
+                    <span className="text-zinc-400">{anchorLabel(c.anchor)}</span>
+                    {detached && <span className="text-yellow-400">detached</span>}
+                    <span className="min-w-0 flex-1 truncate text-zinc-200">{c.body}</span>
+                    {c.state === "sent" ? (
+                      <span className="text-zinc-500">sent</span>
+                    ) : (
+                      <button
+                        type="button"
+                        aria-label="Remove comment"
+                        onClick={() => onRemoveComment?.(c.id)}
+                        className="text-zinc-500 hover:text-red-400"
+                      >
+                        ×
+                      </button>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+          <button
+            type="button"
+            data-action="send-review"
+            disabled={locked || busy || drafts.length === 0}
+            onClick={sendReview}
+            className={`mt-2 ${btn} bg-blue-600 text-white`}
+          >
+            Send review ({drafts.length})
+          </button>
+        </div>
+      )}
+
+      <div className="flex items-start gap-2">
+        {mode.answer ? (
+          <input
+            aria-label="Keys to answer"
+            placeholder="keys, space separated (e.g. y, Enter)"
+            value={keys}
+            disabled={locked}
+            onChange={(e) => setKeys(e.target.value)}
+            className="flex-1 rounded border border-zinc-700 bg-zinc-950 px-2 py-1 text-sm text-zinc-200 disabled:opacity-50"
+          />
+        ) : (
+          <textarea
+            aria-label="Message"
+            placeholder="Message the agent…"
+            rows={2}
+            value={text}
+            disabled={locked || !mode.send}
+            onChange={(e) => setText(e.target.value)}
+            className="flex-1 rounded border border-zinc-700 bg-zinc-950 px-2 py-1 text-sm text-zinc-200 disabled:opacity-50"
+          />
+        )}
+        <div className="flex flex-col gap-1">
+          {mode.answer ? (
+            <button
+              type="button"
+              data-action="answer"
+              disabled={locked || busy || !keys.trim()}
+              onClick={answer}
+              className={`${btn} bg-orange-600 text-white`}
+            >
+              Answer
+            </button>
+          ) : (
+            <button
+              type="button"
+              data-action="send"
+              disabled={locked || busy || !mode.send || !text.trim()}
+              onClick={send}
+              className={`${btn} bg-blue-600 text-white`}
+            >
+              Send
+            </button>
+          )}
+          {confirmAbort ? (
+            <span className="flex gap-1">
+              <button
+                type="button"
+                data-action="abort-confirm"
+                onClick={abort}
+                className={`${btn} bg-red-700 text-white`}
+              >
+                Confirm abort
+              </button>
+              <button
+                type="button"
+                onClick={() => setConfirmAbort(false)}
+                className={`${btn} text-zinc-400`}
+              >
+                Cancel
+              </button>
+            </span>
+          ) : (
+            <button
+              type="button"
+              data-action="abort"
+              disabled={locked || busy || !mode.abort}
+              onClick={() => setConfirmAbort(true)}
+              className={`${btn} border border-red-500/50 text-red-400`}
+            >
+              Abort
+            </button>
+          )}
+          <button
+            type="button"
+            data-action="jump"
+            disabled={busy || !mode.jump}
+            onClick={() => jump()}
+            className={`${btn} border border-zinc-600 text-zinc-300`}
+          >
+            Jump
+          </button>
+        </div>
+      </div>
+
+      {status && (
+        <div
+          role="status"
+          data-status={status.tone}
+          className={`mt-2 text-xs ${TONE[status.tone]}`}
+        >
+          {status.text}
+          {status.clients?.map((c) => (
+            <button
+              type="button"
+              key={c}
+              onClick={() => jump(c)}
+              className="ml-2 rounded border border-zinc-600 px-1 text-zinc-300"
+            >
+              {c}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
