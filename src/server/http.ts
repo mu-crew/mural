@@ -127,6 +127,13 @@ export function createApp(opts: AppOptions): Hono {
     const closed = ["1", "true"].includes(c.req.query("closed") ?? "");
     return out(c, await projector.graph(c.req.param("ws"), { closed }));
   });
+  app.get("/api/goals", async (c) => {
+    const limit = Number(c.req.query("limit"));
+    return out(c, await projector.goals(Number.isInteger(limit) && limit > 0 ? { limit } : {}));
+  });
+  app.get("/api/goals/:ws/:id", async (c) =>
+    out(c, await projector.goal(c.req.param("ws"), c.req.param("id"))),
+  );
   app.get("/api/tasks/:ws/:id", async (c) =>
     out(c, await projector.task(c.req.param("ws"), c.req.param("id"))),
   );

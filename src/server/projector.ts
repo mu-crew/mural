@@ -14,6 +14,8 @@ import type {
   AgentPlacement,
   AgentSummary,
   ConversationTree,
+  GoalData,
+  GoalFork,
   InlineComment,
   MuralSnapshot,
   NextItem,
@@ -26,8 +28,20 @@ import type {
 import type { CliActions } from "./actions.js";
 import type { MuAdapter, MuOverview } from "./adapters/mu.js";
 import type { MurmurAdapter } from "./adapters/murmur.js";
+import {
+  DELEGATE_SESSIONS_DEFAULT,
+  delegateTaskOfFile,
+  isUuid,
+  legacySessionKey,
+  paneSessionKey,
+  parseSessionKey,
+  UUID_HARNESSES,
+  uuidFromSessionFile,
+  uuidSessionKey,
+} from "./adapters/session/identity.js";
 import type { SessionSource, SessionTreeReader } from "./adapters/session/index.js";
-import { resolveHarnessSessionFile } from "./adapters/session/resolve.js";
+import { resolveHarnessSessionFile, resolveSessionByUuid } from "./adapters/session/resolve.js";
+import { buildGoal, type GoalCandidate, rankGoals } from "./goals.js";
 
 // ---- Public types --------------------------------------------------------
 
@@ -74,6 +88,8 @@ export interface ProjectorOptions {
   assetRoots?: string[];
   /** Locate a pi session file by session id; default scans the pi sessions dir. */
   resolveSessionFile?: (sessionId: string) => string | undefined;
+  /** Root of mu delegate session files; default `~/.local/state/mu5/delegate-sessions`. */
+  delegateSessionsDir?: string;
   /** Attached tmux clients (name + activity) for jump; default `tmux list-clients`. */
   listClients?: () => Promise<{ name: string; activity: number }[]>;
 }
@@ -89,6 +105,10 @@ export interface Projector {
   graph(ws: string, opts?: { closed?: boolean }): Promise<Outcome<WorkGraph>>;
   task(ws: string, id: string): Promise<Outcome<TaskDetail>>;
   session(key: string): Promise<Outcome<ConversationTree>>;
+  /** Dependency cone, delegate waves, return ports and forks of a pinned task. */
+  goal(ws: string, id: string): Promise<Outcome<GoalData>>;
+  /** Goal picker candidates: tasks with blockers first, parked/triage excluded. */
+  goals(opts?: { limit?: number }): Promise<Outcome<GoalCandidate[]>>;
   /**
    * Fresh read for live streaming: re-ticks mu/murmur, then returns the tree, the session's
    * running tool (elapsedMs filled) and the local JSONL path to watch, if any.
@@ -198,8 +218,8 @@ function placementOf(pane: PaneView | undefined, muHost: string | null): AgentPl
 const iso = (ms: number | null | undefined, fallback: string): string =>
   ms === null || ms === undefined ? fallback : new Date(ms).toISOString();
 
-export const encodeSessionKey = (parts: [string, string, string, string]): string =>
-  Buffer.from(JSON.stringify(parts), "utf8").toString("base64url");
+/** Pre-0.3 pane+title key; kept so existing links resolve (see identity.ts). */
+export const encodeSessionKey = legacySessionKey;
 
 const IMAGE_MIME: Record<string, string> = {
   ".png": "image/png",
@@ -356,6 +376,8 @@ interface Computed {
   bindings: SessionBinding[];
   cwds: Map<string, string>;
   sessionCwds: Map<string, string>;
+  /** Pre-0.3 base64url key -> current key, for live panes. */
+  legacyKeys: Map<string, string>;
 }
 
 export function createProjector(o: ProjectorOptions): Projector {
@@ -364,6 +386,7 @@ export function createProjector(o: ProjectorOptions): Projector {
   const pollMs = o.pollMs ?? 1000;
   const resolveFile = o.resolveSessionFile ?? defaultResolveSessionFile(env);
   const listClients = o.listClients ?? defaultListClients;
+  const delegateRoot = o.delegateSessionsDir ?? DELEGATE_SESSIONS_DEFAULT();
   const launch: LaunchContext = {
     insideTmux: Boolean(env.TMUX),
     tmuxSocket: env.TMUX?.split(",")[0] || null,
@@ -398,6 +421,7 @@ export function createProjector(o: ProjectorOptions): Projector {
     const sources = new Map<string, SessionSource>();
     const sessionCwds = new Map<string, string>();
     const bindings: SessionBinding[] = [];
+    const legacyKeys = new Map<string, string>();
     const sessionOfAgent = new Map<string, string>();
     const usedPanes = new Set<PaneView>();
     const agents: AgentSummary[] = [];
@@ -421,12 +445,14 @@ export function createProjector(o: ProjectorOptions): Projector {
       if (!paneId) return;
       const server = pane ? serverName(pane.server) : (mu?.paneIdentity ?? "default");
       const sessionId = pane?.pi_session ?? "";
-      const sessionKey = encodeSessionKey([pane?.host_id ?? "local", server, paneId, sessionId]);
+      const hostId = pane?.host_id ?? "local";
       const remote = Boolean((pane && !pane.local) || mu?.host || pane?.runs_on);
       const hs = !remote ? (hsByKey.get(`${server}|${paneId}`) ?? hsByKey.get(paneId)) : undefined;
       const file = !remote
         ? harness === "pi"
-          ? (mu?.sessionFile ?? (sessionId ? resolveFile(sessionId) : undefined))
+          ? (mu?.sessionFile ??
+            (isUuid(hs?.session_id) ? resolveFile(hs.session_id) : undefined) ??
+            (sessionId ? resolveFile(sessionId) : undefined))
           : resolveHarnessSessionFile({
               harness,
               sessionFile: mu?.sessionFile ?? null,
@@ -435,6 +461,16 @@ export function createProjector(o: ProjectorOptions): Projector {
               env,
             })
         : undefined;
+      // Stable identity: `<harness>:<uuid>` for local sessions with a known UUID; the pane
+      // key only for remote / pane_only / unresolved-UUID panes.
+      const uuid =
+        !remote && (UUID_HARNESSES as readonly string[]).includes(harness)
+          ? (uuidFromSessionFile(file) ?? (isUuid(hs?.session_id) ? hs.session_id : undefined))
+          : undefined;
+      const sessionKey = uuid
+        ? uuidSessionKey(harness, uuid)
+        : paneSessionKey(hostId, server, paneId);
+      legacyKeys.set(legacySessionKey([hostId, server, paneId, sessionId]), sessionKey);
       const b: SessionBinding = {
         sessionKey,
         harness,
@@ -645,7 +681,16 @@ export function createProjector(o: ProjectorOptions): Projector {
     const cwds = new Map<string, string>();
     for (const [id, p] of Object.entries(ov?.panes ?? {}))
       if (p.cwd && p.host === null) cwds.set(id, p.cwd);
-    return { snapshot, hash: JSON.stringify(stable), sources, roots, bindings, cwds, sessionCwds };
+    return {
+      snapshot,
+      hash: JSON.stringify(stable),
+      sources,
+      roots,
+      bindings,
+      cwds,
+      sessionCwds,
+      legacyKeys,
+    };
   }
 
   async function tick(): Promise<MuralSnapshot> {
@@ -666,6 +711,102 @@ export function createProjector(o: ProjectorOptions): Projector {
     if (!current) await tick();
     return current as Computed;
   }
+
+  // Closed local sessions and delegate sessions, resolved by UUID on demand (directory
+  // listings only, never on the poll tick). Misses are remembered briefly.
+  const NEG_TTL_MS = 5000;
+  const closedSources = new Map<string, SessionSource>();
+  const closedMisses = new Map<string, number>();
+  function closedSource(key: string): SessionSource | undefined {
+    const hit = closedSources.get(key);
+    if (hit?.sessionFile && existsSync(hit.sessionFile)) return hit;
+    closedSources.delete(key);
+    const p = parseSessionKey(key);
+    if (p.kind !== "uuid") return undefined;
+    const missAt = closedMisses.get(key);
+    if (missAt !== undefined && now() - missAt < NEG_TTL_MS) return undefined;
+    const found =
+      (p.harness === "pi" && o.resolveSessionFile ? o.resolveSessionFile(p.id) : undefined) ??
+      resolveSessionByUuid(p.harness, p.id, { env, delegateSessionsDir: delegateRoot })?.file;
+    if (!found) {
+      closedMisses.set(key, now());
+      return undefined;
+    }
+    closedMisses.delete(key);
+    const delegateTask = delegateTaskOfFile(delegateRoot, found);
+    const src: SessionSource = {
+      sessionKey: key,
+      harness: p.harness,
+      host: "local",
+      placement: { placement: "local", transport: "none", hostKind: "local" },
+      resolution: "route_facts",
+      taskKey: delegateTask ?? null,
+      role: delegateTask ? "delegate" : "standalone",
+      active: false,
+      sessionFile: found,
+    };
+    closedSources.set(key, src);
+    return src;
+  }
+  /** Live pane source, a legacy pane link, or a closed/delegate session by UUID. */
+  function lookup(c: Computed, key: string): SessionSource | undefined {
+    const live = c.sources.get(key) ?? c.sources.get(c.legacyKeys.get(key) ?? "");
+    if (live) return live;
+    return closedSource(key);
+  }
+  /** The fork parent a session's transcript records, with the exact origin entry when derivable. */
+  function forkOf(c: Computed, key: string): GoalFork | undefined {
+    const src = lookup(c, key);
+    if (!src) return undefined;
+    let tree: ConversationTree;
+    try {
+      tree = o.session.readSession(src);
+    } catch {
+      return undefined;
+    }
+    const ff = tree.forkedFrom;
+    if (!ff) return undefined;
+    const parentKey =
+      ff.sessionKey ??
+      (isUuid(ff.sessionRef) ? uuidSessionKey(src.harness, ff.sessionRef) : undefined);
+    if (!parentKey) return undefined;
+    let displayPromptId: string | undefined;
+    if (ff.nodeId) {
+      const ps = lookup(c, parentKey);
+      try {
+        const nodes = ps ? o.session.readSession(ps).nodes : {};
+        let cur = nodes[ff.nodeId];
+        while (cur && cur.role !== "user") cur = cur.parentId ? nodes[cur.parentId] : undefined;
+        if (cur) displayPromptId = cur.id;
+      } catch {
+        // parent unreadable: no display prompt
+      }
+    }
+    return {
+      parentSessionKey: parentKey,
+      childSessionKey: key,
+      ...(ff.nodeId ? { originEntryId: ff.nodeId } : {}),
+      ...(displayPromptId ? { displayPromptId } : {}),
+      receipt: {
+        source: `${src.harness}-jsonl:fork`,
+        precision: ff.nodeId ? "entry" : "entity",
+        durability: "durable",
+      },
+    };
+  }
+  const delegateSessionKeyOf = (taskKey: string): string | undefined => {
+    const [ws, task] = [
+      taskKey.slice(0, taskKey.indexOf("/")),
+      taskKey.slice(taskKey.indexOf("/") + 1),
+    ];
+    try {
+      const f = readdirSync(join(delegateRoot, ws, task)).find((x) => x.endsWith(".jsonl"));
+      const uuid = uuidFromSessionFile(f);
+      return uuid ? uuidSessionKey("pi", uuid) : undefined;
+    } catch {
+      return undefined;
+    }
+  };
 
   // Actions are serialised per agent, and each triggers an immediate tick.
   const chains = new Map<string, Promise<unknown>>();
@@ -690,7 +831,7 @@ export function createProjector(o: ProjectorOptions): Projector {
     message: `${what} unavailable`,
   });
 
-  return {
+  const api: Projector = {
     snapshot: async () => (await ensure()).snapshot,
     tick,
     subscribe(listener) {
@@ -772,16 +913,49 @@ export function createProjector(o: ProjectorOptions): Projector {
     },
 
     async session(key) {
-      const src = (await ensure()).sources.get(key);
+      const src = lookup(await ensure(), key);
       if (!src) return { ok: false, status: 404, message: "unknown session" };
       return { ok: true, data: o.session.readSession(src) };
     },
 
+    async goal(ws, id) {
+      const gr = await api.graph(ws, { closed: true });
+      if (!gr.ok) return gr;
+      const c = await ensure();
+      const ov = (await o.mu.readOverview()).data;
+      const data = buildGoal({
+        graph: gr.data,
+        id,
+        delegates: ov?.delegates ?? [],
+        agents: c.snapshot.agents,
+        linksOf: (key) => {
+          const src = lookup(c, key);
+          return src ? o.session.readLinks?.(src) : undefined;
+        },
+        forkOf: (key) => forkOf(c, key),
+        delegateSessionKey: delegateSessionKeyOf,
+      });
+      return data
+        ? { ok: true, data }
+        : { ok: false, status: 404, message: `no such task: ${ws}/${id}` };
+    },
+
+    async goals(opts) {
+      const c = await ensure();
+      const graphs = [];
+      for (const w of c.snapshot.workstreams) {
+        const g = await o.mu.readWorkstreamGraph(w.name, { closed: true });
+        if (g.data) graphs.push(g.data);
+        else if (g.health.status !== "ok") return unavailable("mu");
+      }
+      return { ok: true, data: rankGoals(graphs).slice(0, Math.max(1, opts?.limit ?? 200)) };
+    },
+
     async liveSession(key, opts) {
       const c = opts?.refresh ? (await tick(), current as Computed) : await ensure();
-      const src = c.sources.get(key);
+      const src = lookup(c, key);
       if (!src) return { ok: false, status: 404, message: "unknown session" };
-      const tool = c.snapshot.agents.find((a) => a.sessionKey === key)?.runningTool;
+      const tool = c.snapshot.agents.find((a) => a.sessionKey === src.sessionKey)?.runningTool;
       return {
         ok: true,
         data: {
@@ -806,8 +980,8 @@ export function createProjector(o: ProjectorOptions): Projector {
       const snap = await ensure();
       const known = snap.sessionCwds.get(key);
       if (known) return known;
-      // Standalone local session: fall back to the cwd recorded in the transcript header.
-      const src = snap.sources.get(key);
+      // Standalone / closed local session: fall back to the cwd recorded in the transcript header.
+      const src = lookup(snap, key);
       if (!src?.sessionFile) return null;
       try {
         const cwd = o.session.readSession(src).cwd;
@@ -822,7 +996,7 @@ export function createProjector(o: ProjectorOptions): Projector {
     },
 
     async blob(key, nodeId, n) {
-      const src = (await ensure()).sources.get(key);
+      const src = lookup(await ensure(), key);
       const file = src?.sessionFile;
       if (!file || !Number.isInteger(n) || n < 0)
         return { ok: false, status: 404, message: "no blob" };
@@ -907,7 +1081,7 @@ export function createProjector(o: ProjectorOptions): Projector {
       if (!needle) return { query: q, scope, results };
       const c = await ensure();
       if (scope === "session" && target) {
-        const src = c.sources.get(target);
+        const src = lookup(c, target);
         if (src) {
           for (const n of Object.values(o.session.readSession(src).nodes)) {
             if (!has(n.text)) continue;
@@ -993,4 +1167,5 @@ export function createProjector(o: ProjectorOptions): Projector {
       o.murmur.close();
     },
   };
+  return api;
 }

@@ -1,6 +1,7 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { DELEGATE_SESSIONS_DEFAULT, findDelegateSessionFile } from "./identity.js";
 
 export interface ResolveInput {
   harness: string;
@@ -120,4 +121,28 @@ export function resolveHarnessSessionFile(input: ResolveInput): string | undefin
     default:
       return undefined;
   }
+}
+
+export interface ResolvedByUuid {
+  file: string;
+  /** `ws/task` when the file is a mu delegate session. */
+  delegateTask?: string;
+}
+
+/**
+ * Locates a closed or delegate session transcript by `<harness>:<uuid>`. Directory
+ * listings only; callers cache and call it on demand, never per poll tick.
+ */
+export function resolveSessionByUuid(
+  harness: string,
+  uuid: string,
+  opts: { env?: NodeJS.ProcessEnv; delegateSessionsDir?: string } = {},
+): ResolvedByUuid | undefined {
+  const env = opts.env ?? process.env;
+  const file = resolveHarnessSessionFile({ harness, sessionId: uuid, env });
+  if (file) return { file };
+  if (harness !== "pi") return undefined;
+  const root = opts.delegateSessionsDir ?? DELEGATE_SESSIONS_DEFAULT();
+  const hit = findDelegateSessionFile(root, uuid);
+  return hit ? { file: hit.file, delegateTask: `${hit.workstream}/${hit.task}` } : undefined;
 }

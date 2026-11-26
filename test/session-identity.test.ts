@@ -1,0 +1,294 @@
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+import {
+  findDelegateSessionFile,
+  legacySessionKey,
+  paneSessionKey,
+  parseSessionKey,
+  uuidFromSessionFile,
+  uuidSessionKey,
+} from "../src/server/adapters/session/identity.js";
+import {
+  extractCallLinks,
+  forkOriginEntryId,
+  PiJsonlReader,
+} from "../src/server/adapters/session/pi-jsonl.js";
+import { createProjector } from "../src/server/projector.js";
+import { fakes, muOverview, pane } from "./fakes.js";
+
+const U1 = "01a216a7-30ad-71c7-a551-ffc2af6e74de";
+const U2 = "01a216a7-30ad-71c7-a551-ffc2af6e74df";
+const CALL = `pi:${U1}:2524ed-1`;
+
+const jl = (rows: unknown[]) => `${rows.map((r) => JSON.stringify(r)).join("\n")}\n`;
+const msg = (id: string, parentId: string | null, message: unknown) => ({
+  type: "message",
+  id,
+  parentId,
+  timestamp: "2026-01-01T00:00:00.000Z",
+  message,
+});
+
+describe("session keys", () => {
+  it("round-trips uuid, pane and legacy keys", () => {
+    expect(parseSessionKey(uuidSessionKey("pi", U1.toUpperCase()))).toEqual({
+      kind: "uuid",
+      harness: "pi",
+      id: U1,
+    });
+    const k = paneSessionKey("h1", "socket:/tmp/x:y", "%12");
+    expect(parseSessionKey(k)).toEqual({
+      kind: "pane",
+      hostId: "h1",
+      server: "socket:/tmp/x:y",
+      paneId: "%12",
+    });
+    expect(parseSessionKey(legacySessionKey(["local", "default", "%1", "Title"]))).toMatchObject({
+      kind: "legacy",
+    });
+    expect(parseSessionKey("nonsense").kind).toBe("unknown");
+  });
+
+  it("reads the uuid out of each harness's file name", () => {
+    expect(uuidFromSessionFile(`/x/2026-11-26T06-59-45-454Z_${U1}.jsonl`)).toBe(U1);
+    expect(uuidFromSessionFile(`/x/${U1}.jsonl`)).toBe(U1);
+    expect(uuidFromSessionFile(`/x/rollout-2026-11-26T06-59-45-${U1}.jsonl`)).toBe(U1);
+    expect(uuidFromSessionFile("/x/notes.jsonl")).toBeUndefined();
+  });
+});
+
+describe("extractCallLinks", () => {
+  const call = (id: string) => ({
+    type: "toolCall",
+    id,
+    name: "mu_delegate",
+    arguments: {
+      label: "rev",
+      workstream: "scratch",
+      wave: "review",
+      record: { workstream: "w", task: "t1" },
+    },
+  });
+  const result = (toolCallId: string, callId: string) => ({
+    role: "toolResult",
+    toolCallId,
+    toolName: "mu_delegate",
+    content: [{ type: "text", text: "Delegated" }],
+    details: { call_id: callId, task: "scratch/delegate_rev_1" },
+  });
+
+  it("links call_id to the caller turn and to the settle entry that shows it", () => {
+    const links = extractCallLinks([
+      { type: "session", id: U1 },
+      msg("u1", null, { role: "user", content: "go" }),
+      msg("a1", "u1", { role: "assistant", content: [call("tc1")] }),
+      msg("r1", "a1", result("tc1", CALL)),
+      {
+        type: "custom_message",
+        customType: "mu-delegate",
+        id: "s1",
+        parentId: "r1",
+        content: `1 delegate answer is recorded:\n- scratch/delegate-rev (done, REFUTED, recorded on w/t1; call ${CALL}): mu task notes x.`,
+        details: { wake: 1, calls: [CALL] },
+      },
+    ]);
+    expect(links.calls).toEqual([
+      expect.objectContaining({
+        callId: CALL,
+        callerTurnId: "a1",
+        workstream: "scratch",
+        wave: "review",
+        record: { workstream: "w", task: "t1" },
+        delegateTask: "scratch/delegate_rev_1",
+        returnEntryId: "s1",
+        returnTurnId: "a1",
+        returnKind: "delegate_settle",
+        verdict: "REFUTED",
+      }),
+    ]);
+  });
+
+  it("does not count 'Interrupted ... dropped' notices as a return", () => {
+    const [l] = extractCallLinks([
+      msg("a1", null, { role: "assistant", content: [call("tc1")] }),
+      msg("r1", "a1", result("tc1", CALL)),
+      {
+        type: "custom_message",
+        customType: "mu-delegate",
+        id: "s1",
+        parentId: "r1",
+        content: `Interrupted: 1 delegate answer recorded but not shown\n- x (done; call ${CALL})`,
+        details: { dropped: [CALL] },
+      },
+    ]).calls;
+    expect(l?.callerTurnId).toBe("a1");
+    expect(l?.returnEntryId).toBeUndefined();
+  });
+
+  it("recovers a return from a branch_summary naming the call id", () => {
+    const [l] = extractCallLinks([
+      msg("u1", null, { role: "user", content: "go" }),
+      {
+        type: "branch_summary",
+        id: "b1",
+        parentId: "u1",
+        fromId: "u1",
+        summary: `explored; delegate ${CALL} was CONFIRMED`,
+      },
+    ]).calls;
+    expect(l).toMatchObject({
+      callId: CALL,
+      returnEntryId: "b1",
+      returnTurnId: "b1",
+      returnKind: "branch_summary",
+      verdict: "CONFIRMED",
+    });
+    expect(l?.callerTurnId).toBeUndefined();
+  });
+});
+
+describe("pi fork origin", () => {
+  it("is the last entry id the child shares with the parent file", () => {
+    const dir = mkdtempSync(join(tmpdir(), "fork-"));
+    const parentFile = join(dir, `2026-01-01T00-00-00-000Z_${U1}.jsonl`);
+    const childFile = join(dir, `2026-01-02T00-00-00-000Z_${U2}.jsonl`);
+    const shared = [
+      msg("u1", null, { role: "user", content: "a" }),
+      msg("a1", "u1", { role: "assistant", content: [{ type: "text", text: "b" }] }),
+    ];
+    writeFileSync(
+      parentFile,
+      jl([
+        { type: "session", id: U1 },
+        ...shared,
+        msg("a2", "a1", { role: "assistant", content: "later" }),
+      ]),
+    );
+    writeFileSync(
+      childFile,
+      jl([
+        { type: "session", id: U2, parentSession: parentFile },
+        ...shared,
+        msg("u9", "a1", { role: "user", content: "new angle" }),
+      ]),
+    );
+    const entries = jl([
+      { type: "session", id: U2 },
+      ...shared,
+      msg("u9", "a1", { role: "user", content: "x" }),
+    ])
+      .trim()
+      .split("\n")
+      .map((l) => JSON.parse(l));
+    expect(forkOriginEntryId(entries, parentFile)).toBe("a1");
+    expect(forkOriginEntryId(entries, join(dir, "gone.jsonl"))).toBeUndefined();
+
+    const tree = new PiJsonlReader().read(
+      { sessionKey: "k", harness: "pi", host: "local", resolution: "ctl" } as never,
+      childFile,
+    );
+    expect(tree.forkedFrom).toEqual({
+      sessionRef: parentFile,
+      sessionKey: `pi:${U1}`,
+      nodeId: "a1",
+    });
+  });
+});
+
+describe("projector identity", () => {
+  const mkP = (f: ReturnType<typeof fakes>, extra: Record<string, unknown> = {}) =>
+    createProjector({
+      mu: f.mu,
+      murmur: f.murmur,
+      session: f.session,
+      actions: f.actions,
+      now: () => 5_000,
+      env: { PI_CODING_AGENT_DIR: join(tmpdir(), "no-such-pi-dir") },
+      listClients: async () => [],
+      ...extra,
+    });
+
+  const agent = {
+    id: "mu:w/worker-1",
+    name: "worker-1",
+    source: "mu" as const,
+    harness: "pi",
+    state: "working",
+    workstream: "w",
+    taskKey: "w/a",
+    target: { kind: "mu" as const, workstream: "w", agent: "worker-1", harness: "pi" },
+    updatedAt: "2026-01-01T00:00:00.000Z",
+  };
+
+  it("keys a local pi session by uuid, unchanged by rename; old pane links still resolve", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "id-"));
+    const file = join(dir, `2026-01-01T00-00-00-000Z_${U1}.jsonl`);
+    writeFileSync(file, jl([{ type: "session", id: U1 }]));
+    const ov = muOverview({
+      agents: [agent],
+      panes: { "mu:w/worker-1": { paneId: "%7", host: null, cwd: null, sessionFile: file } },
+    });
+    const keyFor = async (title: string) => {
+      const f = fakes({
+        ov,
+        panes: [pane({ pane: "%7", agent_name: "worker-1", workstream: "w", pi_session: title })],
+      });
+      const p = mkP(f);
+      const snap = await p.snapshot();
+      return { key: snap.agents[0]?.sessionKey as string, p };
+    };
+    const a = await keyFor("Brainstorm");
+    const b = await keyFor("Renamed");
+    expect(a.key).toBe(`pi:${U1}`);
+    expect(b.key).toBe(a.key);
+    const legacy = legacySessionKey(["h1", "default", "%7", "Brainstorm"]);
+    expect(await a.p.session(legacy)).toMatchObject({ ok: true });
+  });
+
+  it("resolves closed local and delegate sessions by uuid on demand", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "closed-"));
+    const piDir = join(dir, "pi");
+    mkdirSync(join(piDir, "sessions", "--x--"), { recursive: true });
+    writeFileSync(join(piDir, "sessions", "--x--", `2026-01-01T00-00-00-000Z_${U1}.jsonl`), "");
+    const droot = join(dir, "delegate-sessions");
+    mkdirSync(join(droot, "scratch", "delegate_x_1"), { recursive: true });
+    writeFileSync(
+      join(droot, "scratch", "delegate_x_1", `2026-01-01T00-00-00-000Z_${U2}.jsonl`),
+      "",
+    );
+    expect(findDelegateSessionFile(droot, U2)?.task).toBe("delegate_x_1");
+
+    const seen: string[] = [];
+    const f = fakes();
+    f.session.readSession = (src) => {
+      seen.push(`${src.sessionKey}|${src.role}|${src.taskKey}`);
+      return {
+        sessionKey: src.sessionKey,
+        harness: "pi",
+        capability: "tree",
+        resolution: src.resolution,
+        rootIds: [],
+        activeLeafId: null,
+        nodes: {},
+        branchPoints: [],
+      };
+    };
+    const p = mkP(f, { env: { PI_CODING_AGENT_DIR: piDir }, delegateSessionsDir: droot });
+    expect(await p.session(`pi:${U1}`)).toMatchObject({ ok: true });
+    expect(await p.session(`pi:${U2}`)).toMatchObject({ ok: true });
+    expect(seen).toEqual([`pi:${U1}|standalone|null`, `pi:${U2}|delegate|scratch/delegate_x_1`]);
+    expect(await p.session("pi:01a216a7-30ad-71c7-a551-000000000000")).toMatchObject({
+      ok: false,
+      status: 404,
+    });
+  });
+
+  it("uses pane: keys only when there is no uuid (pane_only / remote)", async () => {
+    const f = fakes({ panes: [pane({ pane: "%3", harness: "cursor" })] });
+    const snap = await mkP(f).snapshot();
+    expect(snap.agents[0]?.sessionKey).toBe("pane:h1:default:%3");
+    expect(await mkP(f).session("pane:h1:default:%3")).toMatchObject({ ok: true });
+  });
+});
