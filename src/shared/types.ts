@@ -94,6 +94,7 @@ export interface NextItem {
 
 export interface AgentSummary {
   id: string;
+  sessionKey?: string;
   name: string;
   source: "murmur" | "mu" | "both";
   harness: string;
