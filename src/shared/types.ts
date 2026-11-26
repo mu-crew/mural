@@ -107,6 +107,19 @@ export interface RunningTool {
   elapsedMs?: number;
 }
 
+export interface AgentTelemetry {
+  cwd?: string;
+  model?: string;
+  provider?: string;
+  effort?: string;
+  contextPct?: number;
+  contextTokens?: number;
+  contextWindow?: number;
+  cacheRead?: number;
+  cacheWrite?: number;
+  costTotal?: number;
+}
+
 export interface AgentSummary {
   id: string;
   sessionKey?: string;
@@ -121,6 +134,7 @@ export interface AgentSummary {
   placement?: AgentPlacement;
   target?: ActionTarget;
   runningTool?: RunningTool;
+  telemetry?: AgentTelemetry;
   updatedAt: string;
 }
 
