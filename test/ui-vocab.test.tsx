@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { BreadcrumbBar, DagContextStrip } from "../src/client/components/Breadcrumb";
 import { ActorBadge, CheckChip, classifyActor, harnessMark } from "../src/client/components/Vocab";
 import { AgentsView } from "../src/client/views/AgentsView";
+import { edgeStyle } from "../src/client/views/GraphView";
 import { NextView, nextShape } from "../src/client/views/NextView";
 import type { AgentSummary, NextItem } from "../src/shared/types";
 
@@ -99,5 +100,25 @@ describe("vocab", () => {
     const html = renderToStaticMarkup(<AgentsView agents={[a]} onOpen={() => {}} keysEnabled />);
     expect(html).toContain("◖");
     expect(html).toContain("◈");
+  });
+});
+
+describe("recorded vs inferred styling", () => {
+  it("draws judges and spawned edges solid", () => {
+    expect(edgeStyle("judges")).toEqual({ stroke: "#a78bfa" });
+    for (const k of ["judges", "spawned", "blocks"] as const)
+      expect(edgeStyle(k)).not.toHaveProperty("strokeDasharray");
+  });
+  it("renders a working agent sky-blue with the live dot", () => {
+    const a = {
+      id: "w",
+      name: "w1",
+      harness: "pi",
+      state: "working",
+      source: "mu",
+    } as AgentSummary;
+    const html = renderToStaticMarkup(<AgentsView agents={[a]} onOpen={() => {}} keysEnabled />);
+    expect(html).toContain("text-sky-300");
+    expect(html).toContain("data-live");
   });
 });

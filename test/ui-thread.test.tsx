@@ -26,7 +26,15 @@ import {
 } from "../src/client/lib/dag-context";
 import { collapseContext, parseUnified, segments, toSplit, wordDiff } from "../src/client/lib/diff";
 import { highlight } from "../src/client/lib/highlight";
-import { assetSrc, escapeOverlay, imageSrc, pathTo, turnMatches } from "../src/client/lib/thread";
+import {
+  assetSrc,
+  escapeOverlay,
+  focusSearchOnSlash,
+  imageSrc,
+  leafForTurn,
+  pathTo,
+  turnMatches,
+} from "../src/client/lib/thread";
 import {
   bucketOf,
   buildOutline,
@@ -934,5 +942,38 @@ describe("Worktree diff", () => {
     expect(html).toContain("+10 −2");
     expect(renderToStaticMarkup(<Composer diffPill={{ ...pill, files: 0 }} />)).not.toContain("±");
     expect(renderToStaticMarkup(<Composer />)).not.toContain("±");
+  });
+});
+
+describe("turn on another /tree branch", () => {
+  const n = (id: string, parentId: string | null) => ({ ...user(id, 0), parentId });
+  const t: ConversationTree = {
+    sessionKey: "pi:b",
+    harness: "pi",
+    capability: "tree",
+    resolution: "ctl",
+    rootIds: ["r"],
+    activeLeafId: "x2",
+    branchPoints: [],
+    nodes: {
+      r: n("r", null),
+      x1: n("x1", "r"),
+      x2: n("x2", "x1"),
+      y1: n("y1", "r"),
+      y2: n("y2", "y1"),
+    },
+  };
+  it("picks a leaf containing the turn, or null when already visible/unknown", () => {
+    expect(leafForTurn(t, "y1", "x2")).toBe("y2");
+    expect(leafForTurn(t, "x1", "x2")).toBeNull();
+    expect(leafForTurn(t, "nope", "x2")).toBeNull();
+  });
+  it("`/` focuses search and stops propagation", () => {
+    const calls: string[] = [];
+    focusSearchOnSlash(
+      { preventDefault: () => calls.push("prevent"), stopPropagation: () => calls.push("stop") },
+      { focus: () => calls.push("focus") },
+    );
+    expect(calls).toEqual(["prevent", "stop", "focus"]);
   });
 });

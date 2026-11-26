@@ -67,6 +67,7 @@ const CHECK_OF: Record<RosterBucket, CheckVerdict | null> = {
   refused: "refused",
   failed: "refused",
   pending: "pending",
+  unverified: null,
   confirmed: "confirmed",
   pruned: null,
 };
@@ -145,6 +146,10 @@ export function GoalBody({
 }: GoalViewProps & { data: GoalData }) {
   const goalKey = data.goalKey;
   const [brushed, setBrushed] = useState<string>(selected ?? goalKey);
+  // History (Alt+[ / Alt+]) can change `selected` while mounted: follow it.
+  useEffect(() => {
+    if (selected) setBrushed(selected);
+  }, [selected]);
   const [peek, setPeek] = useState<Peek | null>(null);
   const [expanded, setExpanded] = useState(false);
   const [bundle, setBundle] = useState<{ name: string; members: Set<string> } | null>(null);
@@ -285,7 +290,7 @@ export function GoalBody({
             data-bucket-label
             className="rounded border border-zinc-700 px-1 text-[10px] text-zinc-500"
           >
-            pruned
+            {BUCKET_LABEL[r.bucket].toLowerCase()}
           </span>
         )}
         <span className="font-mono text-zinc-300">{r.target}</span>

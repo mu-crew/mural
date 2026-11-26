@@ -7,6 +7,7 @@ import { isTypingTarget } from "../lib/nav";
 
 const STATE_TONE: Record<string, string> = {
   busy: "border-sky-500/60 bg-sky-500/15 text-sky-300",
+  working: "border-sky-500/60 bg-sky-500/15 text-sky-300",
   running: "border-sky-500/60 bg-sky-500/15 text-sky-300",
   blocked: "border-orange-500/60 bg-orange-500/15 text-orange-300",
   needs_input: "border-orange-500/60 bg-orange-500/15 text-orange-300",

@@ -56,6 +56,15 @@ export function overlayRunningTools(graph: WorkGraph, agents: AgentSummary[]): W
 }
 
 /** Pure projection of a graph + selection + search into React Flow nodes/edges. */
+/** Recorded edges are solid; dashed is reserved for inferred relations. */
+export function edgeStyle(k: WorkGraph["edges"][number]["kind"]): { stroke: string } {
+  return k === "judges"
+    ? { stroke: "#a78bfa" }
+    : k === "spawned"
+      ? { stroke: "#52525b" }
+      : { stroke: "#71717a" };
+}
+
 export function buildFlow(
   graph: WorkGraph,
   query: string,
@@ -78,17 +87,11 @@ export function buildFlow(
       onBranch,
     } satisfies WorkNodeData,
   }));
-  const style = (k: WorkGraph["edges"][number]["kind"]) =>
-    k === "judges"
-      ? { stroke: "#a78bfa", strokeDasharray: "4 3" }
-      : k === "spawned"
-        ? { stroke: "#52525b", strokeDasharray: "2 3" }
-        : { stroke: "#71717a" };
   const toEdge = (e: WorkGraph["edges"][number]): Edge => ({
     id: `${e.kind}:${e.from}>${e.to}`,
     source: e.from,
     target: e.to,
-    style: style(e.kind),
+    style: edgeStyle(e.kind),
     animated: false,
   });
   const edges = layout.layoutEdges.map(toEdge);
