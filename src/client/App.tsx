@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type {
   ActionTarget,
   AgentSummary,
@@ -11,6 +11,18 @@ import { ShortcutHelp } from "./components/ShortcutHelp";
 import { TopBar, type View } from "./components/TopBar";
 import { useMuralSnapshot } from "./hooks/useMuralSnapshot";
 import { postAction } from "./lib/api";
+import {
+  canBack,
+  canForward,
+  createHistory,
+  formatRoute,
+  graphState,
+  historyKey,
+  type NavHistory,
+  parseRoute,
+  pushEntry,
+  type Route,
+} from "./lib/history";
 import { isTypingTarget } from "./lib/nav";
 import { AgentsView } from "./views/AgentsView";
 import { GraphView } from "./views/GraphView";
@@ -102,11 +114,60 @@ function splitTaskKey(taskKey?: string): { workstream: string; id: string } | nu
   return { workstream: taskKey.slice(0, idx), id: taskKey.slice(idx + 1) };
 }
 
+/** Route -> App state. Thread bindings are enriched by the caller when the agent is known. */
+export function routeToState(r: Route): {
+  view: View;
+  workstream?: string;
+  detail: DetailTarget | null;
+} {
+  switch (r.kind) {
+    case "agents":
+      return { view: "agents", detail: null };
+    case "graph":
+      return { view: "graph", ...(r.workstream ? { workstream: r.workstream } : {}), detail: null };
+    case "thread":
+      return { view: "agents", detail: { kind: "thread", sessionKey: r.sessionKey } };
+    case "task":
+      return { view: "graph", detail: { kind: "task", workstream: r.workstream, id: r.id } };
+    default:
+      return { view: "next", detail: null };
+  }
+}
+
+export function stateToRoute(
+  view: View,
+  workstream: string | undefined,
+  detail: DetailTarget | null,
+): Route {
+  if (detail?.kind === "thread") return { kind: "thread", sessionKey: detail.sessionKey };
+  if (detail?.kind === "task")
+    return { kind: "task", workstream: detail.workstream, id: detail.id };
+  if (view === "graph") return workstream ? { kind: "graph", workstream } : { kind: "graph" };
+  return { kind: view };
+}
+
 export function App() {
   const { snapshot, reconnecting } = useMuralSnapshot();
-  const [view, setView] = useState<View>("next");
-  const [activeWorkstream, setActiveWorkstream] = useState<string | undefined>(undefined);
-  const [detail, setDetail] = useState<DetailTarget | null>(null);
+  const initial = useMemo(() => routeToState(parseRoute(window.location.hash)), []);
+  const [view, setView] = useState<View>(initial.view);
+  const [activeWorkstream, setActiveWorkstream] = useState<string | undefined>(initial.workstream);
+  const [detail, setDetail] = useState<DetailTarget | null>(initial.detail);
+  const route = formatRoute(stateToRoute(view, activeWorkstream, detail));
+  const nav = useRef<NavHistory>(createHistory(route));
+  const [, bump] = useState(0);
+
+  // State -> history: record every route change (skipped when it came from popstate).
+  useEffect(() => {
+    const h = nav.current;
+    if (h.entries[h.index]?.route === route) return;
+    nav.current = pushEntry(h, route);
+    window.history.pushState({ muralIdx: nav.current.index }, "", `#${route}`);
+    bump((n) => n + 1);
+  }, [route]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: mount only
+  useEffect(() => {
+    window.history.replaceState({ muralIdx: 0 }, "", `#${route}`);
+  }, []);
   const [palette, setPalette] = useState(false);
   const [help, setHelp] = useState(false);
 
@@ -153,6 +214,44 @@ export function App() {
     [findAgent],
   );
 
+  // Browser Back/Forward (also what Alt+[ / Alt+] trigger): restore state from the hash.
+  useEffect(() => {
+    const onPop = (e: PopStateEvent) => {
+      const r = formatRoute(parseRoute(window.location.hash));
+      const idx = (e.state as { muralIdx?: number } | null)?.muralIdx;
+      let h = nav.current;
+      if (typeof idx === "number" && h.entries[idx]?.route === r) h = { ...h, index: idx };
+      else h = pushEntry(h, r);
+      nav.current = h;
+      const st = routeToState(parseRoute(window.location.hash));
+      setView(st.view);
+      if (st.workstream) setActiveWorkstream(st.workstream);
+      if (st.detail?.kind === "thread") openSession(st.detail.sessionKey);
+      else setDetail(st.detail);
+      bump((n) => n + 1);
+    };
+    window.addEventListener("popstate", onPop);
+    return () => window.removeEventListener("popstate", onPop);
+  }, [openSession]);
+
+  const goBack = useCallback(() => {
+    if (canBack(nav.current)) window.history.back();
+  }, []);
+  const goForward = useCallback(() => {
+    if (canForward(nav.current)) window.history.forward();
+  }, []);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const k = historyKey(e);
+      if (!k) return;
+      e.preventDefault();
+      if (k === "back") goBack();
+      else goForward();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [goBack, goForward]);
+
   const openTask = useCallback((taskKey: string) => {
     const parsed = splitTaskKey(taskKey);
     if (!parsed) return;
@@ -191,6 +290,7 @@ export function App() {
   const onOpenNode = useCallback(
     (node: WorkNode) => {
       const parsed = splitTaskKey(node.key);
+      if (parsed) graphState.setSelected(parsed.workstream, node.key);
       const activeBinding = node.sessionBindings.find((b) => b.active) ?? node.sessionBindings[0];
       if (activeBinding) {
         const agent = findAgent(activeBinding.sessionKey);
@@ -240,11 +340,19 @@ export function App() {
     setView(nextView);
   }, []);
 
-  const onOpenGraph = useCallback((ws: string) => {
-    setActiveWorkstream(ws);
-    setDetail(null);
-    setView("graph");
-  }, []);
+  const onOpenGraph = useCallback(
+    (ws: string) => {
+      // Returning from a thread/task: highlight the node we came from.
+      if (detail?.kind === "thread" && detail.workstream === ws && detail.current)
+        graphState.setSelected(ws, `${ws}/${detail.current}`);
+      else if (detail?.kind === "task" && detail.workstream === ws)
+        graphState.setSelected(ws, `${ws}/${detail.id}`);
+      setActiveWorkstream(ws);
+      setDetail(null);
+      setView("graph");
+    },
+    [detail],
+  );
 
   const items = useMemo<PaletteItem[]>(
     () => [
@@ -289,6 +397,10 @@ export function App() {
         health={snapshot?.health}
         reconnecting={reconnecting}
         onPalette={() => setPalette(true)}
+        canBack={canBack(nav.current)}
+        canForward={canForward(nav.current)}
+        onBack={goBack}
+        onForward={goForward}
       />
       <main
         className={`flex-1 min-h-0 ${detail?.kind === "thread" || view === "graph" ? "overflow-hidden" : "overflow-y-auto overflow-x-hidden"}`}
@@ -312,7 +424,7 @@ export function App() {
             onOpenTask={openTask}
             onOpenGraph={onOpenGraph}
             onOpenSession={openSession}
-            onBack={() => setDetail(null)}
+            onBack={() => (canBack(nav.current) ? goBack() : setDetail(null))}
           />
         ) : detail?.kind === "task" ? (
           <TaskDetailView

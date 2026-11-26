@@ -20,6 +20,10 @@ interface Props {
   health?: { mu: AdapterHealth; murmur: AdapterHealth } | undefined;
   reconnecting: boolean;
   onPalette: () => void;
+  canBack?: boolean;
+  canForward?: boolean;
+  onBack?: () => void;
+  onForward?: () => void;
 }
 
 export function TopBar({
@@ -31,7 +35,23 @@ export function TopBar({
   health,
   reconnecting,
   onPalette,
+  canBack = false,
+  canForward = false,
+  onBack,
+  onForward,
 }: Props) {
+  const arrow = (label: string, glyph: string, title: string, on: boolean, fn?: () => void) => (
+    <button
+      type="button"
+      aria-label={label}
+      title={title}
+      disabled={!on}
+      onClick={fn}
+      className="rounded px-1.5 py-0.5 text-sm text-zinc-300 enabled:hover:bg-zinc-800 disabled:text-zinc-700"
+    >
+      {glyph}
+    </button>
+  );
   const tab = (v: View, label: string, n: number) => (
     <button
       type="button"
@@ -47,6 +67,10 @@ export function TopBar({
     : "no snapshot yet";
   return (
     <header className="flex items-center gap-2 border-b border-zinc-800 bg-[#0e0f12]/90 px-3 py-1">
+      <div className="flex">
+        {arrow("Back", "←", "Back (Alt+[)", canBack, onBack)}
+        {arrow("Forward", "→", "Forward (Alt+])", canForward, onForward)}
+      </div>
       <nav className="flex gap-1">
         {tab("next", "Next", nextCount)}
         {tab("agents", "Agents", agentsCount)}

@@ -11,6 +11,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { WorkGraph, WorkNode, WorkstreamSummary } from "../../shared/types";
 import { WorkNodeCard, type WorkNodeData } from "../components/WorkNodeCard";
 import { cardCenter, layoutGraph, searchNodes } from "../lib/graph-layout";
+import { graphState } from "../lib/history";
 import { isTypingTarget } from "../lib/nav";
 
 export interface GraphViewProps {
@@ -111,11 +112,28 @@ function Canvas(props: GraphViewProps) {
   const [showClosed, setShowClosed] = useState(false);
   const [graph, setGraph] = useState<WorkGraph | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [selected, setSelected] = useState<string | null>(null);
+  const [selected, setSelectedState] = useState<string | null>(() => graphState.getSelected(ws));
+  const setSelected = (key: string | null) => {
+    graphState.setSelected(ws, key);
+    setSelectedState(key);
+  };
+  // Restore per-workstream selection + viewport when switching workstreams.
+  const firstWs = useRef(true);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: only react to ws changes
+  useEffect(() => {
+    if (firstWs.current) {
+      firstWs.current = false;
+      return;
+    }
+    setSelectedState(graphState.getSelected(ws));
+    const v = graphState.getViewport(ws);
+    if (v) setViewport(v);
+  }, [ws]);
   const [searching, setSearching] = useState(false);
   const [query, setQuery] = useState("");
   const [cursor, setCursor] = useState(0);
   const { setCenter, getViewport, setViewport, fitView, zoomIn, zoomOut, zoomTo } = useReactFlow();
+  const initialViewport = useRef(graphState.getViewport(ws)).current;
   const savedViewport = useRef<ReturnType<typeof getViewport> | null>(null);
   const searchInput = useRef<HTMLInputElement>(null);
   const latestSeq = workstreams.find((w) => w.name === ws)?.latestSeq;
@@ -306,7 +324,9 @@ function Canvas(props: GraphViewProps) {
           onNodeDoubleClick={onNodeDoubleClick}
           nodesDraggable={false}
           nodesConnectable={false}
-          fitView
+          {...(initialViewport ? { defaultViewport: initialViewport } : {})}
+          fitView={!initialViewport}
+          onMoveEnd={(_e, v) => ws && graphState.setViewport(ws, v)}
           minZoom={0.1}
           colorMode="dark"
           proOptions={{ hideAttribution: true }}
