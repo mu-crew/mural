@@ -1,7 +1,6 @@
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it } from "vitest";
 import {
   createProjector,
   jumpTargetOf,
@@ -11,6 +10,9 @@ import {
 } from "../src/server/projector.js";
 import type { NextItem } from "../src/shared/types.js";
 import { fakes, muOverview, pane } from "./fakes.js";
+import { cleanupTmp, mkTmp } from "./tmp.js";
+
+afterAll(cleanupTmp);
 
 const muAgent = (name: string, o: Record<string, unknown> = {}) => ({
   id: `mu:w/${name}`,
@@ -43,7 +45,7 @@ const mk = (f: ReturnType<typeof fakes>) => createProjector(mkOpts(f));
 
 describe("projector merge", () => {
   it("dedupes a mu agent and its murmur pane by (host, pane) into one 'both' agent", async () => {
-    const p = pane({ pane: "%7", agent_name: "worker-1", workstream: "w", pi_session: "s1" });
+    const p = pane({ pane: "%7", agent_name: "worker-1", workstream: "w", pane_title: "s1" });
     const f = fakes({
       ov: muOverview({
         agents: [muAgent("worker-1")],
@@ -56,8 +58,15 @@ describe("projector merge", () => {
     expect(snap.agents[0]).toMatchObject({
       source: "both",
       workstream: "w",
-      jumpTarget: jumpTargetOf(p as never),
+      jumpTarget: jumpTargetOf(p),
     });
+  });
+
+  it("names a murmur-only agent from the murmur 3.0 pane_title", async () => {
+    const f = fakes({ panes: [pane({ pane: "%9", pane_title: "Brainstorm", harness: "pi" })] });
+    const snap = await mk(f).tick();
+    expect(snap.agents).toHaveLength(1);
+    expect(snap.agents[0]).toMatchObject({ source: "murmur", name: "Brainstorm" });
   });
 
   it("does not merge same pane id on another host or with a different agent", () => {
@@ -195,7 +204,10 @@ describe("projector lifecycle + actions", () => {
     const f = fakes({ panes: [] });
     let reads = 0;
     const orig = f.mu.readOverview;
-    f.mu.readOverview = async () => (reads++, orig());
+    f.mu.readOverview = async () => {
+      reads++;
+      return orig();
+    };
     const p = createProjector({
       mu: f.mu,
       murmur: f.murmur,
@@ -272,7 +284,7 @@ describe("projector lifecycle + actions", () => {
   });
 
   it("standalone local session takes sessionCwd from the transcript header cwd", async () => {
-    const f = fakes({ panes: [pane({ pane: "%2", pi_session: "sid", harness: "pi" })] });
+    const f = fakes({ panes: [pane({ pane: "%2", pane_title: "sid", harness: "pi" })] });
     const base = f.session.readSession;
     f.session.readSession = (src) => ({ ...base(src), cwd: "/work/standalone" });
     const p = createProjector({ ...mkOpts(f), resolveSessionFile: () => "/x.jsonl" });
@@ -303,7 +315,7 @@ describe("projector lifecycle + actions", () => {
 
 describe("projector 7577 resolution + remote isolation", () => {
   const codexHome = () => {
-    const home = mkdtempSync(join(tmpdir(), "mural-cx-"));
+    const home = mkTmp("mural-cx-");
     const d = join(home, "sessions/2026/01/02");
     mkdirSync(d, { recursive: true });
     for (const sid of ["sid-a", "sid-b"])
@@ -363,7 +375,7 @@ describe("projector blob()", () => {
   const T = "2026-01-01T00:00:00Z";
   const jl = (...o: unknown[]) => `${o.map((x) => JSON.stringify(x)).join("\n")}\n`;
   async function blobOf(harness: string, content: string, nodeId: string, n = 0) {
-    const file = join(mkdtempSync(join(tmpdir(), "mural-blob-")), "s.jsonl");
+    const file = join(mkTmp("mural-blob-"), "s.jsonl");
     writeFileSync(file, content);
     const f = fakes({
       ov: muOverview({
@@ -439,7 +451,7 @@ describe("projector blob()", () => {
 
 describe("projector resolution provenance", () => {
   it("labels a cwd hit as cwd, a resume hit as resume_command", async () => {
-    const home = mkdtempSync(join(tmpdir(), "mural-prov-"));
+    const home = mkTmp("mural-prov-");
     const d = join(home, "sessions/2026/01/02");
     mkdirSync(d, { recursive: true });
     writeFileSync(

@@ -1,22 +1,28 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type RunningServer, startServer } from "../src/server/http.js";
 import { createProjector } from "../src/server/projector.js";
 import { readWorktreeDiff } from "../src/server/worktree-diff.js";
 import { fakes, muOverview } from "./fakes.js";
+import { cleanupTmp, mkTmp } from "./tmp.js";
 
+afterAll(cleanupTmp);
+
+// Isolated from the developer's git config (gpg signing, hooks, templates).
+const GIT_ENV = { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" };
 const g = (cwd: string, ...a: string[]) =>
-  execFileSync("git", ["-C", cwd, "-c", "user.name=t", "-c", "user.email=t@t", ...a], {
-    stdio: "pipe",
-  });
+  execFileSync(
+    "git",
+    ["-C", cwd, "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", ...a],
+    { stdio: "pipe", env: GIT_ENV },
+  );
 
 let main: string;
 let wt: string;
 beforeAll(() => {
-  const root = mkdtempSync(join(tmpdir(), "mural-wt-"));
+  const root = mkTmp("mural-wt-");
   main = join(root, "main");
   wt = join(root, "wt");
   mkdirSync(main);
@@ -70,7 +76,7 @@ describe("readWorktreeDiff", () => {
   it("404 for a non-worktree checkout and a non-git dir", async () => {
     const m = await readWorktreeDiff(main);
     expect(m).toMatchObject({ ok: false, status: 404, message: "not a mu worktree" });
-    const n = await readWorktreeDiff(mkdtempSync(join(tmpdir(), "mural-nogit-")));
+    const n = await readWorktreeDiff(mkTmp("mural-nogit-"));
     expect(n).toMatchObject({ ok: false, status: 404 });
   });
 });

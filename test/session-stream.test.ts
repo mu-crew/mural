@@ -1,12 +1,12 @@
-import { appendFileSync, mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it } from "vitest";
 import { startServer } from "../src/server/http.js";
 import { createProjector } from "../src/server/projector.js";
 import { createSessionStreams } from "../src/server/session-stream.js";
 import type { ConversationTree, SessionStreamEvent } from "../src/shared/types.js";
 import { fakes, muOverview, pane } from "./fakes.js";
+import { cleanupTmp, mkTmp } from "./tmp.js";
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 async function until(fn: () => boolean, ms = 3000) {
@@ -72,7 +72,7 @@ function setup(opts: { file?: string; tool?: boolean } = {}) {
   return { f, projector };
 }
 
-import { readFileSync } from "node:fs";
+afterAll(cleanupTmp);
 
 const readLines = (p: string) => readFileSync(p, "utf8").split("\n").filter(Boolean).length;
 
@@ -84,7 +84,7 @@ async function keyOf(projector: ReturnType<typeof setup>["projector"]) {
 
 describe("projector: runningTool + sessionFile wiring", () => {
   it("carries runningTool to AgentSummary, WorkNode (with elapsedMs) and live session", async () => {
-    const file = join(mkdtempSync(join(tmpdir(), "mural-ss-")), "s.jsonl");
+    const file = join(mkTmp("mural-ss-"), "s.jsonl");
     writeFileSync(file, "{}\n");
     const { projector } = setup({ file, tool: true });
     const snap = await projector.snapshot();
@@ -103,7 +103,7 @@ describe("projector: runningTool + sessionFile wiring", () => {
 
 describe("session stream hub", () => {
   it("pushes on JSONL append and tears down at 0 subscribers", async () => {
-    const file = join(mkdtempSync(join(tmpdir(), "mural-ss-")), "s.jsonl");
+    const file = join(mkTmp("mural-ss-"), "s.jsonl");
     writeFileSync(file, "{}\n");
     const { projector } = setup({ file });
     const hub = createSessionStreams({ projector, debounceMs: 20, pollMs: 50 });
@@ -131,7 +131,7 @@ describe("session stream hub", () => {
   });
 
   it("stat poll catches changes when fs.watch is silent", async () => {
-    const file = join(mkdtempSync(join(tmpdir(), "mural-ss-")), "s.jsonl");
+    const file = join(mkTmp("mural-ss-"), "s.jsonl");
     writeFileSync(file, "{}\n");
     const { projector } = setup({ file });
     const hub = createSessionStreams({
@@ -150,7 +150,7 @@ describe("session stream hub", () => {
   });
 
   it("emits when runningTool starts, changes and clears without the JSONL changing", async () => {
-    const file = join(mkdtempSync(join(tmpdir(), "mural-ss-")), "s.jsonl");
+    const file = join(mkTmp("mural-ss-"), "s.jsonl");
     writeFileSync(file, "{}\n");
     const { projector, f } = setup({ file });
     const hub = createSessionStreams({
@@ -220,8 +220,13 @@ describe("GET /api/sessions/:key/events", () => {
       });
       expect(res.headers.get("content-type")).toContain("text/event-stream");
       const reader = res.body?.getReader() as ReadableStreamDefaultReader<Uint8Array>;
+      const dec = new TextDecoder();
       let buf = "";
-      while (!buf.includes("\n\n")) buf += new TextDecoder().decode((await reader.read()).value);
+      while (!buf.includes("\n\n")) {
+        const { value, done } = await reader.read();
+        if (done) throw new Error("SSE stream closed before the first frame");
+        buf += dec.decode(value, { stream: true });
+      }
       expect(buf).toContain("event: session");
       const data = JSON.parse(/data: (.*)/.exec(buf)?.[1] ?? "{}");
       expect(data.tree.sessionKey).toBe(key);

@@ -1,3 +1,4 @@
+import { asPaneId, asSessionId, asWindowId, type PaneView } from "@mu-crew/murmur";
 import type { CliActions } from "../src/server/actions.js";
 import type { MuAdapter, MuOverview } from "../src/server/adapters/mu.js";
 import type { MurmurAdapter } from "../src/server/adapters/murmur.js";
@@ -6,33 +7,54 @@ import type { ActionResult, WorkGraph } from "../src/shared/types.js";
 
 export const OK = { status: "ok" } as const;
 
-export function pane(o: Record<string, unknown> = {}) {
+type PaneOverrides = Partial<Omit<PaneView, "pane" | "session" | "window">> & {
+  pane?: string;
+  session?: string;
+  window?: string;
+};
+
+export function pane({
+  pane: id = "%1",
+  session = "$1",
+  window = "@1",
+  ...o
+}: PaneOverrides = {}): PaneView {
   return {
     host_id: "h1",
     host: "laptop",
     local: true,
     server: { kind: "default" },
-    pane: "%1",
-    session: "$1",
-    window: "@1",
+    pane: asPaneId(id),
+    session: asSessionId(session),
+    window: asWindowId(window),
     session_name: null,
     window_name: null,
     activity: "running",
     attention: [],
-    freshness: "live",
-    agent_id: null,
+    freshness: "fresh",
     agent_name: null,
-    pi_session: null,
     workstream: null,
     role: null,
     cli: null,
     harness: null,
+    pane_title: null,
+    title: null,
+    message: null,
+    progress: null,
+    blocked_kind: null,
+    resume_command: null,
+    resume_cwd: null,
+    cwd: null,
+    snapshot_at: null,
+    fetched_at: null,
+    attached_pane: null,
+    focused: false,
     pending: null,
     driver: "human",
     updated_at: 1_000,
     runs_on: null,
     ...o,
-  } as never;
+  };
 }
 
 export function muOverview(o: Partial<MuOverview> = {}): MuOverview {
@@ -68,7 +90,7 @@ export const graph: WorkGraph = {
   edges: [],
 };
 
-export function fakes(init: { ov?: MuOverview | null; panes?: unknown[] } = {}) {
+export function fakes(init: { ov?: MuOverview | null; panes?: PaneView[] } = {}) {
   const state = { ov: init.ov === undefined ? muOverview() : init.ov, panes: init.panes ?? [] };
   const calls: string[] = [];
   const mu: MuAdapter = {
@@ -117,11 +139,26 @@ export function fakes(init: { ov?: MuOverview | null; panes?: unknown[] } = {}) 
   };
   const res = (code: string): ActionResult => ({ ok: true, code: code as never });
   const actions: CliActions = {
-    send: async (t, text) => (calls.push(`send:${JSON.stringify(t)}:${text}`), res("ok")),
-    answer: async (_t, keys) => (calls.push(`answer:${keys.join(",")}`), res("ok")),
-    abort: async () => (calls.push("abort"), res("ok")),
-    jump: async (j, o) => (calls.push(`jump:${j}:${o?.client}`), res("ok")),
-    feedback: async () => (calls.push("feedback"), res("ok")),
+    send: async (t, text) => {
+      calls.push(`send:${JSON.stringify(t)}:${text}`);
+      return res("ok");
+    },
+    answer: async (_t, keys) => {
+      calls.push(`answer:${keys.join(",")}`);
+      return res("ok");
+    },
+    abort: async () => {
+      calls.push("abort");
+      return res("ok");
+    },
+    jump: async (j, o) => {
+      calls.push(`jump:${j}:${o?.client}`);
+      return res("ok");
+    },
+    feedback: async () => {
+      calls.push("feedback");
+      return res("ok");
+    },
   };
   return { state, calls, mu, murmur, session, actions };
 }

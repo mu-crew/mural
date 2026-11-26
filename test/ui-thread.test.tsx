@@ -150,8 +150,12 @@ describe("DiffViewer", () => {
     expect(html).toContain('data-mode="unified"');
     expect(html).toContain("3 unchanged lines");
     expect(html).toContain('data-emph="true"');
-    expect(html).toContain("+1");
+    expect(html).toMatch(/text-green-400">\+1</);
+    expect(html).toMatch(/text-red-400">-1</);
     expect(html).toContain("split");
+    expect(html).toContain('data-action="diff-expand"');
+    expect(html).toContain("⤢ Expand");
+    expect(html).toContain('aria-pressed="false"');
   });
   it("renders split mode", () => {
     const html = renderToStaticMarkup(
@@ -173,7 +177,7 @@ describe("HtmlArtifactFrame", () => {
 
 describe("Markdown + images", () => {
   it("renders GFM tables, code, and routes local images via /api/assets", () => {
-    const html = renderToStaticMarkup(<MarkdownBody text={tree.nodes.a1!.text} />);
+    const html = renderToStaticMarkup(<MarkdownBody text={tree.nodes.a1?.text ?? ""} />);
     expect(html).toContain("<table");
     expect(html).toContain("data-code-block");
     expect(html).toContain("/api/assets?path=%2Ftmp%2Fshot.png");
@@ -326,7 +330,7 @@ describe("ThreadView", () => {
     expect(html).toContain('data-turn="a1"');
     expect(html).not.toContain('data-turn="u1"');
     expect(html).toContain("1/3");
-    expect(turnMatches(tree.nodes.u1!, "FIX")).toBe(true);
+    expect(turnMatches(tree.nodes.u1 as TurnNode, "FIX")).toBe(true);
     expect(pathTo(tree, "a3").map((n) => n.id)).toEqual(["u1", "a1", "a3"]);
   });
   it("shows glance for pane_only sessions", () => {
@@ -897,7 +901,7 @@ describe("Worktree diff", () => {
   it("renders file list, DiffViewer, untracked names and truncation banner", () => {
     const html = renderToStaticMarkup(<WorktreeDiffBody diff={diff} workstream="w" agent="a" />);
     expect(html).toContain('data-file="src/a.ts"');
-    expect(html).toContain("+1");
+    expect(html).toMatch(/text-green-400">\+1</);
     expect(html).toContain("data-diff-viewer");
     expect(html).toContain("untracked (not in diff): notes.md");
     expect(html).toContain("Truncated (files)");

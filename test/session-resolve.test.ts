@@ -1,23 +1,18 @@
 import { execFileSync } from "node:child_process";
-import {
-  mkdirSync,
-  mkdtempSync,
-  realpathSync,
-  symlinkSync,
-  utimesSync,
-  writeFileSync,
-} from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, realpathSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it } from "vitest";
 import {
   parseResumeCommand,
   resolveByCwd,
   resolveHarnessSessionFile,
   shellSplit,
 } from "../src/server/adapters/session/resolve.js";
+import { cleanupTmp, mkTmp } from "./tmp.js";
 
-const tmp = () => realpathSync(mkdtempSync(join(tmpdir(), "mural-res-")));
+afterAll(cleanupTmp);
+
+const tmp = () => realpathSync(mkTmp("mural-res-"));
 const touch = (f: string, content = "", mtimeSec?: number) => {
   mkdirSync(join(f, ".."), { recursive: true });
   writeFileSync(f, content);

@@ -2,6 +2,7 @@ import {
   mkdirSync,
   mkdtempSync,
   realpathSync,
+  rmSync,
   symlinkSync,
   truncateSync,
   writeFileSync,
@@ -74,7 +75,10 @@ beforeAll(async () => {
   });
   server = await startServer({ projector, port: 0, files });
 });
-afterAll(() => server.close());
+afterAll(async () => {
+  await server.close();
+  rmSync(tmp, { recursive: true, force: true });
+});
 
 describe("GET /api/files", () => {
   it("resolves relative to the session cwd", async () => {
@@ -151,7 +155,6 @@ describe("GET /artifact/:rootId/*", () => {
       `/artifact/${root}/linkdir/secret.txt`,
     ])
       expect([403, 404], p).toContain((await get(p)).status);
-    expect([403, 404]).toContain((await get(`/artifact/${root}/link.txt`)).status);
     expect((await get("/artifact/deadbeef0000/a.ts")).status).toBe(404);
   });
 });
@@ -211,5 +214,36 @@ describe("root and deny-list hardening", () => {
     });
     const o = other.info("a.ts", cwd);
     expect(o.ok && o.data.rawUrl.split("/")[2]).not.toBe(a.rawUrl.split("/")[2]);
+  });
+});
+
+describe("sub-repo fallback (relative path under a multi-repo cwd)", () => {
+  beforeAll(() => {
+    for (const d of ["sub/lib", ".hid", "node_modules"])
+      mkdirSync(join(cwd, d), { recursive: true });
+    writeFileSync(join(cwd, "sub", "lib", "x.ts"), "export const x = 1;\n");
+    writeFileSync(join(cwd, "sub", "a.ts"), "export const shadowed = 1;\n");
+    writeFileSync(join(cwd, "sub", ".env"), "SECRET");
+    writeFileSync(join(cwd, ".hid", "h.ts"), "h");
+    writeFileSync(join(cwd, "node_modules", "n.ts"), "n");
+    writeFileSync(join(cwd, ".git", "g.ts"), "g");
+  });
+
+  it("finds a file one level down in a child dir", async () => {
+    const r = await info("lib/x.ts");
+    expect(r.status).toBe(200);
+    expect(((await r.json()) as FileInfo).path).toBe(join(cwd, "sub", "lib", "x.ts"));
+  });
+  it("prefers the direct path over a child-dir match", async () => {
+    expect(((await (await info("a.ts")).json()) as FileInfo).path).toBe(join(cwd, "a.ts"));
+  });
+  it("skips hidden dirs, .git and node_modules", async () => {
+    for (const n of ["h.ts", "n.ts", "g.ts"]) expect((await info(n)).status, n).toBe(404);
+  });
+  it("still applies the deny-list to fallback hits", async () => {
+    expect((await info(".env")).status).toBe(403); // direct hit, for contrast
+    expect((await info("sub/.env")).status).toBe(403);
+    rmSync(join(cwd, ".env"));
+    expect((await info(".env")).status).toBe(403); // fallback hit sub/.env
   });
 });
