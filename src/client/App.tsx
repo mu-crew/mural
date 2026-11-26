@@ -10,6 +10,7 @@ import { CommandPalette, type PaletteItem } from "./components/CommandPalette";
 import { ShortcutHelp } from "./components/ShortcutHelp";
 import { TopBar, type View } from "./components/TopBar";
 import { useMuralSnapshot } from "./hooks/useMuralSnapshot";
+import { postAction } from "./lib/api";
 import { isTypingTarget } from "./lib/nav";
 import { GraphView } from "./views/GraphView";
 import { NextView } from "./views/NextView";
@@ -49,6 +50,35 @@ function actionTargetForAgent(agent: AgentSummary): ActionTarget | undefined {
     return { kind: "murmur", jumpTarget: agent.jumpTarget };
   }
   return undefined;
+}
+
+export function lookupAgent(agents: AgentSummary[], key?: string): AgentSummary | undefined {
+  return key ? agents.find((a) => a.sessionKey === key || a.id === key) : undefined;
+}
+
+export type NextActionPlan =
+  | { kind: "post"; path: "jump" | "abort"; body: Record<string, unknown> }
+  | { kind: "open_task" }
+  | { kind: "open" };
+
+/** What a Next-card button does. Jump only ever sends a real jumpTarget, never a raw pane id. */
+export function planNextAction(
+  item: NextItem,
+  action: NextItem["actions"][number],
+  target?: ActionTarget,
+): NextActionPlan | null {
+  switch (action) {
+    case "jump":
+      return item.jumpTarget
+        ? { kind: "post", path: "jump", body: { jumpTarget: item.jumpTarget } }
+        : null;
+    case "abort":
+      return target ? { kind: "post", path: "abort", body: { target } } : null;
+    case "open_task":
+      return item.taskKey ? { kind: "open_task" } : null;
+    default:
+      return { kind: "open" };
+  }
 }
 
 function bindingFromAgent(agent: AgentSummary, sessionKey: string): SessionBinding {
@@ -100,10 +130,7 @@ export function App() {
   const workstreams = snapshot?.workstreams ?? [];
   const graphCount = workstreams.length;
 
-  const findAgent = useCallback(
-    (idOrKey?: string) => (idOrKey ? agents.find((a) => a.id === idOrKey) : undefined),
-    [agents],
-  );
+  const findAgent = useCallback((idOrKey?: string) => lookupAgent(agents, idOrKey), [agents]);
 
   const openSession = useCallback(
     (sessionKey: string, extra?: { workstream?: string; current?: string }) => {
@@ -190,6 +217,23 @@ export function App() {
     [findAgent],
   );
 
+  const onNextAction = useCallback(
+    (item: NextItem, action: NextItem["actions"][number]) => {
+      const agent = findAgent(item.sessionKey);
+      const target = agent
+        ? actionTargetForAgent(agent)
+        : item.jumpTarget
+          ? { kind: "murmur" as const, jumpTarget: item.jumpTarget }
+          : undefined;
+      const plan = planNextAction(item, action, target);
+      if (!plan) return;
+      if (plan.kind === "post") void postAction(plan.path, plan.body);
+      else if (plan.kind === "open_task" && item.taskKey) openTask(item.taskKey);
+      else onOpenNext(item);
+    },
+    [findAgent, openTask, onOpenNext],
+  );
+
   const onSwitchView = useCallback((nextView: View) => {
     setDetail(null);
     setView(nextView);
@@ -224,7 +268,7 @@ export function App() {
         label: a.name,
         hint: `agent · ${a.harness} · ${a.state}`,
         keywords: `${a.host ?? ""} ${a.workstream ?? ""} ${a.taskKey ?? ""}`,
-        run: () => openSession(a.id),
+        run: () => openSession(a.sessionKey ?? a.id),
       })),
     ],
     [next, agents, workstreams, onSwitchView, onOpenGraph, onOpenNext, openSession],
@@ -273,7 +317,12 @@ export function App() {
             onOpenGraph={onOpenGraph}
           />
         ) : view === "next" ? (
-          <NextView items={next} onOpen={onOpenNext} keysEnabled={keysEnabled} />
+          <NextView
+            items={next}
+            onOpen={onOpenNext}
+            onAction={onNextAction}
+            keysEnabled={keysEnabled}
+          />
         ) : (
           <GraphView
             workstreams={workstreams}

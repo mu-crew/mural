@@ -145,3 +145,33 @@ describe("WorkNodeCardBody", () => {
     expect(h).toContain('data-dimmed="true"');
   });
 });
+
+describe("resolveWorkstream / status case", () => {
+  it("defaults to first once workstreams populate; keeps valid selection", async () => {
+    const { resolveWorkstream } = await import("../src/client/views/GraphView");
+    const w = [{ name: "a" }, { name: "b" }] as never[];
+    expect(resolveWorkstream("", w)).toBe("a");
+    expect(resolveWorkstream("b", w)).toBe("b");
+    expect(resolveWorkstream("gone", w)).toBe("a");
+    expect(resolveWorkstream("x", [])).toBe("x");
+  });
+  it("uppercase mu statuses get exact tone and closed dimming", () => {
+    const open = renderToStaticMarkup(
+      <WorkNodeCardBody
+        node={node("x", { status: "IN_PROGRESS", substate: "IN_PROGRESS" })}
+        dimmed={false}
+        matched={false}
+      />,
+    );
+    expect(open).toContain("border-sky-400/40 text-sky-300");
+    const closed = renderToStaticMarkup(
+      <WorkNodeCardBody
+        node={node("y", { status: "CLOSED", substate: "CLOSED" })}
+        dimmed={false}
+        matched={false}
+      />,
+    );
+    expect(closed).toContain("text-zinc-500");
+    expect(closed).toContain("opacity-70");
+  });
+});
