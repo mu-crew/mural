@@ -363,7 +363,7 @@ function ThreadBody({
 
       <Composer
         target={target}
-        jumpTarget={jumpTarget ?? binding?.paneId}
+        jumpTarget={jumpTarget}
         blocked={blocked ?? false}
         historical={historical}
         comments={comments}

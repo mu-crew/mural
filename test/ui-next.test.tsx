@@ -158,3 +158,56 @@ describe("shell", () => {
     );
   });
 });
+
+describe("snapshot stream", () => {
+  it("receives named `event: snapshot` frames", async () => {
+    const { subscribeSnapshots } = await import("../src/client/hooks/useMuralSnapshot");
+    const listeners: Record<string, (e: MessageEvent) => void> = {};
+    const es = {
+      addEventListener: ((t: string, fn: (e: MessageEvent) => void) => {
+        listeners[t] = fn;
+      }) as EventSource["addEventListener"],
+      close: () => {},
+      onopen: null,
+      onmessage: null,
+      onerror: null,
+    };
+    const got: unknown[] = [];
+    subscribeSnapshots(
+      es,
+      (s) => got.push(s),
+      () => {},
+    );
+    listeners.snapshot?.({ data: '{"next":[]}' } as MessageEvent);
+    expect(got).toEqual([{ next: [] }]);
+  });
+});
+
+describe("Next actions", () => {
+  it("findAgent matches sessionKey or id", async () => {
+    const { lookupAgent: findAgent } = await import("../src/client/App");
+    const agents = [{ id: "a1", sessionKey: "sk1" }] as never[];
+    expect(findAgent(agents, "sk1")?.id).toBe("a1");
+    expect(findAgent(agents, "a1")?.id).toBe("a1");
+    expect(findAgent(agents, "zz")).toBeUndefined();
+  });
+  it("plans jump/abort/open_task without raw pane ids", async () => {
+    const { planNextAction } = await import("../src/client/App");
+    const base = item({ id: "x", kind: "blocked", source: "murmur" });
+    const it = { ...base, jumpTarget: "sess:1.0", taskKey: "ws/t" };
+    expect(planNextAction(it, "jump")).toEqual({
+      kind: "post",
+      path: "jump",
+      body: { jumpTarget: "sess:1.0" },
+    });
+    expect(planNextAction({ ...it, jumpTarget: undefined }, "jump")).toBeNull();
+    const target = { kind: "murmur" as const, jumpTarget: "sess:1.0" };
+    expect(planNextAction(it, "abort", target)).toEqual({
+      kind: "post",
+      path: "abort",
+      body: { target },
+    });
+    expect(planNextAction(it, "open_task")).toEqual({ kind: "open_task" });
+    expect(planNextAction(it, "reply")).toEqual({ kind: "open" });
+  });
+});

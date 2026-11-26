@@ -90,11 +90,24 @@ export function selectNodeByKey(
   return n;
 }
 
+/** Keep the current selection while listed (or while nothing is loaded); else default to the first. */
+export function resolveWorkstream(current: string, workstreams: WorkstreamSummary[]): string {
+  if (current && workstreams.some((w) => w.name === current)) return current;
+  return workstreams[0]?.name ?? current;
+}
+
 function Canvas(props: GraphViewProps) {
   const { workstreams, onSelect, onOpen, onBranch, keysEnabled = true } = props;
   const fetchRef = useRef(props.fetchGraph ?? defaultFetch);
   fetchRef.current = props.fetchGraph ?? defaultFetch;
   const [ws, setWs] = useState(props.workstream ?? workstreams[0]?.name ?? "");
+  // Follow Cmd+K selection and the first SSE snapshot that populates workstreams.
+  useEffect(() => {
+    if (props.workstream) setWs(props.workstream);
+  }, [props.workstream]);
+  useEffect(() => {
+    setWs((cur) => resolveWorkstream(cur, workstreams));
+  }, [workstreams]);
   const [showClosed, setShowClosed] = useState(false);
   const [graph, setGraph] = useState<WorkGraph | null>(null);
   const [error, setError] = useState<string | null>(null);

@@ -11,6 +11,9 @@ export interface WorkNodeData extends Record<string, unknown> {
   onBranch?: ((n: WorkNode) => void) | undefined;
 }
 
+export const statusTone = (status: string) =>
+  STATUS_TONE[status.toLowerCase()] ?? "border-zinc-600 text-zinc-400";
+
 const STATUS_TONE: Record<string, string> = {
   open: "border-sky-400/40 text-sky-300",
   in_progress: "border-sky-400/40 text-sky-300",
@@ -22,7 +25,7 @@ const STATUS_TONE: Record<string, string> = {
 export function WorkNodeCardBody({ node, dimmed, matched, umbrella, onBranch }: WorkNodeData) {
   const tally = node.checksTally;
   const binding = node.sessionBindings.find((b) => b.active) ?? node.sessionBindings[0];
-  const closed = node.status === "closed";
+  const closed = node.status.toLowerCase() === "closed";
   return (
     <div
       data-node={node.key}
@@ -39,7 +42,7 @@ export function WorkNodeCardBody({ node, dimmed, matched, umbrella, onBranch }: 
         </span>
         <span
           data-field="status"
-          className={`rounded border px-1.5 text-[10px] uppercase ${STATUS_TONE[node.status] ?? "border-zinc-600 text-zinc-400"}`}
+          className={`rounded border px-1.5 text-[10px] uppercase ${statusTone(node.status)}`}
         >
           {node.substate && node.substate !== node.status ? node.substate : node.status}
         </span>
