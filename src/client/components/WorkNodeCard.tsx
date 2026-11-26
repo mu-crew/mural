@@ -1,4 +1,5 @@
 import { Handle, type NodeProps, Position } from "@xyflow/react";
+import { useEffect, useState } from "react";
 import type { WorkNode } from "../../shared/types";
 import { CARD_H, CARD_W } from "../lib/graph-layout";
 import { PlacementBadge } from "./Badges";
@@ -9,6 +10,56 @@ export interface WorkNodeData extends Record<string, unknown> {
   matched: boolean;
   umbrella?: { blockedBy: number; blocks: number } | undefined;
   onBranch?: ((n: WorkNode) => void) | undefined;
+}
+
+export interface RunningTool {
+  name: string;
+  elapsedMs: number;
+}
+
+/** `node.runningTool` may not exist in shared types yet; read it defensively. */
+export const runningToolOf = (node: WorkNode): RunningTool | undefined => {
+  const t = (node as WorkNode & { runningTool?: RunningTool | null }).runningTool;
+  return t && typeof t.name === "string" ? t : undefined;
+};
+
+export function formatElapsed(ms: number): string {
+  const s = Math.max(0, Math.floor(ms / 1000));
+  if (s < 60) return `${s}s`;
+  const m = Math.floor(s / 60);
+  return `${m}m ${String(s % 60).padStart(2, "0")}s`;
+}
+
+/** Live pill: elapsed ticks locally each second from the snapshot's elapsedMs. */
+export function RunningToolPill({ tool }: { tool: RunningTool }) {
+  const [now, setNow] = useState(() => Date.now());
+  const [base, setBase] = useState(() => Date.now());
+  // biome-ignore lint/correctness/useExhaustiveDependencies: re-anchor on each snapshot value
+  useEffect(() => {
+    const t = Date.now();
+    setBase(t);
+    setNow(t);
+  }, [tool.name, tool.elapsedMs]);
+  useEffect(() => {
+    const id = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, []);
+  return (
+    <span
+      data-field="running-tool"
+      title={`running ${tool.name}`}
+      className="flex min-w-0 items-center gap-1 rounded-full border border-sky-400/60 bg-sky-500/20 px-1.5 text-[10px] text-sky-200"
+    >
+      <span
+        aria-hidden="true"
+        className="h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-sky-400"
+      />
+      <span className="truncate">{tool.name}</span>
+      <span data-field="elapsed" className="shrink-0 tabular-nums">
+        {formatElapsed(tool.elapsedMs + (now - base))}
+      </span>
+    </span>
+  );
 }
 
 export const statusTone = (status: string) =>
@@ -58,6 +109,7 @@ export function WorkNodeCardBody({ node, dimmed, matched, umbrella, onBranch }: 
   const binding = node.sessionBindings.find((b) => b.active) ?? node.sessionBindings[0];
   const closed = node.status.toLowerCase() === "closed";
   const active = node.status.toLowerCase() === "in_progress";
+  const runningTool = runningToolOf(node);
   const displayStatus =
     node.substate && node.substate.toLowerCase() !== node.status.toLowerCase()
       ? node.substate
@@ -99,6 +151,7 @@ export function WorkNodeCardBody({ node, dimmed, matched, umbrella, onBranch }: 
           {[node.owner, node.model].filter(Boolean).join(" · ") || "unassigned"}
         </span>
         {binding && <PlacementBadge placement={binding.placement} />}
+        {runningTool && <RunningToolPill tool={runningTool} />}
       </div>
       <div className="mt-1 flex items-center gap-2 text-[10px]">
         {node.unblocksCount > 0 && (
