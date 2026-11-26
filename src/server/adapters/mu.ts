@@ -1,0 +1,311 @@
+// mu adapter: read-only projection of @mu-crew/mu (SDK reads only, never raw SQL).
+// Spec: docs/specs/2026-11-26-mural.md §4/§5; spike: docs/spikes/spike-1-sdk.md.
+
+import { existsSync } from "node:fs";
+import {
+  type DashboardAttention,
+  type DashboardHumanNeed,
+  type Db,
+  type DelegateRow,
+  defaultDbPath,
+  listDelegates,
+  listNotes,
+  listTasks,
+  listWorkstreamEdges,
+  loadDashboard,
+  latestSeq as muLatestSeq,
+  openDb,
+  SchemaTooNewError,
+  SchemaTooOldError,
+  type TaskRow,
+  WorkstreamNotFoundError,
+} from "@mu-crew/mu";
+import type {
+  AdapterHealth,
+  AgentSummary,
+  TaskDetail,
+  WorkEdge,
+  WorkGraph,
+  WorkNode,
+  WorkstreamSummary,
+} from "../../shared/types.js";
+
+export interface MuResult<T> {
+  health: AdapterHealth;
+  /** null when the adapter is unhealthy or the target does not exist. */
+  data: T | null;
+}
+
+export interface MuOverview {
+  workstreams: WorkstreamSummary[];
+  agents: AgentSummary[];
+  attention: DashboardAttention[];
+  humanNeeds: DashboardHumanNeed[];
+  delegates: DelegateRow[];
+}
+
+export interface MuAdapterOptions {
+  /** Defaults to mu's own resolution (MU_DB_PATH > state dir). */
+  dbPath?: string;
+  /** Test seam; defaults to the SDK's `openDb`. */
+  openDb?: typeof openDb;
+}
+
+export interface MuAdapter {
+  readOverview(): Promise<MuResult<MuOverview>>;
+  readWorkstreamGraph(ws: string, opts?: { closed?: boolean }): Promise<MuResult<WorkGraph>>;
+  readTaskDetail(ws: string, id: string): Promise<MuResult<TaskDetail>>;
+  close(): void;
+}
+
+/**
+ * Open downstream tasks transitively reachable via `blocks` edges. Closed tasks are
+ * walked through but not counted. `seen` starts with the node itself (cycle guard).
+ */
+export function computeUnblocksCounts(
+  tasks: readonly { id: string; status: string }[],
+  edges: readonly { from: string; to: string }[],
+): Map<string, number> {
+  const status = new Map(tasks.map((t) => [t.id, t.status]));
+  const next = new Map<string, string[]>();
+  for (const e of edges) {
+    const l = next.get(e.from);
+    if (l) l.push(e.to);
+    else next.set(e.from, [e.to]);
+  }
+  const out = new Map<string, number>();
+  for (const t of tasks) {
+    const seen = new Set([t.id]);
+    const stack = [...(next.get(t.id) ?? [])];
+    let count = 0;
+    while (stack.length > 0) {
+      const id = stack.pop() as string;
+      if (seen.has(id)) continue;
+      seen.add(id);
+      if (status.get(id) !== "CLOSED") count++;
+      stack.push(...(next.get(id) ?? []));
+    }
+    out.set(t.id, count);
+  }
+  return out;
+}
+
+function classify(err: unknown): AdapterHealth {
+  const message = err instanceof Error ? err.message : String(err);
+  if (err instanceof SchemaTooNewError || err instanceof SchemaTooOldError) {
+    return { status: "version_mismatch", message };
+  }
+  return { status: "io_error", message };
+}
+
+const OK: AdapterHealth = { status: "ok" };
+
+function parseJudges(judges: string | null | undefined): { ws: string; id: string } | null {
+  if (!judges) return null;
+  const i = judges.indexOf("/");
+  return i < 0 ? null : { ws: judges.slice(0, i), id: judges.slice(i + 1) };
+}
+
+function tally(calls: readonly DelegateRow[]): NonNullable<WorkNode["checksTally"]> {
+  const t = { confirmed: 0, refuted: 0, pending: 0, refused: 0 };
+  for (const c of calls) {
+    if (c.state === "refused") t.refused++;
+    else if (c.state === "failed" || c.state === "cancelled") continue;
+    else if (c.state === "done" && c.verdict === "CONFIRMED") t.confirmed++;
+    else if (c.state === "done" && c.verdict === "REFUTED") t.refuted++;
+    else t.pending++;
+  }
+  return t;
+}
+
+export function createMuAdapter(options: MuAdapterOptions = {}): MuAdapter {
+  let db: Db | null = null;
+
+  function open(): { db: Db } | { health: AdapterHealth } {
+    if (db) return { db };
+    const path = options.dbPath ?? defaultDbPath();
+    if (!existsSync(path)) {
+      return { health: { status: "not_initialized", message: `no mu database at ${path}` } };
+    }
+    try {
+      // UPSTREAM GAP (mu): `openDb({readonly:true})` skips the schema/capture stamp check,
+      // so SchemaTooNewError only surfaces on writable opens. We map it if the SDK throws
+      // it, and deliberately do not read the stamp ourselves (no raw SQL).
+      db = (options.openDb ?? openDb)({ path, readonly: true });
+      return { db };
+    } catch (err) {
+      return { health: classify(err) };
+    }
+  }
+
+  async function run<T>(fn: (db: Db) => T | Promise<T> | null): Promise<MuResult<T>> {
+    const opened = open();
+    if (!("db" in opened)) return { health: opened.health, data: null };
+    try {
+      return { health: OK, data: await fn(opened.db) };
+    } catch (err) {
+      if (err instanceof WorkstreamNotFoundError) return { health: OK, data: null };
+      // Drop the handle so the next call reopens (DB may have been replaced/migrated).
+      try {
+        db?.close();
+      } catch {
+        // ignore
+      }
+      db = null;
+      return { health: classify(err), data: null };
+    }
+  }
+
+  return {
+    readOverview: () =>
+      run(async (d): Promise<MuOverview> => {
+        const snap = await loadDashboard(d, { caller: null });
+        const workstreams: WorkstreamSummary[] = snap.workstreams.map((w) => ({
+          name: w.name,
+          latestSeq: w.latest_seq,
+          openTasks: snap.tasks.filter((t) => t.workstream === w.name).length,
+          closedTasks: listTasks(d, w.name, { status: "CLOSED" }).length,
+        }));
+        const agents: AgentSummary[] = snap.agents.map((a) => ({
+          id: `mu:${a.workstream}/${a.name}`,
+          name: a.name,
+          source: "mu",
+          harness: a.harness ?? a.cli,
+          state: a.state ?? "unknown",
+          host: a.host ?? undefined,
+          workstream: a.workstream,
+          taskKey: a.task ? `${a.workstream}/${a.task}` : undefined,
+          target: {
+            kind: "mu",
+            workstream: a.workstream,
+            agent: a.name,
+            harness: a.harness ?? a.cli,
+          },
+          updatedAt: a.updated_at,
+        }));
+        return {
+          workstreams,
+          agents,
+          attention: snap.attention,
+          humanNeeds: snap.human_needs,
+          delegates: listDelegates(d),
+        };
+      }),
+
+    readWorkstreamGraph: (ws, opts = {}) =>
+      run((d): WorkGraph => {
+        const tasks = listTasks(d, ws);
+        const rawEdges = listWorkstreamEdges(d, ws);
+        const delegates = listDelegates(d, undefined, ws);
+        const key = (id: string) => `${ws}/${id}`;
+        const unblocks = computeUnblocksCounts(
+          tasks.map((t) => ({ id: t.name, status: t.status })),
+          rawEdges,
+        );
+        const byTask = new Map(delegates.map((c) => [c.task, c]));
+        const judgedBy = new Map<string, DelegateRow[]>();
+        const edges: WorkEdge[] = rawEdges.map((e) => ({
+          from: key(e.from),
+          to: key(e.to),
+          kind: "blocks",
+        }));
+        for (const c of delegates) {
+          const j = parseJudges(c.record ? `${c.record.workstream}/${c.record.task}` : null);
+          if (!j || j.ws !== ws) continue;
+          const l = judgedBy.get(j.id);
+          if (l) l.push(c);
+          else judgedBy.set(j.id, [c]);
+          edges.push({ from: key(c.task), to: key(j.id), kind: "judges" });
+        }
+
+        const toNode = (t: TaskRow): WorkNode => {
+          const call = byTask.get(t.name);
+          const judging = judgedBy.get(t.name);
+          return {
+            key: key(t.name),
+            id: t.name,
+            title: t.title,
+            kind: t.kind === "delegate" ? "delegate" : "task",
+            status: t.status,
+            substate: t.substate,
+            owner: t.ownerName,
+            model: call?.request.model ?? null,
+            unblocksCount: unblocks.get(t.name) ?? 0,
+            ...(judging ? { checksTally: tally(judging) } : {}),
+            sessionBindings: [],
+            branchCount: 0,
+          };
+        };
+
+        // Default: open nodes plus 1-hop closed context; closed=true: everything.
+        let visible = tasks;
+        let collapsed = 0;
+        if (opts.closed !== true) {
+          const open = new Set(tasks.filter((t) => t.status !== "CLOSED").map((t) => t.name));
+          const keep = new Set(open);
+          for (const e of rawEdges) {
+            if (open.has(e.from)) keep.add(e.to);
+            if (open.has(e.to)) keep.add(e.from);
+          }
+          visible = tasks.filter((t) => keep.has(t.name));
+          collapsed = tasks.length - visible.length;
+        }
+        const ids = new Set(visible.map((t) => key(t.name)));
+        return {
+          workstream: ws,
+          latestSeq: muLatestSeq(d, ws),
+          nodes: visible.map(toNode),
+          edges: edges.filter((e) => ids.has(e.from) && ids.has(e.to)),
+          ...(opts.closed !== true ? { collapsedClosed: collapsed } : {}),
+        };
+      }),
+
+    readTaskDetail: (ws, id) =>
+      run((d): TaskDetail | null => {
+        const t = listTasks(d, ws).find((x) => x.name === id);
+        if (!t) return null;
+        const calls = listDelegates(d, undefined, ws).filter(
+          (c) => c.task === id || (c.record?.workstream === ws && c.record.task === id),
+        );
+        const judging = calls.filter((c) => c.record?.task === id && c.task !== id);
+        return {
+          key: `${ws}/${id}`,
+          workstream: ws,
+          id,
+          title: t.title,
+          status: t.status,
+          substate: t.substate,
+          owner: t.ownerName,
+          notes: listNotes(d, id, ws).map((n) => ({
+            seq: n.n,
+            author: n.author ?? "",
+            at: n.createdAt,
+            kind: n.kind,
+            text: n.content,
+          })),
+          verdicts: judging
+            .filter((c) => c.state === "done" && c.verdict)
+            .map((c) => ({
+              delegate: c.agent ?? c.callId,
+              verdict: c.verdict as string,
+              summary: c.request.label ?? "",
+            })),
+          delegates: calls.map((c) => ({
+            callId: c.callId,
+            ...(c.agent ? { agent: c.agent } : {}),
+            status: c.state,
+          })),
+          hints: [],
+        };
+      }),
+
+    close() {
+      try {
+        db?.close();
+      } catch {
+        // ignore
+      }
+      db = null;
+    },
+  };
+}

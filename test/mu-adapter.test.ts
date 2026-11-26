@@ -1,0 +1,147 @@
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  addBlockEdge,
+  addNote,
+  addTask,
+  closeTask,
+  type Db,
+  ensureWorkstream,
+  openDb,
+  registerDelegateCall,
+  SchemaTooNewError,
+} from "@mu-crew/mu";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { computeUnblocksCounts, createMuAdapter } from "../src/server/adapters/mu.js";
+
+let dir: string;
+let path: string;
+let db: Db;
+
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), "mural-mu-"));
+  path = join(dir, "mu.db");
+  db = openDb({ path });
+  ensureWorkstream(db, "w");
+});
+afterEach(() => {
+  db.close();
+  rmSync(dir, { recursive: true, force: true });
+});
+
+const add = (id: string) => addTask(db, { localId: id, workstream: "w", title: `T ${id}` });
+const block = (blocker: string, blocked: string) => addBlockEdge(db, "w", blocked, blocker);
+const close = (id: string) => closeTask(db, id, { workstream: "w", evidence: "done" });
+
+describe("computeUnblocksCounts (pure)", () => {
+  const open = (...ids: string[]) => ids.map((id) => ({ id, status: "OPEN" }));
+  it("diamond a=3 b=1 c=1 d=0", () => {
+    const m = computeUnblocksCounts(open("a", "b", "c", "d"), [
+      { from: "a", to: "b" },
+      { from: "a", to: "c" },
+      { from: "b", to: "d" },
+      { from: "c", to: "d" },
+    ]);
+    expect([m.get("a"), m.get("b"), m.get("c"), m.get("d")]).toEqual([3, 1, 1, 0]);
+  });
+  it("closed intermediate is walked, not counted: a=1", () => {
+    const m = computeUnblocksCounts(
+      [
+        { id: "a", status: "OPEN" },
+        { id: "b", status: "CLOSED" },
+        { id: "d", status: "OPEN" },
+      ],
+      [
+        { from: "a", to: "b" },
+        { from: "b", to: "d" },
+      ],
+    );
+    expect(m.get("a")).toBe(1);
+  });
+  it("cycle a<->b terminates with 1/1", () => {
+    const m = computeUnblocksCounts(open("a", "b"), [
+      { from: "a", to: "b" },
+      { from: "b", to: "a" },
+    ]);
+    expect([m.get("a"), m.get("b")]).toEqual([1, 1]);
+  });
+});
+
+describe("mu adapter", () => {
+  it("not_initialized when the DB is missing", async () => {
+    const a = createMuAdapter({ dbPath: join(dir, "nope.db") });
+    const r = await a.readOverview();
+    expect(r.health.status).toBe("not_initialized");
+    expect(r.data).toBeNull();
+  });
+
+  it("version_mismatch when the SDK refuses the DB (SchemaTooNewError)", async () => {
+    const a = createMuAdapter({
+      dbPath: path,
+      openDb: () => {
+        throw new SchemaTooNewError(99, 13);
+      },
+    });
+    for (const r of [await a.readOverview(), await a.readWorkstreamGraph("w")]) {
+      expect(r.health.status).toBe("version_mismatch");
+      expect(r.data).toBeNull();
+    }
+  });
+
+  it("io_error on a corrupt file", async () => {
+    const bad = join(dir, "bad.db");
+    writeFileSync(bad, "not a sqlite database at all, just text".repeat(50));
+    const r = await createMuAdapter({ dbPath: bad }).readOverview();
+    expect(r.health.status).toBe("io_error");
+  });
+
+  it("happy path: overview, graph with blocks/judges, unblocksCount, closed collapsing", async () => {
+    for (const id of ["a", "b", "c", "d", "old"]) add(id);
+    block("a", "b");
+    block("a", "c");
+    block("b", "d");
+    block("c", "d");
+    close("old");
+    addNote(db, "a", "hello", { workstream: "w", author: "me" });
+    registerDelegateCall(db, {
+      callId: "call1",
+      caller: "me",
+      workstream: "w",
+      request: { text: "check it", model: "m1" },
+      record: { workstream: "w", task: "a" },
+    });
+
+    const a = createMuAdapter({ dbPath: path });
+    const ov = await a.readOverview();
+    expect(ov.health.status).toBe("ok");
+    const w = ov.data?.workstreams.find((x) => x.name === "w");
+    expect(w?.closedTasks).toBe(1);
+    expect(w?.openTasks).toBeGreaterThanOrEqual(4);
+
+    const g = (await a.readWorkstreamGraph("w")).data;
+    expect(g).not.toBeNull();
+    const n = (id: string) => g?.nodes.find((x) => x.id === id);
+    expect(n("a")?.unblocksCount).toBe(3);
+    expect(n("d")?.unblocksCount).toBe(0);
+    expect(n("old")).toBeUndefined();
+    expect(g?.collapsedClosed).toBe(1);
+    expect(g?.edges.filter((e) => e.kind === "blocks")).toHaveLength(4);
+    expect(g?.edges).toContainEqual({ from: "w/a", to: "w/b", kind: "blocks" });
+    expect(g?.edges.filter((e) => e.kind === "judges")).toHaveLength(1);
+    expect(n("a")?.checksTally?.pending).toBe(1);
+    const delegateNode = g?.nodes.find((x) => x.kind === "delegate");
+    expect(delegateNode?.model).toBe("m1");
+
+    const all = (await a.readWorkstreamGraph("w", { closed: true })).data;
+    expect(all?.nodes.some((x) => x.id === "old")).toBe(true);
+    expect(all?.collapsedClosed).toBeUndefined();
+
+    const det = (await a.readTaskDetail("w", "a")).data;
+    expect(det?.notes.map((x) => x.text)).toContain("hello");
+    expect(det?.delegates[0]?.callId).toBe("call1");
+    expect((await a.readTaskDetail("w", "zzz")).data).toBeNull();
+    expect((await a.readWorkstreamGraph("missing")).data).toBeNull();
+    a.close();
+  });
+});

@@ -15,8 +15,8 @@
     "build": "tsup && vite build",
     "dev": "vite",
     "test": "vitest run",
-    "lint": "biome check src *.config.ts package.json tsconfig.json biome.json",
-    "lint:fix": "biome check --write src *.config.ts",
+    "lint": "biome check src test *.config.ts package.json tsconfig.json biome.json",
+    "lint:fix": "biome check --write src test *.config.ts",
     "typecheck": "tsc --noEmit",
     "check": "npm run typecheck && npm run lint && npm run test && npm run build"
   },
