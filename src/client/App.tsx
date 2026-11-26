@@ -1,18 +1,83 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import type { NextItem } from "../shared/types";
+import type {
+  ActionTarget,
+  AgentSummary,
+  NextItem,
+  SessionBinding,
+  WorkNode,
+} from "../shared/types";
 import { CommandPalette, type PaletteItem } from "./components/CommandPalette";
 import { ShortcutHelp } from "./components/ShortcutHelp";
 import { TopBar, type View } from "./components/TopBar";
 import { useMuralSnapshot } from "./hooks/useMuralSnapshot";
 import { isTypingTarget } from "./lib/nav";
+import { GraphView } from "./views/GraphView";
 import { NextView } from "./views/NextView";
+import { TaskDetailView } from "./views/TaskDetailView";
+import { ThreadView } from "./views/ThreadView";
+
+type DetailTarget =
+  | {
+      kind: "thread";
+      sessionKey: string;
+      binding?: SessionBinding;
+      target?: ActionTarget;
+      jumpTarget?: string;
+      blocked?: boolean;
+      workstream?: string;
+      current?: string;
+      unblocks?: number;
+    }
+  | {
+      kind: "task";
+      workstream: string;
+      id: string;
+      bindings?: SessionBinding[];
+    };
+
+function actionTargetForAgent(agent: AgentSummary): ActionTarget | undefined {
+  if (agent.target) return agent.target;
+  if (agent.workstream && agent.name) {
+    return {
+      kind: "mu",
+      workstream: agent.workstream,
+      agent: agent.name,
+      harness: agent.harness,
+    };
+  }
+  if (agent.jumpTarget) {
+    return { kind: "murmur", jumpTarget: agent.jumpTarget };
+  }
+  return undefined;
+}
+
+function bindingFromAgent(agent: AgentSummary, sessionKey: string): SessionBinding {
+  return {
+    sessionKey,
+    harness: agent.harness,
+    host: agent.host ?? "local",
+    ...(agent.placement ? { placement: agent.placement } : {}),
+    resolution: agent.placement?.placement === "remote_loop" ? "remote" : "heuristic",
+    taskKey: agent.taskKey ?? null,
+    role: agent.workstream ? "worker" : "standalone",
+    active: true,
+  };
+}
+
+function splitTaskKey(taskKey?: string): { workstream: string; id: string } | null {
+  if (!taskKey) return null;
+  const idx = taskKey.indexOf("/");
+  if (idx <= 0 || idx === taskKey.length - 1) return null;
+  return { workstream: taskKey.slice(0, idx), id: taskKey.slice(idx + 1) };
+}
 
 export function App() {
   const { snapshot, reconnecting } = useMuralSnapshot();
   const [view, setView] = useState<View>("next");
+  const [activeWorkstream, setActiveWorkstream] = useState<string | undefined>(undefined);
+  const [detail, setDetail] = useState<DetailTarget | null>(null);
   const [palette, setPalette] = useState(false);
   const [help, setHelp] = useState(false);
-  const [opened, setOpened] = useState<NextItem | null>(null);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -21,42 +86,157 @@ export function App() {
         setPalette((p) => !p);
       } else if (e.key === "?" && !isTypingTarget(e.target)) {
         setHelp((h) => !h);
-      } else if (e.key === "Escape") {
-        setHelp(false);
+      } else if (e.key === "Escape" && !isTypingTarget(e.target)) {
+        if (help) setHelp(false);
+        else if (detail) setDetail(null);
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, []);
+  }, [help, detail]);
 
   const next = snapshot?.next ?? [];
-  const graphCount = snapshot?.workstreams.length ?? 0;
-  const onOpen = useCallback((i: NextItem) => setOpened(i), []);
+  const agents = snapshot?.agents ?? [];
+  const workstreams = snapshot?.workstreams ?? [];
+  const graphCount = workstreams.length;
+
+  const findAgent = useCallback(
+    (idOrKey?: string) => (idOrKey ? agents.find((a) => a.id === idOrKey) : undefined),
+    [agents],
+  );
+
+  const openSession = useCallback(
+    (sessionKey: string, extra?: { workstream?: string; current?: string }) => {
+      const agent = findAgent(sessionKey);
+      const target = agent ? actionTargetForAgent(agent) : undefined;
+      const binding = agent ? bindingFromAgent(agent, sessionKey) : undefined;
+      setDetail({
+        kind: "thread",
+        sessionKey,
+        ...(binding ? { binding } : {}),
+        ...(target ? { target } : {}),
+        ...(agent?.jumpTarget ? { jumpTarget: agent.jumpTarget } : {}),
+        blocked:
+          agent?.state === "blocked" || agent?.state === "permission" || agent?.state === "input",
+        ...(extra?.workstream ? { workstream: extra.workstream } : {}),
+        ...(extra?.current ? { current: extra.current } : {}),
+      });
+    },
+    [findAgent],
+  );
+
+  const openTask = useCallback((taskKey: string) => {
+    const parsed = splitTaskKey(taskKey);
+    if (!parsed) return;
+    setDetail({ kind: "task", workstream: parsed.workstream, id: parsed.id });
+  }, []);
+
+  const onOpenNext = useCallback(
+    (item: NextItem) => {
+      if (item.sessionKey) {
+        const parsed = splitTaskKey(item.taskKey);
+        const agent = findAgent(item.sessionKey);
+        const target = agent
+          ? actionTargetForAgent(agent)
+          : item.jumpTarget
+            ? { kind: "murmur" as const, jumpTarget: item.jumpTarget }
+            : undefined;
+        const binding = agent ? bindingFromAgent(agent, item.sessionKey) : undefined;
+        setDetail({
+          kind: "thread",
+          sessionKey: item.sessionKey,
+          ...(binding ? { binding } : {}),
+          ...(target ? { target } : {}),
+          ...(item.jumpTarget ? { jumpTarget: item.jumpTarget } : {}),
+          blocked: item.kind === "permission" || item.kind === "input" || item.kind === "blocked",
+          ...(parsed ? { workstream: parsed.workstream, current: parsed.id } : {}),
+        });
+        return;
+      }
+      if (item.taskKey) {
+        openTask(item.taskKey);
+      }
+    },
+    [findAgent, openTask],
+  );
+
+  const onOpenNode = useCallback(
+    (node: WorkNode) => {
+      const parsed = splitTaskKey(node.key);
+      const activeBinding = node.sessionBindings.find((b) => b.active) ?? node.sessionBindings[0];
+      if (activeBinding) {
+        const agent = findAgent(activeBinding.sessionKey);
+        const target = agent ? actionTargetForAgent(agent) : undefined;
+        setDetail({
+          kind: "thread",
+          sessionKey: activeBinding.sessionKey,
+          binding: activeBinding,
+          ...(target ? { target } : {}),
+          ...(agent?.jumpTarget ? { jumpTarget: agent.jumpTarget } : {}),
+          ...(parsed ? { workstream: parsed.workstream, current: node.id } : {}),
+          unblocks: node.unblocksCount,
+        });
+        return;
+      }
+      if (parsed) {
+        setDetail({
+          kind: "task",
+          workstream: parsed.workstream,
+          id: parsed.id,
+          bindings: node.sessionBindings,
+        });
+      }
+    },
+    [findAgent],
+  );
+
+  const onSwitchView = useCallback((nextView: View) => {
+    setDetail(null);
+    setView(nextView);
+  }, []);
+
+  const onOpenGraph = useCallback((ws: string) => {
+    setActiveWorkstream(ws);
+    setDetail(null);
+    setView("graph");
+  }, []);
 
   const items = useMemo<PaletteItem[]>(
     () => [
-      { id: "v:next", label: "Go to Next", hint: "view", run: () => setView("next") },
-      { id: "v:graph", label: "Go to Graph", hint: "view", run: () => setView("graph") },
+      { id: "v:next", label: "Go to Next", hint: "view", run: () => onSwitchView("next") },
+      { id: "v:graph", label: "Go to Graph", hint: "view", run: () => onSwitchView("graph") },
       { id: "help", label: "Show keyboard shortcuts", hint: "?", run: () => setHelp(true) },
+      ...workstreams.map((w) => ({
+        id: `ws:${w.name}`,
+        label: `Graph: ${w.name}`,
+        hint: "workstream",
+        run: () => onOpenGraph(w.name),
+      })),
       ...next.map((i) => ({
         id: `n:${i.id}`,
         label: i.title,
         hint: `next · ${i.kind}`,
-        keywords: i.summary,
-        run: () => {
-          setView("next");
-          setOpened(i);
-        },
+        keywords: `${i.summary} ${i.workstream ?? ""} ${i.taskKey ?? ""}`,
+        run: () => onOpenNext(i),
+      })),
+      ...agents.map((a) => ({
+        id: `a:${a.id}`,
+        label: a.name,
+        hint: `agent · ${a.harness} · ${a.state}`,
+        keywords: `${a.host ?? ""} ${a.workstream ?? ""} ${a.taskKey ?? ""}`,
+        run: () => openSession(a.id),
       })),
     ],
-    [next],
+    [next, agents, workstreams, onSwitchView, onOpenGraph, onOpenNext, openSession],
   );
+
+  const keysEnabled = !palette && !help;
 
   return (
     <div className="flex h-screen flex-col bg-[#0e0f12] bg-[radial-gradient(#2a2d35_1px,transparent_1px)] [background-size:20px_20px] text-zinc-200">
       <TopBar
         view={view}
-        onView={setView}
+        onView={onSwitchView}
         nextCount={next.length}
         graphCount={graphCount}
         health={snapshot?.health}
@@ -64,18 +244,44 @@ export function App() {
         onPalette={() => setPalette(true)}
       />
       <main className="flex-1 overflow-auto">
-        {view === "next" ? (
-          <>
-            <NextView items={next} onOpen={onOpen} keysEnabled={!palette && !help} />
-            {opened && (
-              <p className="mx-auto max-w-3xl px-4 text-xs text-zinc-500">
-                Selected: {opened.taskKey ?? opened.sessionKey ?? opened.id} (Thread/Task detail:
-                pending)
-              </p>
-            )}
-          </>
+        {detail?.kind === "thread" ? (
+          <ThreadView
+            sessionKey={detail.sessionKey}
+            binding={detail.binding}
+            target={detail.target}
+            jumpTarget={detail.jumpTarget}
+            blocked={detail.blocked ?? false}
+            crumbs={
+              detail.workstream && detail.current
+                ? {
+                    workstream: detail.workstream,
+                    current: detail.current,
+                    ...(detail.unblocks !== undefined ? { unblocks: detail.unblocks } : {}),
+                  }
+                : undefined
+            }
+            onOpenTask={openTask}
+            onOpenGraph={onOpenGraph}
+            onOpenSession={openSession}
+          />
+        ) : detail?.kind === "task" ? (
+          <TaskDetailView
+            workstream={detail.workstream}
+            id={detail.id}
+            {...(detail.bindings ? { bindings: detail.bindings } : {})}
+            onOpenSession={openSession}
+            onOpenGraph={onOpenGraph}
+          />
+        ) : view === "next" ? (
+          <NextView items={next} onOpen={onOpenNext} keysEnabled={keysEnabled} />
         ) : (
-          <p className="p-4 text-sm text-zinc-500">Graph view: pending.</p>
+          <GraphView
+            workstreams={workstreams}
+            {...(activeWorkstream ? { workstream: activeWorkstream } : {})}
+            onOpen={onOpenNode}
+            onBranch={onOpenNode}
+            keysEnabled={keysEnabled}
+          />
         )}
       </main>
       <CommandPalette open={palette} items={items} onClose={() => setPalette(false)} />
