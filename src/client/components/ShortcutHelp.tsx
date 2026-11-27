@@ -15,8 +15,10 @@ export const SHORTCUT_SECTIONS: ShortcutSection[] = [
     title: "Navigation",
     rows: [
       ["g n / g a / g g / g o", "Go to Next / Agents / Graph / Goal (second key within 1s)"],
-      ["j / ↓", "Next item (Next, Agents, Goal)"],
-      ["k / ↑", "Previous item (Next, Agents, Goal)"],
+      ["j / ↓", "Next item (scroll follows active item)"],
+      ["k / ↑", "Previous item (scroll follows active item)"],
+      ["0 / Home", "Jump to top / first item"],
+      ["G / End", "Jump to bottom / last item"],
       ["Enter", "Open selected item"],
       ["/", "Focus filter / search"],
       ["Esc", "Leave filter; clear Next filters"],

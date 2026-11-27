@@ -68,12 +68,19 @@ export function NextView({
   const [filter, setFilter] = useState<NextFilter>(initialFilter);
   const [index, setIndex] = useState(0);
   const search = useRef<HTMLInputElement>(null);
+  const listRef = useRef<HTMLUListElement>(null);
   /** Item whose Abort awaits an explicit inline confirmation. */
   const [confirmAbort, setConfirmAbort] = useState<string | null>(null);
   const [status, setStatus] = useState<{ id: string; tone: Tone; text: string } | null>(null);
   const [pending, setPending] = useState<string | null>(null);
   const shown = filterNext(items, filter);
   const sel = Math.min(index, Math.max(shown.length - 1, 0));
+
+  useEffect(() => {
+    void sel;
+    const el = listRef.current?.querySelector<HTMLElement>('[aria-current="true"]');
+    el?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  }, [sel]);
 
   useEffect(() => {
     if (!keysEnabled) return;
@@ -148,7 +155,7 @@ export function NextView({
       {shown.length === 0 ? (
         <p className="py-8 text-center text-sm text-zinc-500">Nothing needs you.</p>
       ) : (
-        <ul className="flex flex-col gap-2">
+        <ul ref={listRef} className="flex flex-col gap-2">
           {shown.map((item, i) => (
             <li
               key={item.id}

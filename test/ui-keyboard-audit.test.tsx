@@ -164,10 +164,12 @@ describe("ShortcutHelp", () => {
       ["components/Composer.tsx", ['"Enter"', '"Escape"']],
     ],
     Navigation: [
+      ["lib/nav.ts", ['"j"', '"k"', '"G"', '"End"', '"Home"', '"0"']],
       ["views/NextView.tsx", ['"Enter"', '"/"', '"Escape"']],
-      ["views/AgentsView.tsx", ['"j"', '"k"', '"Enter"', '"/"']],
+      ["views/AgentsView.tsx", ['"Enter"', '"/"']],
       ["App.tsx", ['e.key !== "u"']],
     ],
+    Task: [["views/TaskDetailView.tsx", ['"j"', '"k"', '"G"', '"Home"', '"r"', '"c"']]],
     Global: [["App.tsx", ['"?"', '"k"']]],
   };
   it("every documented handler key literal exists in its owning source", () => {

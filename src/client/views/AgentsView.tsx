@@ -3,7 +3,7 @@ import type { AgentSummary } from "../../shared/types";
 import { PlacementBadge, SourceBadge } from "../components/Badges";
 import { HarnessAvatar, ThreadMark } from "../components/Vocab";
 import { fuzzyFilter } from "../lib/fuzzy";
-import { isTypingTarget } from "../lib/nav";
+import { isTypingTarget, navIndex } from "../lib/nav";
 
 const STATE_TONE: Record<string, string> = {
   busy: "border-sky-500/60 bg-sky-500/15 text-sky-300",
@@ -31,6 +31,7 @@ export function AgentsView({ agents, onOpen, keysEnabled }: Props) {
   const [query, setQuery] = useState("");
   const [index, setIndex] = useState(0);
   const search = useRef<HTMLInputElement>(null);
+  const listRef = useRef<HTMLUListElement>(null);
 
   const shown = useMemo(
     () =>
@@ -45,21 +46,26 @@ export function AgentsView({ agents, onOpen, keysEnabled }: Props) {
   const sel = shown.length ? Math.min(index, shown.length - 1) : -1;
 
   useEffect(() => {
+    void sel;
+    const el = listRef.current?.querySelector<HTMLElement>('[aria-current="true"]');
+    el?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  }, [sel]);
+
+  useEffect(() => {
     if (!keysEnabled) return;
     const onKey = (e: KeyboardEvent) => {
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
       if (isTypingTarget(e.target)) {
         if (e.key === "Escape") (e.target as HTMLElement).blur();
         return;
       }
-      if (e.key === "/") {
+      const n = navIndex(e.key, Math.max(sel, 0), shown.length);
+      if (n !== null) {
+        e.preventDefault();
+        setIndex(n);
+      } else if (e.key === "/") {
         e.preventDefault();
         search.current?.focus();
-      } else if (e.key === "j" || e.key === "ArrowDown") {
-        e.preventDefault();
-        setIndex((i) => Math.min(i + 1, Math.max(0, shown.length - 1)));
-      } else if (e.key === "k" || e.key === "ArrowUp") {
-        e.preventDefault();
-        setIndex((i) => Math.max(0, i - 1));
       } else if (e.key === "Enter" && sel >= 0) {
         e.preventDefault();
         const item = shown[sel];
@@ -90,7 +96,7 @@ export function AgentsView({ agents, onOpen, keysEnabled }: Props) {
       {shown.length === 0 ? (
         <p className="py-8 text-center text-sm text-zinc-500">No live agents.</p>
       ) : (
-        <ul className="flex flex-col gap-2">
+        <ul ref={listRef} className="flex flex-col gap-2">
           {shown.map((a, i) => {
             const tone =
               STATE_TONE[a.state.toLowerCase()] ?? "border-zinc-700 bg-zinc-800/50 text-zinc-300";

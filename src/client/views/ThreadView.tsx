@@ -870,11 +870,13 @@ function ThreadBody({
         }
       } else if (e.key === "/") {
         focusSearchOnSlash(e, search.current);
-      } else if (e.key === "G") {
+      } else if (e.key === "G" || e.key === "End") {
         e.preventDefault();
+        if (activeItemIdx >= 0 && rendered.length > 0) setActiveItemIdx(rendered.length - 1);
         scrollToBottom("smooth");
-      } else if (e.key === "Home") {
+      } else if (e.key === "Home" || e.key === "0") {
         e.preventDefault();
+        if (activeItemIdx >= 0 && rendered.length > 0) setActiveItemIdx(0);
         scroller.current?.scrollTo({ top: 0, behavior: "smooth" });
       } else if (e.key === "\\") {
         e.preventDefault();

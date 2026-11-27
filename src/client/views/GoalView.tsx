@@ -152,6 +152,12 @@ export function GoalBody({
 }: GoalViewProps & { data: GoalData }) {
   const goalKey = data.goalKey;
   const [brushed, setBrushed] = useState<string>(selected ?? goalKey);
+  useEffect(() => {
+    void brushed;
+    document
+      .querySelector<HTMLElement>('[data-goal-view] [aria-current="true"]')
+      ?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  }, [brushed]);
   // History (Alt+[ / Alt+]) can change `selected` while mounted: follow it.
   useEffect(() => {
     setBrushed(selected ?? goalKey);
@@ -250,6 +256,14 @@ export function GoalBody({
       } else if (e.key === "k" || e.key === "ArrowUp") {
         e.preventDefault();
         const r = rows[Math.max(0, i - 1)];
+        if (r) brush(r.key);
+      } else if (e.key === "G" || e.key === "End") {
+        e.preventDefault();
+        const r = rows[rows.length - 1];
+        if (r) brush(r.key);
+      } else if (e.key === "Home" || e.key === "0") {
+        e.preventDefault();
+        const r = rows[0];
         if (r) brush(r.key);
       } else if (e.key === "Enter" || e.key === " ") {
         e.preventDefault();

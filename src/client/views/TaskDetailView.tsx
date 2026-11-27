@@ -90,6 +90,14 @@ function Body({
         if (detail.notes.length === 0) return;
         e.preventDefault();
         setActiveNote((i) => (i <= 0 ? 0 : i - 1));
+      } else if (e.key === "G" || e.key === "End") {
+        if (detail.notes.length === 0) return;
+        e.preventDefault();
+        setActiveNote(detail.notes.length - 1);
+      } else if (e.key === "Home" || e.key === "0") {
+        if (detail.notes.length === 0) return;
+        e.preventDefault();
+        setActiveNote(0);
       } else if (e.key === "r" && onComment && activeNote >= 0) {
         const n = detail.notes[activeNote];
         if (n) {
