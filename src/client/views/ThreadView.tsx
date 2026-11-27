@@ -1,6 +1,7 @@
 import {
   Component,
   type ReactNode,
+  useCallback,
   useContext,
   useEffect,
   useLayoutEffect,
@@ -535,6 +536,13 @@ export function ThreadView(props: ThreadViewProps) {
   return <p className="p-4 text-sm text-zinc-500">Loading thread…</p>;
 }
 
+/** One right-panel view, for the sidebar ← back stack. */
+interface SideState {
+  preview: PreviewTarget | null;
+  tab: ActiveTab;
+  drawerOpen: boolean;
+}
+const SIDE_HISTORY = 20;
 const DEFAULT_VISIBLE_ITEMS = 12;
 const LOAD_MORE_STEP = 20;
 const STICK_PX = 64;
@@ -593,6 +601,33 @@ function ThreadBody({
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [tab, setTab] = useState<ActiveTab>(loadDrawerTab);
   const [preview, setPreview] = useState<PreviewTarget | null>(null);
+  // Sidebar history: every view the right panel showed before the current one (drawer tab or
+  // artifact preview), so links inside artifacts / drawer → artifact can go ← back.
+  const [sideStack, setSideStack] = useState<SideState[]>([]);
+  const side = useRef<SideState>({ preview: null, tab, drawerOpen: false });
+  side.current = { preview, tab, drawerOpen };
+  const pushSide = useCallback(() => {
+    const c = side.current;
+    if (c.preview || c.drawerOpen) setSideStack((st) => [...st.slice(-(SIDE_HISTORY - 1)), c]);
+  }, []);
+  const openPreview = useCallback(
+    (t: PreviewTarget) => {
+      pushSide();
+      setPreview(t);
+    },
+    [pushSide],
+  );
+  const sideBack = () => {
+    const prev = sideStack[sideStack.length - 1];
+    if (!prev) {
+      setPreview(null);
+      return;
+    }
+    setSideStack((st) => st.slice(0, -1));
+    setPreview(prev.preview);
+    setTab(prev.tab);
+    setDrawerOpen(prev.drawerOpen);
+  };
   const search = useRef<HTMLInputElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
   const savedScroll = loadViewState(threadStateKey).scrollTop;
@@ -649,10 +684,10 @@ function ThreadBody({
 
   const fileLinks = useMemo<FileLinks>(
     () => ({
-      openFile: (r) => setPreview({ type: "file", ...r }),
-      openHtml: (html, title) => setPreview({ type: "html", html, title }),
+      openFile: (r) => openPreview({ type: "file", ...r }),
+      openHtml: (html, title) => openPreview({ type: "html", html, title }),
     }),
-    [],
+    [openPreview],
   );
   const remote =
     binding?.resolution === "remote" ||
@@ -673,6 +708,7 @@ function ThreadBody({
     setAllRuns(null);
     setUnseen(0);
     setPreview(null);
+    setSideStack([]);
     prevCount.current = 0;
   }, [sessionKey]);
 
@@ -765,6 +801,7 @@ function ThreadBody({
   );
 
   const openTab = (t: ActiveTab) => {
+    if (preview || (drawerOpen && tab !== t)) pushSide();
     setPreview(null);
     setTab(t);
     setDrawerOpen(true);
@@ -772,6 +809,7 @@ function ThreadBody({
   };
   const closeDrawer = () => {
     setPreview(null);
+    setSideStack([]);
     setDrawerOpen(false);
   };
   const toggleTab = (t: DrawerTab) => (drawerOpen && tab === t ? closeDrawer() : openTab(t));
@@ -890,6 +928,10 @@ function ThreadBody({
         if (it?.kind === "work_run") {
           setToggled((t) => ({ ...t, [it.id]: !isExpanded(it) }));
         }
+      } else if (e.key === "Backspace" && (preview || (drawerOpen && sideStack.length > 0))) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        sideBack();
       } else if (e.key === "/") {
         focusSearchOnSlash(e, search.current);
       } else if (e.key === "G" || e.key === "End") {
@@ -1368,7 +1410,11 @@ function ThreadBody({
               <ArtifactPreview
                 target={preview}
                 sessionKey={sessionKey}
-                onClose={() => setPreview(null)}
+                onClose={() => {
+                  setPreview(null);
+                  setSideStack([]);
+                }}
+                onBack={sideBack}
                 onAddComment={add}
               />
             )}
@@ -1376,7 +1422,8 @@ function ThreadBody({
               open={drawerOpen && !preview}
               tab={tab}
               onTab={openTab}
-              onClose={() => setDrawerOpen(false)}
+              onClose={closeDrawer}
+              onBack={sideStack.length > 0 ? sideBack : undefined}
               outline={outline}
               onJump={jumpTo}
               taskKey={taskKey}

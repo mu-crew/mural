@@ -320,11 +320,13 @@ export function ThreadDrawer({
   onOpenSession,
   artifacts,
   onOpenArtifact,
+  onBack,
 }: {
   open: boolean;
   tab: ActiveTab;
   onTab: (t: DrawerTab) => void;
   onClose: () => void;
+  onBack?: (() => void) | undefined;
   outline: OutlineEntry[];
   activeOutlineId?: string | undefined;
   onJump: (e: OutlineEntry) => void;
@@ -382,6 +384,7 @@ export function ThreadDrawer({
         defaultWidth={wide ? 560 : 360}
         title={tabs}
         onClose={onClose}
+        onBack={onBack}
       >
         <div className="h-full min-h-0 overflow-y-auto p-2">
           {tab === "outline" && (

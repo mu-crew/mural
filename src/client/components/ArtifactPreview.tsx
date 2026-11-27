@@ -174,12 +174,14 @@ export function ArtifactPreview({
   target,
   sessionKey,
   onClose,
+  onBack,
   onAddComment,
   fetchImpl,
 }: {
   target: PreviewTarget;
   sessionKey: string;
   onClose: () => void;
+  onBack?: (() => void) | undefined;
   onAddComment?:
     | ((anchor: CommentAnchor, quote: string, body: string, kind: InlineComment["kind"]) => void)
     | undefined;
@@ -308,6 +310,7 @@ export function ArtifactPreview({
         storageKey="artifact-preview"
         defaultWidth={560}
         onClose={onClose}
+        onBack={onBack}
         headerActions={actions}
         title={
           <span data-preview-title className="font-medium" title={title}>

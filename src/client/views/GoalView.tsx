@@ -248,6 +248,29 @@ export function GoalBody({
     setBrushed(selected ?? goalKey);
   }, [selected, goalKey]);
   const [peek, setPeek] = useState<Peek | null>(null);
+  // Peek history: switching to another thread from inside the peek can go ← back.
+  const [peekStack, setPeekStack] = useState<Peek[]>([]);
+  const peekRef = useRef<Peek | null>(null);
+  peekRef.current = peek;
+  const stackRef = useRef<Peek[]>([]);
+  stackRef.current = peekStack;
+  const openPeek = useCallback((p: Peek) => {
+    const cur = peekRef.current;
+    if (cur && cur.sessionKey !== p.sessionKey) setPeekStack((st) => [...st.slice(-19), cur]);
+    setPeek(p);
+  }, []);
+  const closePeek = useCallback(() => {
+    setPeek(null);
+    setPeekStack([]);
+  }, []);
+  const peekBack = useCallback(() => {
+    const st = stackRef.current;
+    const prev = st[st.length - 1];
+    if (!prev) return false;
+    setPeekStack(st.slice(0, -1));
+    setPeek(prev);
+    return true;
+  }, []);
   const [expanded, setExpanded] = useState(false);
   const [bundle, setBundle] = useState<{ name: string; members: Set<string> } | null>(null);
   const [filter, setFilter] = useState("");
@@ -312,10 +335,10 @@ export function GoalBody({
     (key: string) => {
       onSelect?.(key);
       const s = peekFor(nodeByKey.get(key), data);
-      if (s) setPeek({ sessionKey: s });
+      if (s) openPeek({ sessionKey: s });
       else onOpenTask?.(key);
     },
-    [nodeByKey, data, onSelect, onOpenTask],
+    [nodeByKey, data, onSelect, onOpenTask, openPeek],
   );
   const toGoal = useCallback(() => {
     setBundle(null);
@@ -358,14 +381,17 @@ export function GoalBody({
       else if (e.key === "/") {
         e.preventDefault();
         filterInput.current?.focus();
+      } else if (e.key === "Backspace" && stackRef.current.length > 0) {
+        e.preventDefault();
+        peekBack();
       } else if (e.key === "Escape") {
-        if (peek) setPeek(null);
+        if (peek) closePeek();
         else setBundle(null);
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [keysEnabled, rows, brushed, brush, openRow, toGoal, peek]);
+  }, [keysEnabled, rows, brushed, brush, openRow, toGoal, peek, closePeek, peekBack]);
 
   const start = Math.max(0, Math.floor(scrollTop / ROW_H) - OVERSCAN);
   const end = Math.min(rows.length, Math.ceil((scrollTop + VIEW_H) / ROW_H) + OVERSCAN);
@@ -377,7 +403,7 @@ export function GoalBody({
     setPage(0);
   };
   const openReturn = (r: ReturnPort) =>
-    setPeek({ sessionKey: r.targetSessionKey, turn: r.targetEntryId });
+    openPeek({ sessionKey: r.targetSessionKey, turn: r.targetEntryId });
 
   const cone = new Set(data.nodes.map((n) => n.key));
   const liveOwnerList = Object.entries(data.liveOwners).map(([taskKey, info]) => {
@@ -447,7 +473,7 @@ export function GoalBody({
           {r.call.sessionKey && (
             <button
               type="button"
-              onClick={() => setPeek({ sessionKey: r.call.sessionKey as string })}
+              onClick={() => openPeek({ sessionKey: r.call.sessionKey as string })}
               className="text-zinc-400 hover:underline"
             >
               {GLYPH.thread} thread
@@ -509,7 +535,7 @@ export function GoalBody({
                   type="button"
                   data-orchestrator={agent.sessionKey ?? agent.id}
                   title={`orchestrator — ${ops} mu op${ops === 1 ? "" : "s"} on this goal (${verbs.join(", ")}) · mu:ops · durable`}
-                  onClick={() => setPeek({ sessionKey: agent.sessionKey ?? agent.id })}
+                  onClick={() => openPeek({ sessionKey: agent.sessionKey ?? agent.id })}
                   className="inline-flex items-center gap-2 rounded-full border-2 border-violet-400 bg-violet-600/40 py-1 pl-1 pr-3 text-xs font-semibold text-white shadow-[0_0_12px_rgba(139,92,246,0.45)] ring-1 ring-violet-300/40 hover:bg-violet-600/60"
                 >
                   <span className="rounded-full bg-violet-500 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-white">
@@ -541,7 +567,7 @@ export function GoalBody({
                   title={`${info.receipt.source} · ${info.receipt.durability}`}
                   onClick={() => {
                     select(taskKey);
-                    if (info.sessionKey) setPeek({ sessionKey: info.sessionKey });
+                    if (info.sessionKey) openPeek({ sessionKey: info.sessionKey });
                     else openRow(taskKey);
                   }}
                   className="inline-flex items-center gap-1.5 rounded-full border border-sky-500/60 bg-sky-950/60 px-2.5 py-1 text-xs font-medium text-sky-100 hover:bg-sky-900/70"
@@ -763,7 +789,7 @@ export function GoalBody({
                       data-wave-turn
                       title={`${w.receipt.source} · ${w.receipt.precision} · ${w.receipt.durability}`}
                       onClick={() =>
-                        setPeek({ sessionKey: w.callerSessionKey as string, turn: w.callerTurnId })
+                        openPeek({ sessionKey: w.callerSessionKey as string, turn: w.callerTurnId })
                       }
                       className="ml-auto text-sky-300 hover:underline"
                     >
@@ -826,7 +852,7 @@ export function GoalBody({
                 <ForkMark origin={f.originEntryId} />{" "}
                 <button
                   type="button"
-                  onClick={() => setPeek({ sessionKey: f.childSessionKey })}
+                  onClick={() => openPeek({ sessionKey: f.childSessionKey })}
                   className="font-mono text-sky-300 hover:underline"
                 >
                   {f.childSessionKey}
@@ -886,7 +912,8 @@ export function GoalBody({
                   Open full
                 </button>
               }
-              onClose={() => setPeek(null)}
+              onClose={closePeek}
+              onBack={peekStack.length > 0 ? peekBack : undefined}
             >
               <ThreadView
                 key={peek.sessionKey}

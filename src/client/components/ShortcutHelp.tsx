@@ -58,6 +58,7 @@ export const SHORTCUT_SECTIONS: ShortcutSection[] = [
       ["/", "Search thread"],
       ["[ / ]", "Previous / next prompt"],
       ["\\", "Toggle drawer"],
+      ["Backspace", "Side panel ← back (artifact → previous artifact / drawer tab)"],
       ["1 / 2 / 3 / 4", "Outline / Task & Verdicts / Lineage / Artifacts"],
       ["d", "Worktree diff"],
       ["O", "Expand / collapse all work runs"],

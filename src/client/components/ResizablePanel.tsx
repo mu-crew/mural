@@ -44,6 +44,7 @@ export function ResizablePanel({
   title,
   headerActions,
   onClose,
+  onBack,
   children,
   defaultWidth = DEFAULT_WIDTH,
   label,
@@ -52,6 +53,8 @@ export function ResizablePanel({
   title?: ReactNode;
   headerActions?: ReactNode;
   onClose?: (() => void) | undefined;
+  /** Sidebar history: shows a ← button that returns to the previous panel view. */
+  onBack?: (() => void) | undefined;
   children: ReactNode;
   defaultWidth?: number;
   label?: string;
@@ -129,6 +132,18 @@ export function ResizablePanel({
         className="absolute inset-y-0 -left-1 z-10 w-2 cursor-col-resize touch-none hover:bg-sky-500/40 focus:bg-sky-500/60 focus:outline-none"
       />
       <header className="flex items-center gap-2 border-b border-zinc-800 px-3 py-1.5">
+        {onBack && (
+          <button
+            type="button"
+            data-action="panel-back"
+            aria-label="Back"
+            title="Back (Backspace)"
+            onClick={onBack}
+            className="shrink-0 rounded border border-zinc-700 px-1.5 py-0.5 text-xs text-zinc-200 hover:bg-zinc-800"
+          >
+            ←
+          </button>
+        )}
         <div className="min-w-0 flex-1 truncate text-sm text-zinc-200">{title}</div>
         {headerActions}
         <button

@@ -72,3 +72,20 @@ describe("ResizablePanel markup", () => {
     expect(html).not.toContain("Collapse panel");
   });
 });
+
+describe("ResizablePanel sidebar back", () => {
+  it("renders a ← back button only when onBack is given", () => {
+    const withBack = renderToStaticMarkup(
+      <ResizablePanel storageKey="t" title="x" onBack={() => {}}>
+        body
+      </ResizablePanel>,
+    );
+    const without = renderToStaticMarkup(
+      <ResizablePanel storageKey="t" title="x">
+        body
+      </ResizablePanel>,
+    );
+    expect(withBack).toContain('data-action="panel-back"');
+    expect(without).not.toContain('data-action="panel-back"');
+  });
+});
