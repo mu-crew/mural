@@ -57,6 +57,16 @@ const ca = (uuid: string, parentUuid: string | null, mid: string, block: unknown
 describe("ClaudeJsonlReader", () => {
   const file = () => join(dir, "c.jsonl");
 
+  it("a valid-JSON null line degrades that line, not the transcript", () => {
+    writeFileSync(
+      file(),
+      `${jl(cu("u1", null, "hello"))}null\n${jl(ca("a1", "u1", "m1", { type: "text", text: "hi" }))}`,
+    );
+    const t = new ClaudeJsonlReader().read(b("claude"), file());
+    expect(t.capability).toBe("tree");
+    expect(Object.keys(t.nodes)).toEqual(["u1", "a1"]);
+  });
+
   it("folds blocks, treats tool_result siblings as non-branches, finds real branches", () => {
     writeFileSync(
       file(),

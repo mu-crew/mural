@@ -106,6 +106,16 @@ describe("PiJsonlReader", () => {
     expect(t.degraded).toContain("malformed_lines");
   });
 
+  it("valid-JSON non-object lines (null, 3, []) degrade the line, not the whole transcript", () => {
+    write(header, user("u1", null, "q"));
+    appendFileSync(file, "null\n3\n[]\n");
+    appendFileSync(file, line(asst("a1", "u1", [{ type: "text", text: "still here" }])));
+    const t = read();
+    expect(t.capability).toBe("tree");
+    expect(Object.keys(t.nodes)).toEqual(["u1", "a1"]);
+    expect(t.degraded).toContain("malformed_lines");
+  });
+
   it("resets on inode change and equal-size atomic rewrite", () => {
     const r = new PiJsonlReader();
     write(header, user("u1", null, "aaaa"));

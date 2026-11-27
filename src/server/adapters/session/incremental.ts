@@ -116,7 +116,10 @@ export abstract class IncrementalJsonlReader {
       for (const line of complete.toString("utf8").split("\n")) {
         if (!line.trim()) continue;
         try {
-          c.entries.push(JSON.parse(line));
+          const o: unknown = JSON.parse(line);
+          // Only objects are entries (a valid-JSON null / number / array is a malformed line).
+          if (o && typeof o === "object" && !Array.isArray(o)) c.entries.push(o as never);
+          else c.malformed++;
         } catch {
           c.malformed++;
         }
