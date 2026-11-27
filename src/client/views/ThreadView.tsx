@@ -579,6 +579,7 @@ function ThreadBody({
   const [picked, setPicked] = useState<string | null>(initialLeafId ?? null);
   const [query, setQuery] = useState(initialQuery);
   const [pending, setPending] = useState<PendingComment | null>(null);
+  const [activeItemIdx, setActiveItemIdx] = useState<number>(-1);
   const [showRetracted, setShowRetracted] = useState(false);
   const [visibleCount, setVisibleCount] = useState(DEFAULT_VISIBLE_ITEMS);
   const [atBottom, setAtBottom] = useState(true);
@@ -817,7 +818,56 @@ function ThreadBody({
         const which = escapeOverlay({ menuOpen, drawerOpen, tab });
         if (which === "diff") setTab(loadDrawerTab());
         else if (which === "drawer") setDrawerOpen(false);
+        else if (!which && activeItemIdx >= 0) {
+          setActiveItemIdx(-1);
+          e.stopImmediatePropagation();
+        }
         if (which && which !== "menu") e.stopImmediatePropagation();
+      } else if (e.key === "j") {
+        if (rendered.length === 0) return;
+        e.preventDefault();
+        const next = Math.min(rendered.length - 1, activeItemIdx < 0 ? 0 : activeItemIdx + 1);
+        setActiveItemIdx(next);
+        const it = rendered[next];
+        if (it) {
+          stuck.current = false;
+          setAtBottom(false);
+          scroller.current
+            ?.querySelector<HTMLElement>(`[data-item-id="${CSS.escape(it.id)}"]`)
+            ?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+        }
+      } else if (e.key === "k") {
+        if (rendered.length === 0) return;
+        e.preventDefault();
+        const prev = activeItemIdx <= 0 ? 0 : activeItemIdx - 1;
+        setActiveItemIdx(prev);
+        const it = rendered[prev];
+        if (it) {
+          stuck.current = false;
+          setAtBottom(false);
+          scroller.current
+            ?.querySelector<HTMLElement>(`[data-item-id="${CSS.escape(it.id)}"]`)
+            ?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+        }
+      } else if ((e.key === "r" || e.key === "c") && activeItemIdx >= 0) {
+        const it = rendered[activeItemIdx];
+        if (it) {
+          e.preventDefault();
+          const t = it.kind === "work_run" ? it.turns[it.turns.length - 1] : it.turn;
+          if (t) {
+            setPending({
+              anchor: { type: "turn", turnId: t.id },
+              quote: t.text.slice(0, 200) || t.role,
+              label: `Comment on ${t.role} turn`,
+            });
+          }
+        }
+      } else if (e.key === "Enter" && activeItemIdx >= 0) {
+        const it = rendered[activeItemIdx];
+        if (it?.kind === "work_run") {
+          e.preventDefault();
+          setToggled((t) => ({ ...t, [it.id]: !isExpanded(it) }));
+        }
       } else if (e.key === "/") {
         focusSearchOnSlash(e, search.current);
       } else if (e.key === "G") {
@@ -1176,11 +1226,26 @@ function ThreadBody({
                           {retractedCount === 1 ? "" : "s"}
                         </button>
                       )}
-                      {rendered.map((it, idx) => (
-                        <div key={it.id} data-item-id={it.id}>
-                          {renderItem(it, idx === rendered.length - 1)}
-                        </div>
-                      ))}
+                      {rendered.map((it, idx) => {
+                        const active = idx === activeItemIdx;
+                        return (
+                          // biome-ignore lint/a11y/noStaticElementInteractions: click selects item for j/k/r keyboard flow
+                          // biome-ignore lint/a11y/useKeyWithClickEvents: j/k/r handled at window level
+                          <div
+                            key={it.id}
+                            data-item-id={it.id}
+                            data-active={active ? "true" : undefined}
+                            onClick={() => setActiveItemIdx(idx)}
+                            className={
+                              active
+                                ? "rounded-md px-1 -mx-1 ring-1 ring-blue-400/50 bg-blue-500/[0.04]"
+                                : undefined
+                            }
+                          >
+                            {renderItem(it, idx === rendered.length - 1)}
+                          </div>
+                        );
+                      })}
                       {visible.length === 0 && (
                         <p data-empty className="mt-4 text-sm text-zinc-500">
                           {query ? "No turns match." : "No turns yet."}

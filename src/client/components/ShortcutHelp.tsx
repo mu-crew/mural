@@ -47,6 +47,9 @@ export const SHORTCUT_SECTIONS: ShortcutSection[] = [
   {
     title: "Thread",
     rows: [
+      ["j / k", "Move active turn / work run"],
+      ["r / c", "Comment on active turn"],
+      ["Enter", "Expand / collapse active work run"],
       ["Home", "Scroll to top"],
       ["G", "Scroll to latest"],
       ["/", "Search thread"],
@@ -62,7 +65,11 @@ export const SHORTCUT_SECTIONS: ShortcutSection[] = [
   },
   {
     title: "Task",
-    rows: [["c", "Comment on task (⌘↵ / Ctrl+Enter saves, Esc cancels)"]],
+    rows: [
+      ["j / k", "Move active note"],
+      ["r", "Comment on active note (⌘↵ posts immediately)"],
+      ["c", "Comment on task (⌘↵ posts immediately)"],
+    ],
   },
 ];
 

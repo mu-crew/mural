@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { SessionBinding, TaskDetail } from "../../shared/types";
 import { PlacementBadge } from "../components/Badges";
 import { BreadcrumbBar, type Crumbs } from "../components/Breadcrumb";
@@ -58,6 +58,9 @@ function Body({
   const beautify = useBeautify(detail);
   // Which comment box is open: the whole task, or a note by seq.
   const [commenting, setCommenting] = useState<number | "task" | null>(null);
+  // Active note index for j/k navigation + `r` reply.
+  const [activeNote, setActiveNote] = useState<number>(-1);
+  const noteListRef = useRef<HTMLOListElement>(null);
   const [added, setAdded] = useState(0);
   const [notice, setNotice] = useState<string | null>(null);
   useEffect(() => {
@@ -66,7 +69,11 @@ function Body({
     return () => clearTimeout(t);
   }, [notice]);
   useEffect(() => {
-    if (!onComment) return;
+    if (activeNote < 0 || activeNote >= detail.notes.length) return;
+    const el = noteListRef.current?.querySelector<HTMLElement>(`[data-note-idx="${activeNote}"]`);
+    el?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  }, [activeNote, detail.notes.length]);
+  useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement | null;
       const typing =
@@ -75,14 +82,32 @@ function Body({
         el?.tagName === "SELECT" ||
         !!el?.isContentEditable;
       if (e.metaKey || e.ctrlKey || e.altKey || modalOpen() || typing) return;
-      if (e.key === "c") {
+      if (e.key === "j" || e.key === "ArrowDown") {
+        if (detail.notes.length === 0) return;
+        e.preventDefault();
+        setActiveNote((i) => Math.min(detail.notes.length - 1, i < 0 ? 0 : i + 1));
+      } else if (e.key === "k" || e.key === "ArrowUp") {
+        if (detail.notes.length === 0) return;
+        e.preventDefault();
+        setActiveNote((i) => (i <= 0 ? 0 : i - 1));
+      } else if (e.key === "r" && onComment && activeNote >= 0) {
+        const n = detail.notes[activeNote];
+        if (n) {
+          e.preventDefault();
+          setCommenting(n.seq);
+        }
+      } else if (e.key === "c" && onComment) {
         e.preventDefault();
         setCommenting("task");
+      } else if (e.key === "Escape" && activeNote >= 0 && commenting === null) {
+        e.preventDefault();
+        e.stopPropagation();
+        setActiveNote(-1);
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [onComment]);
+  }, [onComment, detail.notes, activeNote, commenting]);
   const sessionKey = (bindings.find((b) => b.active) ?? bindings[0])?.sessionKey;
   const makeItem = (body: string, kind: Parameters<typeof taskComment>[1]["kind"]) => {
     const note =
@@ -228,24 +253,45 @@ function Body({
               <MarkdownBody text={beautify.markdown} />
             </div>
           )}
-          <ol data-notes className="space-y-2">
-            {detail.notes.map((n) => (
-              <li key={n.seq} className="rounded border border-zinc-700 p-2">
-                <div className="mb-1 flex items-center gap-2 text-[11px] text-zinc-500">
-                  <span>
-                    #{n.seq} · {n.kind} · {n.author} · {n.at}
-                  </span>
-                  <span className="ml-auto">{commentBtn(n.seq, "Comment")}</span>
-                </div>
-                {box(n.seq, `Comment on note #${n.seq}`)}
-                {beautify.mode === "beautified" && beautify.markdown !== null ? null : (
-                  <HumanizedNote
-                    text={n.text}
-                    mode={beautify.mode === "raw" ? "raw" : "formatted"}
-                  />
-                )}
-              </li>
-            ))}
+          <ol ref={noteListRef} data-notes className="space-y-2">
+            {detail.notes.map((n, idx) => {
+              const active = idx === activeNote;
+              return (
+                // biome-ignore lint/a11y/useKeyWithClickEvents: keyboard j/k navigation is handled at window level
+                <li
+                  key={n.seq}
+                  data-note-idx={idx}
+                  data-active={active ? "true" : undefined}
+                  onClick={() => setActiveNote(idx)}
+                  className={`rounded border p-2 transition-colors ${
+                    active
+                      ? "border-blue-400/70 bg-blue-500/5 ring-1 ring-blue-400/40"
+                      : "border-zinc-700"
+                  }`}
+                >
+                  <div className="mb-1 flex items-center gap-2 text-[11px] text-zinc-500">
+                    <span>
+                      #{n.seq} · {n.kind} · {n.author} · {n.at}
+                    </span>
+                    <span className="ml-auto flex items-center gap-1">
+                      {active && onComment && (
+                        <kbd className="rounded border border-zinc-700 px-1 font-mono text-[10px] text-zinc-400">
+                          r
+                        </kbd>
+                      )}
+                      {commentBtn(n.seq, "Comment")}
+                    </span>
+                  </div>
+                  {box(n.seq, `Comment on note #${n.seq}`)}
+                  {beautify.mode === "beautified" && beautify.markdown !== null ? null : (
+                    <HumanizedNote
+                      text={n.text}
+                      mode={beautify.mode === "raw" ? "raw" : "formatted"}
+                    />
+                  )}
+                </li>
+              );
+            })}
             {detail.notes.length === 0 && <li className="text-xs text-zinc-500">No notes.</li>}
           </ol>
         </div>
