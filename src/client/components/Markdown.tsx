@@ -193,8 +193,17 @@ export function MarkdownBody({ text }: { text: string }) {
               const f = parseFileRef(code);
               if (f) return <FileLinkButton fileRef={f} text={code} files={files} code />;
             }
-            if (!lang && !code.includes("\n"))
+            if (!lang && !code.includes("\n")) {
+              if (/^https?:\/\/\S+$/i.test(code.trim())) {
+                const href = code.trim();
+                return (
+                  <ExternalLink href={href}>
+                    <code className="rounded bg-zinc-800 px-1 text-[0.9em]">{href}</code>
+                  </ExternalLink>
+                );
+              }
               return <code className="rounded bg-zinc-800 px-1 text-[0.9em]">{children}</code>;
+            }
             if (lang === "diff" && /^@@ /m.test(code))
               return <DiffViewer path="diff" hunks={code} />;
             if (lang === "html" && files)
@@ -217,6 +226,8 @@ export function MarkdownBody({ text }: { text: string }) {
           p: ({ children }) => <p>{linkify(children, links, files)}</p>,
           li: ({ children }) => <li>{linkify(children, links, files)}</li>,
           td: ({ children }) => <td>{linkify(children, links, files)}</td>,
+          strong: ({ children }) => <strong>{linkify(children, links, files)}</strong>,
+          em: ({ children }) => <em>{linkify(children, links, files)}</em>,
           img: ({ src, alt }) => {
             const s = assetSrc(typeof src === "string" ? src : undefined);
             return s ? (
