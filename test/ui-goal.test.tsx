@@ -303,16 +303,11 @@ describe("FocusBar outside the Goal board", () => {
   it("shows status and closed/total progress when given data", () => {
     const d = goalData("ws", "g", [task("ws", "g"), task("ws", "a", "CLOSED")], []);
     const html = renderToStaticMarkup(
-      <FocusBar
-        workstream="ws"
-        id="g"
-        data={d}
-        candidates={[]}
-        onPick={() => {}}
-        onReturn={() => {}}
-      />,
+      <FocusBar workstream="ws" id="g" data={d} onAllGoals={() => {}} onReturn={() => {}} />,
     );
     expect(html).toContain("data-goal-status");
     expect(html).toContain("1/2 closed");
+    expect(html).toContain('data-action="all-goals"');
+    expect(html).not.toContain("<select");
   });
 });

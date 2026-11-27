@@ -606,6 +606,12 @@ export function App() {
     setDetail(null);
     setView("goal");
   }, []);
+  const showAllGoals = useCallback(() => {
+    clearSavedGoal();
+    setGoal(null);
+    setDetail(null);
+    setView("goal");
+  }, []);
   const returnToGoal = useCallback(() => {
     if (goal) openGoal(goal.workstream, goal.id);
   }, [goal, openGoal]);
@@ -767,8 +773,7 @@ export function App() {
           workstream={goal.workstream}
           id={goal.id}
           data={goalData}
-          candidates={allCandidates}
-          onPick={openGoal}
+          onAllGoals={showAllGoals}
           onReturn={returnToGoal}
         />
       )}
@@ -820,18 +825,17 @@ export function App() {
                 workstream={goal.workstream}
                 id={goal.id}
                 selected={goal.selected}
-                candidates={allCandidates}
                 agents={allAgents}
                 keysEnabled={keysEnabled}
                 onSelect={(selected) => setGoal((g) => (g ? { ...g, selected } : g))}
-                onPick={openGoal}
+                onAllGoals={showAllGoals}
                 onOpenTask={openTask}
                 onOpenSession={(sessionKey, turn) =>
                   openSession(sessionKey, undefined, turn ? { turn } : undefined)
                 }
               />
             ) : (
-              <GoalPicker candidates={candidates} onPick={openGoal} />
+              <GoalPicker candidates={candidates} onPick={openGoal} keysEnabled={keysEnabled} />
             )
           ) : view === "next" ? (
             <NextView

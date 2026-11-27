@@ -30,7 +30,7 @@ import {
   waveSummary,
 } from "../lib/goal-layout";
 import { modalOpen } from "../lib/keys";
-import { isTypingTarget } from "../lib/nav";
+import { isTypingTarget, navIndex } from "../lib/nav";
 import { bandsByTask, buildBands } from "../lib/provenance";
 import { useJson } from "../lib/useJson";
 import { loadViewState, saveViewState } from "../lib/view-state";
@@ -53,11 +53,11 @@ export interface GoalViewProps {
   selected?: string | undefined;
   /** Preloaded goal (otherwise fetched from `GET /api/goals/:ws/:id`). */
   data?: GoalData;
-  candidates?: GoalPick[];
   agents?: AgentSummary[];
   keysEnabled?: boolean;
   onSelect?: (key: string) => void;
-  onPick?: (workstream: string, id: string) => void;
+  /** Back to the Goal list page (unpins the Goal). */
+  onAllGoals?: () => void;
   onOpenTask?: (taskKey: string) => void;
   onOpenSession?: (sessionKey: string, turn?: string) => void;
 }
@@ -108,25 +108,65 @@ export function GoalView(props: GoalViewProps) {
   );
 }
 
-/** Goal picker shown before any Goal is pinned. */
+/** Goal list page: j/k (G/0) move the active row, Enter opens it. */
 export function GoalPicker({
   candidates,
   onPick,
+  keysEnabled = true,
 }: {
   candidates: GoalPick[];
   onPick: (ws: string, id: string) => void;
+  keysEnabled?: boolean;
 }) {
+  const shown = candidates.slice(0, 50);
+  const [index, setIndex] = useState(() => loadViewState("goal-picker").index ?? 0);
+  const sel = shown.length ? Math.min(index, shown.length - 1) : -1;
+  const listRef = useRef<HTMLUListElement>(null);
+  const mounted = useRef(false);
+  useEffect(() => {
+    if (sel >= 0) saveViewState("goal-picker", { index: sel });
+    if (!mounted.current) {
+      mounted.current = true;
+      return;
+    }
+    listRef.current
+      ?.querySelector<HTMLElement>('[aria-current="true"]')
+      ?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  }, [sel]);
+  useEffect(() => {
+    if (!keysEnabled) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (isTypingTarget(e.target) || e.metaKey || e.ctrlKey || e.altKey || modalOpen()) return;
+      const n = navIndex(e.key, Math.max(sel, 0), shown.length);
+      if (n !== null) {
+        e.preventDefault();
+        setIndex(n);
+      } else if (e.key === "Enter" && sel >= 0) {
+        const c = shown[sel];
+        if (!c) return;
+        e.preventDefault();
+        onPick(c.workstream, c.id);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [keysEnabled, sel, shown, onPick]);
   return (
-    <section data-goal-picker className="p-4 text-sm text-zinc-300">
+    <section data-goal-picker className="mx-auto max-w-3xl p-4 text-sm text-zinc-300">
       <h2 className="mb-2 text-zinc-400">Pick a Goal</h2>
-      {candidates.length === 0 && <p className="text-zinc-500">No goal candidates.</p>}
-      <ul>
-        {candidates.slice(0, 50).map((c) => (
-          <li key={c.key}>
+      {shown.length === 0 && <p className="text-zinc-500">No goal candidates.</p>}
+      <ul ref={listRef} className="flex flex-col gap-1">
+        {shown.map((c, i) => (
+          <li key={c.key} aria-current={i === sel ? "true" : undefined}>
             <button
               type="button"
-              onClick={() => onPick(c.workstream, c.id)}
-              className="w-full rounded px-2 py-1 text-left hover:bg-zinc-800"
+              onClick={() => {
+                setIndex(i);
+                onPick(c.workstream, c.id);
+              }}
+              className={`w-full rounded border px-2 py-1 text-left hover:bg-zinc-800 ${
+                i === sel ? "border-blue-400 bg-blue-500/5" : "border-transparent"
+              }`}
             >
               <TaskMark /> <span className="font-mono">{c.key}</span> — {c.title}{" "}
               <span className="text-zinc-500">({c.blockers})</span>
@@ -143,11 +183,10 @@ export function GoalBody({
   id,
   selected,
   data,
-  candidates = [],
   agents = [],
   keysEnabled = true,
   onSelect,
-  onPick,
+  onAllGoals,
   onOpenTask,
   onOpenSession,
 }: GoalViewProps & { data: GoalData }) {
@@ -378,8 +417,7 @@ export function GoalBody({
         workstream={workstream}
         id={id}
         data={data}
-        candidates={candidates}
-        onPick={(w, i) => onPick?.(w, i)}
+        onAllGoals={() => onAllGoals?.()}
         onReturn={toGoal}
       />
       <div className="flex min-h-0 flex-1">

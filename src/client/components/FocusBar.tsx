@@ -13,9 +13,8 @@ interface Props {
   workstream: string;
   id: string;
   data?: GoalData | undefined;
-  /** Ranked by the server: umbrellas first, parked/triage excluded. */
-  candidates: GoalPick[];
-  onPick: (workstream: string, id: string) => void;
+  /** Back to the Goal list page. */
+  onAllGoals: () => void;
   /** `u` / `g`: return to the Goal. */
   onReturn: () => void;
 }
@@ -25,13 +24,10 @@ export function goalProgress(data: GoalData | undefined): { closed: number; tota
   return { closed: tasks.filter((n) => n.status === "CLOSED").length, total: tasks.length };
 }
 
-/** Persistent bar: pinned Goal, status, progress, picker, one-key return. */
-export function FocusBar({ workstream, id, data, candidates, onPick, onReturn }: Props) {
+/** Persistent bar: pinned Goal, status, progress, back to Goal list, one-key return. */
+export function FocusBar({ workstream, id, data, onAllGoals, onReturn }: Props) {
   const { closed, total } = goalProgress(data);
   const key = `${workstream}/${id}`;
-  const options = candidates.some((c) => c.key === key)
-    ? candidates
-    : [{ key, workstream, id, title: data?.title ?? "", blockers: 0 }, ...candidates];
   return (
     <div
       data-focus-bar
@@ -62,26 +58,15 @@ export function FocusBar({ workstream, id, data, candidates, onPick, onReturn }:
           {closed}/{total} closed
         </span>
       )}
-      <label className="ml-auto flex items-center gap-1 text-zinc-500">
-        <span>Goal</span>
-        <select
-          aria-label="Goal picker"
-          value={key}
-          onChange={(e) => {
-            const c = options.find((o) => o.key === e.target.value);
-            if (c) onPick(c.workstream, c.id);
-          }}
-          className="max-w-[32ch] rounded border border-zinc-700 bg-zinc-950 px-1 py-0.5 text-zinc-300"
-        >
-          {options.map((o) => (
-            <option key={o.key} value={o.key}>
-              {o.key}
-              {o.title ? ` — ${o.title}` : ""}
-              {o.blockers > 0 ? ` (${o.blockers})` : ""}
-            </option>
-          ))}
-        </select>
-      </label>
+      <button
+        type="button"
+        data-action="all-goals"
+        onClick={onAllGoals}
+        title="Back to the Goal list"
+        className="ml-auto rounded border border-zinc-700 px-2 py-0.5 text-zinc-300 hover:bg-zinc-800"
+      >
+        ← All goals
+      </button>
     </div>
   );
 }

@@ -129,3 +129,13 @@ describe("GoalPicker scoping", () => {
     expect(h).not.toContain("title-g1");
   });
 });
+
+describe("GoalPicker keyboard list", () => {
+  it("marks the first goal as the active row", () => {
+    const h = renderToStaticMarkup(
+      <GoalPicker candidates={[goal("w1", "g1"), goal("w2", "g2")]} onPick={() => {}} />,
+    );
+    expect(h.match(/aria-current="true"/g)?.length).toBe(1);
+    expect(h.indexOf('aria-current="true"')).toBeLessThan(h.indexOf("title-g2"));
+  });
+});
