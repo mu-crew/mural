@@ -372,10 +372,31 @@ describe("write verbs", () => {
   it("taskNote: prose via stdin, --review optional", async () => {
     const { exec, a } = setup(ok({}));
     expect((await a.taskNote("ws-1", "t1", "-it's\nprose", { review: true })).code).toBe("ok");
-    expect(argsOf(exec)).toEqual(["task", "note", "t1", "-w", "ws-1", "--json", "--review", "-"]);
+    expect(argsOf(exec)).toEqual([
+      "task",
+      "note",
+      "t1",
+      "-w",
+      "ws-1",
+      "--author",
+      "mural",
+      "--json",
+      "--review",
+      "-",
+    ]);
     expect(inputOf(exec)).toBe("-it's\nprose");
     await a.taskNote("ws-1", "t1", "x");
-    expect(argsOf(exec, 1)).toEqual(["task", "note", "t1", "-w", "ws-1", "--json", "-"]);
+    expect(argsOf(exec, 1)).toEqual([
+      "task",
+      "note",
+      "t1",
+      "-w",
+      "ws-1",
+      "--author",
+      "mural",
+      "--json",
+      "-",
+    ]);
   });
   it("taskNote rejects flag-like names and empty text without exec", async () => {
     const { exec, a } = setup(ok({}));
@@ -548,7 +569,17 @@ describe("write verbs", () => {
       decision: "ship it",
     });
     expect(r.code).toBe("ok");
-    expect(argsOf(exec)).toEqual(["task", "note", "g", "-w", "ws-1", "--json", "-"]);
+    expect(argsOf(exec)).toEqual([
+      "task",
+      "note",
+      "g",
+      "-w",
+      "ws-1",
+      "--author",
+      "mural",
+      "--json",
+      "-",
+    ]);
     expect(inputOf(exec)).toBe("ACCEPT: ws-1/t2 — ship it");
     expect((await a.accept({ workstream: "w", goal: "g", source: "", decision: "d" })).code).toBe(
       "usage",

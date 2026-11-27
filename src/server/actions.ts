@@ -3,6 +3,7 @@
 import { execFile as nodeExecFile } from "node:child_process";
 import { renderFeedback } from "../shared/feedback.js";
 import type { ActionCode, ActionResult, ActionTarget, InlineComment } from "../shared/types.js";
+import { MURAL_AUTHOR } from "./identity.js";
 
 export interface ExecOptions {
   timeout: number;
@@ -55,9 +56,12 @@ const T_SEND = 20_000;
 const T_JUMP = 15_000;
 const T_FEEDBACK = 10_000;
 const ABORT_DEFAULT_S = 30;
-const SCRUB = /^(MU_AGENT_NAME|MU_WORKSTREAM|MU_CTL_SOCK|MU_MANAGED_AGENT|MU_AGENT_CLI|MU_PI_.*)$/;
+// Mural acts as itself: drop every borrowed pi/mu session identity var.
+const SCRUB =
+  /^(MU_AGENT_NAME|MU_WORKSTREAM|MU_CTL_SOCK|MU_MANAGED_AGENT|MU_AGENT_CLI|MU_PI_.*|MU_ACTOR_SESSION|MU_ACTOR_ANCHOR|PI_SESSION_ID|PI_SESSION_FILE|PI_SESSION_.*)$/;
 
-export function buildEnv(base: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+/** The one env for every mu/murmur child process mural spawns. */
+export function buildEnv(base: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {};
   for (const [k, v] of Object.entries(base)) if (!SCRUB.test(k)) env[k] = v;
   env.NO_COLOR = "1";
@@ -326,7 +330,7 @@ export function createCliActions(options: CliActionsOptions = {}): CliActions {
     const bad = badName("workstream", workstream) ?? badName("task", task);
     if (bad) return bad;
     if (text.trim() === "") return fail("usage", "text must not be empty");
-    const args = ["task", "note", task, "-w", workstream, "--json"];
+    const args = ["task", "note", task, "-w", workstream, "--author", MURAL_AUTHOR, "--json"];
     if (o.review) args.push("--review");
     args.push("-");
     return mapMu(await run(mu, args, T_WRITE, text), "write");

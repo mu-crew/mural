@@ -7,6 +7,7 @@
 import { execFile } from "node:child_process";
 import * as sdk from "@mu-crew/murmur";
 import type { AdapterHealth } from "../../shared/types.js";
+import { buildEnv } from "../actions.js";
 import { keepSgrOnly } from "./session/glance.js";
 
 export const COLLECT_FLOOR_MS = 15_000;
@@ -46,7 +47,7 @@ const defaults: MurmurDeps = {
       execFile(
         "murmur",
         ["status", "--json", "--cached"],
-        { timeout: 10_000, maxBuffer: 32 * 1024 * 1024, encoding: "utf8" },
+        { timeout: 10_000, maxBuffer: 32 * 1024 * 1024, encoding: "utf8", env: buildEnv() },
         (err, stdout, stderr) => {
           if (err) {
             const out = `${stdout ?? ""}${stderr ?? ""}`.trim();
@@ -70,8 +71,11 @@ const defaults: MurmurDeps = {
   glance: sdk.glance,
   runCollect: () =>
     new Promise<void>((resolve, reject) => {
-      execFile("murmur", ["collect", "--quiet", "--floored"], { timeout: 60_000 }, (err) =>
-        err ? reject(err) : resolve(),
+      execFile(
+        "murmur",
+        ["collect", "--quiet", "--floored"],
+        { timeout: 60_000, env: buildEnv() },
+        (err) => (err ? reject(err) : resolve()),
       );
     }),
   StoreTooNewError: sdk.StoreTooNewError,
