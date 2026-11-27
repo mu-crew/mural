@@ -125,13 +125,14 @@ describe("Esc peel-off", () => {
 });
 
 describe("ShortcutHelp", () => {
-  it("is organized by the five sections", () => {
+  it("is organized by the six sections", () => {
     expect(SHORTCUT_SECTIONS.map((s) => s.title)).toEqual([
       "Global",
       "Navigation",
       "Graph",
       "Goal",
       "Thread",
+      "Task",
     ]);
   });
   it("renders every section and row; closed renders nothing", () => {

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type {
   ActionResult,
   ActionTarget,
@@ -56,6 +56,10 @@ export function CommentBox({
   const [body, setBody] = useState("");
   const [kind, setKind] = useState<InlineComment["kind"]>(null);
   const paste = usePastedImages();
+  const area = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => {
+    area.current?.focus();
+  }, []);
   return (
     <div
       data-comment-box
@@ -63,6 +67,9 @@ export function CommentBox({
     >
       <div className="mb-1 text-zinc-500">{label}</div>
       <textarea
+        ref={area}
+        // biome-ignore lint/a11y/noAutofocus: comment box is explicitly user-triggered
+        autoFocus
         aria-label="Comment"
         value={body}
         onChange={(e) => setBody(e.target.value)}
@@ -72,6 +79,11 @@ export function CommentBox({
             e.preventDefault();
             e.stopPropagation();
             onCancel();
+          } else if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+            if (body.trim() || paste.images.length > 0) {
+              e.preventDefault();
+              onSave(withImageRefs(body.trim(), paste.images), kind);
+            }
           }
         }}
         rows={2}

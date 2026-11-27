@@ -1,10 +1,11 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { SessionBinding, TaskDetail } from "../../shared/types";
 import { PlacementBadge } from "../components/Badges";
 import { BreadcrumbBar, type Crumbs } from "../components/Breadcrumb";
 import { CommentBox } from "../components/Composer";
 import { HumanizedNote, ModeToggle, type NoteMode } from "../components/HumanizedNote";
 import { MarkdownBody } from "../components/Markdown";
+import { modalOpen } from "../lib/keys";
 import { type OutboxItem, taskComment } from "../lib/outbox";
 import { useJson } from "../lib/useJson";
 
@@ -52,6 +53,24 @@ function Body({
   // Which comment box is open: the whole task, or a note by seq.
   const [commenting, setCommenting] = useState<number | "task" | null>(null);
   const [added, setAdded] = useState(0);
+  useEffect(() => {
+    if (!onComment) return;
+    const onKey = (e: KeyboardEvent) => {
+      const el = e.target as HTMLElement | null;
+      const typing =
+        el?.tagName === "INPUT" ||
+        el?.tagName === "TEXTAREA" ||
+        el?.tagName === "SELECT" ||
+        !!el?.isContentEditable;
+      if (e.metaKey || e.ctrlKey || e.altKey || modalOpen() || typing) return;
+      if (e.key === "c") {
+        e.preventDefault();
+        setCommenting("task");
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onComment]);
   const sessionKey = (bindings.find((b) => b.active) ?? bindings[0])?.sessionKey;
   const save = (body: string, kind: Parameters<typeof taskComment>[1]["kind"]) => {
     const note =
@@ -69,6 +88,11 @@ function Body({
         className="rounded border border-amber-500/50 bg-amber-500/10 px-1.5 py-0.5 text-[11px] text-amber-200 hover:bg-amber-500/20"
       >
         💬 {label}
+        {target === "task" && (
+          <kbd className="ml-1.5 rounded border border-amber-500/40 px-1 font-mono text-[10px] text-amber-300/80">
+            c
+          </kbd>
+        )}
       </button>
     );
   const box = (target: number | "task", label: string) =>

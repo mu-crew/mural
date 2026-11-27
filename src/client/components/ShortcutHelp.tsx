@@ -60,6 +60,10 @@ export const SHORTCUT_SECTIONS: ShortcutSection[] = [
       ["← / → (panel edge)", "Resize side panel"],
     ],
   },
+  {
+    title: "Task",
+    rows: [["c", "Comment on task (⌘↵ / Ctrl+Enter saves, Esc cancels)"]],
+  },
 ];
 
 export const SHORTCUTS: [string, string][] = SHORTCUT_SECTIONS.flatMap((s) => s.rows);
