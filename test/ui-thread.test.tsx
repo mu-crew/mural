@@ -154,7 +154,7 @@ describe("DiffViewer", () => {
     expect(html).toMatch(/text-red-400">-1</);
     expect(html).toContain("split");
     expect(html).toContain('data-action="diff-expand"');
-    expect(html).toContain("⤢ Split");
+    expect(html).toContain("⤢ Expand");
     expect(html).toContain('aria-pressed="false"');
   });
   it("renders split mode", () => {

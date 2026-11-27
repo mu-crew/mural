@@ -248,17 +248,14 @@ export function DiffViewer({
             type="button"
             data-action="diff-expand"
             aria-pressed={wide}
-            title={wide ? "Restore inline (Esc)" : "Open side-by-side Split modal"}
+            title={wide ? "Restore inline (Esc)" : "Expand wide side-by-side modal"}
             onClick={() => {
-              if (!wide) {
-                setMode("split");
-                setCollapsed(false);
-              }
+              if (!wide) setMode("split");
               setWide((w) => !w);
             }}
             className="rounded border border-zinc-600 px-1.5 py-0.5 text-zinc-200 hover:bg-zinc-700"
           >
-            {wide ? "⤡ Close" : "⤢ Split"}
+            {wide ? "⤡ Close" : "⤢ Expand"}
           </button>
         </span>
       </div>
