@@ -212,7 +212,7 @@ export function DiffViewer({
           data-action="diff-toggle"
           aria-expanded={wide || !collapsed}
           onClick={() => setCollapsed((c) => !c)}
-          className="flex min-w-0 items-center gap-1.5 text-left hover:text-white"
+          className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 text-left hover:text-white"
           title={collapsed ? "Expand diff inline" : "Collapse diff"}
         >
           <span aria-hidden className="shrink-0 text-zinc-400">
@@ -221,16 +221,16 @@ export function DiffViewer({
           <span className="min-w-0 truncate font-mono text-zinc-200" title={path}>
             {path}
           </span>
+          <span className="shrink-0 text-green-400">+{stats.add}</span>
+          <span className="shrink-0 text-red-400">-{stats.del}</span>
+          {lang && <span className="shrink-0 text-zinc-500">{lang}</span>}
+          {badge && (
+            <span className="shrink-0 rounded bg-zinc-700/70 px-1.5 py-0.5 text-[10px] text-zinc-300">
+              {badge}
+            </span>
+          )}
         </button>
-        <span className="shrink-0 text-green-400">+{stats.add}</span>
-        <span className="shrink-0 text-red-400">-{stats.del}</span>
-        {lang && <span className="shrink-0 text-zinc-500">{lang}</span>}
-        {badge && (
-          <span className="shrink-0 rounded bg-zinc-700/70 px-1.5 py-0.5 text-[10px] text-zinc-300">
-            {badge}
-          </span>
-        )}
-        <span className="ml-auto flex shrink-0 items-center gap-1">
+        <span className="flex shrink-0 items-center gap-1">
           <CopyButton text={hunks} label="Copy diff" />
           {(wide || !collapsed) &&
             (["unified", "split"] as const).map((m) => (
