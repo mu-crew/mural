@@ -2,6 +2,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
+import { settleBody } from "../node_modules/@mu-crew/mu/extension/settle-events.js";
 import {
   findDelegateSessionFile,
   legacySessionKey,
@@ -140,7 +141,7 @@ describe("extractCallLinks", () => {
         customType: "mu-keep-driving",
         id: "k1", // abandoned arm
         parentId: "r1",
-        content: `[mu] keep driving\n\nDelegate answer: call ${CALL}, task scratch/delegate_rev_1, done, REFUTED.\nreport`,
+        content: `[mu] keep driving\n\nIts result:\n{"events":[{"kind":"delegate","ref":"delegate:${CALL}"}]}\n\nDelegate answer: call ${CALL}, task scratch/delegate_rev_1, done, REFUTED.\nreport`,
       },
       msg("u2", "r1", { role: "user", content: "other way" }), // active leaf, sibling of k1
     ]).calls;
@@ -155,7 +156,7 @@ describe("extractCallLinks", () => {
         customType: "mu-keep-driving",
         id: "k1",
         parentId: "r1",
-        content: `[mu] keep driving\n\nDelegate answer: call ${CALL}, task scratch/delegate_rev_1, done, REFUTED.\nreport`,
+        content: `[mu] keep driving\n\nIts result:\n{"events":[{"kind":"delegate","ref":"delegate:${CALL}"}]}\n\nDelegate answer: call ${CALL}, task scratch/delegate_rev_1, done, REFUTED.\nreport`,
       },
     ]).calls;
     expect(m).toMatchObject({ returnEntryId: "k1", returnTurnId: "k1" });
@@ -183,7 +184,19 @@ describe("extractCallLinks", () => {
     status: "ok",
   });
 
-  it("attributes call ids issued from codemode to the issuing turn", () => {
+  it("codemode: one real invocation plus an unrelated producer-shaped line claims nothing", () => {
+    const OTHER = `pi:${U2}:77aa00-3`;
+    const links = extractCallLinks([
+      msg("a1", null, {
+        role: "assistant",
+        content: [cmCall("cm1", "await tools.mu_delegate({label:'x'}); console.log(note)")],
+      }),
+      msg("r1", "a1", cmResult("cm1", delegated(OTHER), [okDelegate(1)])),
+    ]).calls;
+    expect(links.find((c) => c.callId === OTHER)?.callerTurnId).toBeUndefined();
+  });
+
+  it("codemode results carry no per-id mapping today: printed ids stay unattributed", () => {
     const [l] = extractCallLinks([
       msg("u1", null, { role: "user", content: "go" }),
       msg("a1", "u1", {
@@ -196,7 +209,7 @@ describe("extractCallLinks", () => {
       msg("r1", "a1", cmResult("cm1", delegated(CALL), [okDelegate(1)])),
       msg("r2", "r1", cmResult("cm2", `unrelated ${CALL}9`, [])),
     ]).calls;
-    expect(l).toMatchObject({ callId: CALL, callerTurnId: "a1" });
+    expect(l?.callerTurnId).toBeUndefined();
     expect(extractCallLinks([]).calls).toEqual([]);
   });
 
@@ -234,7 +247,7 @@ describe("extractCallLinks", () => {
         cmResult("cm1", `${delegated(NEW, 1)}\n${delegated(OLD, 2)}`, [okDelegate(1)]),
       ),
     ]).calls;
-    expect(links.find((c) => c.callId === NEW)?.callerTurnId).toBe("a1");
+    expect(links.find((c) => c.callId === NEW)?.callerTurnId).toBeUndefined();
     expect(links.find((c) => c.callId === OLD)?.callerTurnId).toBeUndefined();
   });
 
@@ -281,7 +294,7 @@ describe("extractCallLinks", () => {
         customType: "mu-keep-driving",
         id: "k1",
         parentId: "r1",
-        content: `[mu] x\n\nDelegate answer: call ${CALL}, task scratch/other_task, done.`,
+        content: `[mu] x\n\nIts result:\n{"firing":{"kind":"delegate","ref":"delegate:${CALL}"}}\n\nDelegate answer: call ${CALL}, task scratch/other_task, done.`,
       },
     ]).calls;
     expect(l?.returnEntryId).toBeUndefined();
@@ -375,6 +388,113 @@ describe("extractCallLinks", () => {
     ]).calls;
     expect(l?.returnEntryId).toBeUndefined();
     expect(l?.returnKind).toBeUndefined();
+  });
+});
+
+describe("keep-driving deliveries (mu's own settleBody)", () => {
+  const A = `pi:${U1}:2524ed-1`;
+  const B = `pi:${U1}:2524ed-2`;
+  const C = `pi:${U1}:2524ed-3`;
+  const issue = (tc: string, id: string, task: string, turn: string, parent: string | null) => [
+    msg(turn, parent, {
+      role: "assistant",
+      content: [{ type: "toolCall", id: tc, name: "mu_delegate", arguments: { label: task } }],
+    }),
+    msg(`${turn}r`, turn, {
+      role: "toolResult",
+      toolCallId: tc,
+      toolName: "mu_delegate",
+      content: [{ type: "text", text: "Delegated" }],
+      details: { call_id: id, task: `scratch/${task}` },
+    }),
+  ];
+  type Row = { callId: string; task: string; workstream: string; state: string; wave?: string };
+  /** The keep-driving entry exactly as mu's nudge.ts words it around `settleBody`. */
+  const settle = async (rows: Row[], events: string[], reports: Record<string, string>) => {
+    const ok = (data: Record<string, unknown>) => ({ ok: true, data });
+    const body = await settleBody(
+      {
+        wait: async () => ({
+          code: 1,
+          stdout: JSON.stringify({ ok: false, error: "WaitNothingError" }),
+          stderr: "",
+        }),
+        mu: async (args) => {
+          if (args[0] === "delegates" && args[1] === "show")
+            return ok({ call: rows.find((r) => r.callId === args[2]) });
+          if (args[0] === "delegates" && args[1] === "list")
+            return ok({ items: rows.filter((r) => r.wave === args[3]) });
+          if (args[0] === "task" && args[1] === "notes") {
+            const r = rows.find((x) => x.task === args[2]);
+            return ok({ items: [{ kind: "report", content: reports[r?.callId ?? ""] ?? "" }] });
+          }
+          return undefined;
+        },
+        aborted: () => false,
+      },
+      { events: events.map((id) => ({ kind: "delegate", ref: `delegate:${id}` })) },
+      "Work you own is still running, so the settle ran `mu wait --ready` for you.",
+      new Set(),
+    );
+    const content = ["[mu] keep driving", "", ...body.head, ...body.blocks.flatMap((b) => ["", b])];
+    return { shown: body.shown, content: content.join("\n") };
+  };
+  const row = (callId: string, task: string, state = "done", wave?: string): Row => ({
+    callId,
+    task,
+    workstream: "scratch",
+    state,
+    ...(wave ? { wave } : {}),
+  });
+  const quote = (id: string, task: string) =>
+    `My answer.\n\nDelegate answer: call ${id}, task scratch/${task}, done.\nquoted from elsewhere`;
+  const linksFor = (content: string, details?: unknown) =>
+    extractCallLinks([
+      ...issue("tc1", A, "delegate_a_1", "a1", null),
+      ...issue("tc2", B, "delegate_b_1", "a2", "a1r"),
+      ...issue("tc3", C, "delegate_c_1", "a3", "a2r"),
+      {
+        type: "custom_message",
+        customType: "mu-keep-driving",
+        id: "k1",
+        parentId: "a3r",
+        content,
+        ...(details ? { details } : {}),
+      },
+    ]).calls;
+  const returned = (calls: ReturnType<typeof linksFor>) =>
+    calls.filter((c) => c.returnEntryId === "k1").map((c) => c.callId);
+
+  it("a report quoting another call's exact header after a blank line delivers only its own call", async () => {
+    const s = await settle([row(A, "delegate_a_1"), row(B, "delegate_b_1")], [A], {
+      [A]: quote(B, "delegate_b_1"),
+    });
+    expect(s.shown).toEqual([A]);
+    expect(s.content).toContain(`\n\nDelegate answer: call ${B}, task scratch/delegate_b_1, done.`);
+    expect(returned(linksFor(s.content))).toEqual([A]);
+  });
+
+  it("a wave settle delivers each shown call, never a pending sibling quoted in a report", async () => {
+    const rows = [
+      row(A, "delegate_a_1", "done", "w1"),
+      row(B, "delegate_b_1", "done", "w1"),
+      row(C, "delegate_c_1", "running", "w1"),
+    ];
+    const s = await settle(rows, [A, B], {
+      [A]: quote(C, "delegate_c_1"),
+      [B]: "B's answer",
+    });
+    expect(s.shown).toEqual([A, B]);
+    expect(returned(linksFor(s.content)).sort()).toEqual([A, B]);
+  });
+
+  it("a structured shown list on the entry is the only delivery record", async () => {
+    const s = await settle([row(A, "delegate_a_1"), row(B, "delegate_b_1")], [A, B], {
+      [A]: "a",
+      [B]: "b",
+    });
+    expect(returned(linksFor(s.content)).sort()).toEqual([A, B]);
+    expect(returned(linksFor(s.content, { shown: [A] }))).toEqual([A]);
   });
 });
 
