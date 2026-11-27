@@ -112,7 +112,7 @@ export function fakes(init: { ov?: MuOverview | null; panes?: PaneView[] } = {})
               status: "IN_PROGRESS",
               substate: "",
               owner: null,
-              notes: [],
+              notes: [{ seq: 1, kind: "brief", author: "lead", at: "2026-01-01", text: "GOAL: a" }],
               verdicts: [],
               delegates: [],
               hints: [],

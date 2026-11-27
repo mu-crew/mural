@@ -264,7 +264,7 @@ describe("provenance, models, beautify and write routes", () => {
     expect(beautifyPrompts[0]).toContain("Task A");
     expect((await post("/api/tasks/w/zzz/beautify", {})).status).toBe(404);
     beautifyFail = true;
-    f.state.ov = muOverview(); // no-op; cache key is task+seq, so vary via a fresh seq below
+    f.state.ov = muOverview(); // no-op: same prompt + model, so the next call hits the cache
     const cached = await post("/api/tasks/w/a/beautify", {});
     expect(cached.status).toBe(200); // served from cache
     beautifyFail = false;

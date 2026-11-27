@@ -114,9 +114,9 @@ describe("TaskDetailView", () => {
 describe("beautifyTask", () => {
   beforeEach(() => clearBeautifyCache());
 
-  it("keys by latest note and caches", async () => {
+  it("keys by the exact prompt + model and caches", async () => {
     const d = detail([note(1, "a"), note(3, "b")]);
-    expect(cacheKey(d)).toBe("ws/t1:3");
+    expect(cacheKey(buildPrompt(d), "m")).not.toBe(cacheKey(buildPrompt(d), "m2"));
     const run = vi.fn(async () => " # Nice \n");
     const a = await beautifyTask(d, run);
     const b = await beautifyTask(d, run);
@@ -125,6 +125,24 @@ describe("beautifyTask", () => {
     expect(run).toHaveBeenCalledTimes(1);
     await beautifyTask(detail([note(4, "c")]), run);
     expect(run).toHaveBeenCalledTimes(2);
+    // A title edit with no new note is a cache miss (it was stale before).
+    await beautifyTask({ ...d, title: "renamed" }, run);
+    expect(run).toHaveBeenCalledTimes(3);
+  });
+
+  it("refuses review-only and oversized tasks with a clear message, without running", async () => {
+    const run = vi.fn(async () => "x");
+    const reviewOnly = detail([{ ...note(1, "nit"), kind: "review" }]);
+    expect(await beautifyTask(reviewOnly, run)).toMatchObject({
+      ok: false,
+      message: expect.stringContaining("only has review comments"),
+    });
+    const huge = detail([note(1, "x".repeat(300 * 1024))]);
+    expect(await beautifyTask(huge, run)).toMatchObject({
+      ok: false,
+      message: expect.stringContaining("too large"),
+    });
+    expect(run).not.toHaveBeenCalled();
   });
 
   it("dedupes concurrent calls", async () => {

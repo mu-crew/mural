@@ -292,7 +292,7 @@ function Body({
         <div>
           <div className="mb-1 flex items-center gap-2">
             <h2 className="text-sm font-medium">Notes</h2>
-            {detail.notes.length > 0 && <BeautifyBar b={beautify} />}
+            {detail.notes.some((n) => n.kind !== "review") && <BeautifyBar b={beautify} />}
           </div>
           {beautify.mode === "beautified" && beautify.markdown !== null && (
             <div data-beautified className="mb-2 rounded border border-blue-900 p-2">
@@ -358,6 +358,15 @@ function Body({
 function useBeautify(detail: TaskDetail) {
   const [mode, setMode] = useState<NoteMode>("formatted");
   const [markdown, setMarkdown] = useState<string | null>(null);
+  // A beautified result belongs to the exact title + notes it was made from: drop it when a
+  // note arrives or the title changes (live refresh), so it is never stale.
+  const inputs = `${detail.key}|${detail.title}|${detail.status}|${detail.notes.map((n) => n.seq).join(",")}`;
+  const [madeFrom, setMadeFrom] = useState(inputs);
+  if (madeFrom !== inputs) {
+    setMadeFrom(inputs);
+    setMarkdown(null);
+    if (mode === "beautified") setMode("formatted");
+  }
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const run = async () => {

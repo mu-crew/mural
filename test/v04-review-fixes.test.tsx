@@ -24,16 +24,37 @@ const models = { models: [{ id: "anthropic/opus" }], efforts: ["low", "high"] } 
 describe("1. beautify", () => {
   it("piRunner closes stdin; client sends JSON body and reads `error`", async () => {
     const end = vi.fn();
+    let argv: string[] = [];
+    let cwd: unknown;
     vi.resetModules();
     vi.doMock("node:child_process", () => ({
-      execFile: (_c: string, _a: string[], _o: unknown, cb: (e: null, out: string) => void) => {
+      execFile: (
+        _c: string,
+        a: string[],
+        o: { cwd?: string },
+        cb: (e: null, out: string) => void,
+      ) => {
+        argv = a;
+        cwd = o.cwd;
         cb(null, "ok");
         return { stdin: { end } };
       },
     }));
     const { piRunner } = await import("../src/server/beautify");
-    expect(await piRunner("p")).toBe("ok");
-    expect(end).toHaveBeenCalledOnce();
+    expect(await piRunner("SECRET-TASK-TEXT", "m")).toBe("ok");
+    // The task text goes to pi on stdin, never argv (no E2BIG, not visible in `ps`).
+    expect(end).toHaveBeenCalledWith("SECRET-TASK-TEXT");
+    expect(argv.join(" ")).not.toContain("SECRET-TASK-TEXT");
+    // No implicit context: neutral cwd and every discovery switched off.
+    for (const f of [
+      "--no-context-files",
+      "--no-skills",
+      "--no-extensions",
+      "--no-tools",
+      "--no-mcp",
+    ])
+      expect(argv).toContain(f);
+    expect(cwd).toBeTruthy();
     vi.doUnmock("node:child_process");
     const s = src("views/TaskDetailView.tsx");
     expect(s).toContain('headers: { "content-type": "application/json" }, body: "{}"');
