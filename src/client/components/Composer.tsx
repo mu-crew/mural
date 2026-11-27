@@ -312,7 +312,7 @@ export function Composer({
         {!target && !historical && (
           <div
             data-banner="no-target"
-            className="mb-2 rounded border border-zinc-600 px-2 py-1 text-xs text-zinc-400"
+            className="mb-2 rounded border border-amber-500/50 bg-amber-500/15 px-3 py-1.5 text-xs font-medium text-amber-200"
           >
             No steerable agent is bound to this thread
             {jumpTarget ? "; jump is still available." : "."}
