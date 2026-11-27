@@ -314,3 +314,164 @@ Keep four states separate: **available** (closed task / done call / readable rep
 2. **Entry-level fork transport:** **A)** Startup `pi --fork --at-entry|--before-entry` CLI flags (Explorer/Steward/Pragmatist) vs **B)** `mu-pi` `ctl` `fork` (Auditor). **Pick: A.**
 3. **Post-landing `mu` priority:** **A)** Settle-cursor/`Esc` fix before `DecisionSet` + sync v3 (Explorer/Steward/Pragmatist) vs **B)** `DecisionSet` + sync v3 first (Auditor). **Pick: A.**
 4. **Slice-1 shipping cut:** **A)** Two zero-upstream PRs this week: 1a Join Review + guard, then 1b Fork/Split/Return (Steward/Auditor/Pragmatist) vs **B)** Single combined Slice-1 drop (Explorer). **Pick: A.**
+
+# Round 3: final positions
+
+---
+
+<!-- member: Explorer (gemini-4-carbon) -->
+## THE EXPLORER - Round 3 (final)
+
+### Votes
+- D1 A with prompt-1 flush - `0/81` callers have `$MU_CTL_SOCK` (`refutations.md` r5) and `ctx.fork` hijacks the parent pane (`gt-capabilities.md` §1), whereas `pi --fork --at-entry|--before-entry` spawns siblings from live/closed files and flushes `73.7%` 1-turn forks (`gt-usage.md` §1.1, `r4`).
+- D2 A - Requiring a Goal before `f` recreates the ceremony behind `1/4,683` (`0.021%`) forks across `73.7%` 1-turn sessions (`gt-usage.md` §1.1–1.2), when `graph-spec.md` Q2's Context shelf holds unbound forks honestly until Promoted (`r3`).
+- D3 B with DROPPED optional rejected blockers allowed - Requiring `--is-ancestor` everywhere blocks `80%` (`16/20`) of real landings (`47.2%` `-x`-free cherry-picks, `gt-usage.md` §3.4; `6/20` failing `git cherry`, `r8`) and research goals, while `user-attested` (`LANDED [v1]`/`"no code"`) stays honest (`r7`, `r8`).
+- D4 A with read-only toggle-off - Unlike chat forks (opt-in/capped, `r6`), subtask workers run on diamond DAGs (`50%` of composite goals, `10/10` largest cones, `gt-usage.md` §2.4) where shared cwds corrupt, and recording `--root`+`base_sha` fixes `r1`/`r8` teardown loss.
+- D5 A - Conceding to evidence: `1a` stops false closes (`crew-hill2/hill2`, `r7`) and `51.1%` `codemode`/off-leaf misses (`r5`, `r10`), with `1b` shipping right after `r1`/`r9` smoke tests.
+- D6 A - `26.4%` (`283/1,073`) of calls drop settles (`91.3%` `bash` `mu wait` theft, `148` `Esc` wipes, `gt-usage.md` §3.2, `r5`), breaking live chats while dashed `JOIN [v1]` notes sync until v3 (`r2`).
+- D7 A with silent write only when Goal-pinned (none unpinned) - One pre-launch `LAUNCH [v1]` note survives failed spawns (`r1`, `r3`) and pruning, saves `(repo_root,target_ref,base_sha)` before `releaseWorktree` (`r8`), and emits one `Next` card per `set_id` (`r6`).
+
+### Final ranked upstream asks
+1. `mu` · `extension/mu-run.ts` `MU_ACTOR_SESSION`+`MU_ACTOR_ANCHOR` · fixes `75.0%` (`261/348`) of post-v7 `NULL` provenance groups (`gt-usage.md` §4).
+2. `mu` · `agents/close.ts`+`tasks/lifecycle.ts` `(repo_root,target_ref,base_sha,head_sha,preserved_ref)` + rejected-blocker `--if-ready` gate + stdin `-` `--why`/`--evidence` · stops `1,510`-close repo/base loss (`r8`) and false-`done` closes (`r7`).
+3. `pi` · `pi --fork <src> [--at-entry|--before-entry <id>]`+`originEntryId`+prompt-1 flush · unlocks turn-level `f`/`F` (`at`/`before`) and `/tree` revival (`r4`).
+4. `mu` · `wait-item.ts`+`nudge.ts`+`delegate.ts` split settle cursors from `bash` `mu wait` + keep `owed` on `Esc` · fixes `26.4%` lost settles (`r5`).
+5. `mu` · `{initiator:"mural",onBehalfOf,origin,actionId}` on `spawn`/`register`/`note` · turn provenance without `pi:` spoofing (`r9`).
+6. `mu` · sync v3 `DecisionSet` (`kept|dropped|deferred`, `supersedes`, `source_sha->landed_sha`) + prune-safe waves · upgrades dashed `[v1]` notes to synced edges (`r2`, `r8`, `graph-spec.md` Q4).
+
+### Final slice plan
+- **Slice 1a:** Env scrub (`r9`), `pi-jsonl.ts`/`WriteModals` fixes (`activeLeafId`, `codemode`, wakes, `custom_message`, `answered ●`, `--mule`/`--host`, `r5`), 2-preview Join (`v`/`a` → dirty check + dashed `JOIN`/`LANDED [v1]`), `LAUNCH [v1]`, `r8` ladder, `D3` Close guard (`C`).
+- **Slice 1b:** On `r1`/`r9` smoke pass, ship leaf-guarded `f` (`pi --fork --session-id`, Context shelf/`LAUNCH [v1]`, opt-in capped worktrees, `≤60s` `/tree` folds), `p`, `s` (SDK `mural:<id>` waves + diamond-wired `--worktree --root` subtasks), `R` (`⇠ relayed` vs `⇠`, `r5`).
+- **Slice 2:** Ship `mu` Asks 1, 2, 4 + parallel `pi` Ask 3—fixing teardown/close/settle bugs and unlocking turn-fork (`f`/`F`) + `/tree` revival (`r4`).
+- **Slice 3:** Ship `mu` Asks 5–6 (sync v3 `DecisionSet`, action context, prune-safe waves), upgrading dashed `[v1]` notes (`graph-spec.md` Q4).
+
+### Blocking objection
+Requiring a pinned Goal (or `mu` tasks/`blocks`/worktrees) before `f` forks a chat (`D2` B): human forks sit at `1/4,683` (`0.021%`, `gt-usage.md` §1.2), `73.7%` of sessions are 1-turn (§1.1), and `92.2%` of abandoned arms live `≤60s` (`p50 5.9s`, §1.3)—Goal ceremony kills exploration (`r6`) when `graph-spec.md` Q2's Context shelf holds unbound forks honestly until **Promote (`p`)** (`r3`).
+
+---
+
+<!-- member: Work-graph steward (gpt-6.2-sol) -->
+## The Work-Graph Steward - Round 3 (final)
+
+### Votes: D1..D7
+
+D1 A - Startup flags let us fork standalone or closed sessions without switching the parent pane, and pi must persist `originEntryId` even for before-first-prompt forks (`refutations.md` r4/r5; `gt-capabilities.md` §1).  
+D2 B - Keep native handoff and local `/tree` available, but require an existing pinned Goal for managed forks: Context visibility is not durable membership (`refutations.md` r3).  
+D3 B - Only 4 of 20 known landings retained source-tip ancestry, so allow a reasoned, recorded `user-attested` close, verifying any named `landed_sha` on the target and never letting attestation or a drop label waive a rejected required blocker, running wave, or detached merger (`refutations.md` r7/r8).  
+D4 B - Require capped isolation for concurrent edits and queue at the cap; otherwise opt in, showing and recording `--root` and base SHA whenever a worktree is used (`refutations.md` r6/r8; `results.md` 3v5).  
+D5 A - Ship review of available evidence and the close guard without waiting for the unverified fork and wave launch paths (`refutations.md` r1/r7/r9/r10).  
+D6 A - `JOIN [v1]` can preserve decisions now, but 26.4% of observed calls never returned to the caller transcript (`gt-usage.md` §3.2; `refutations.md` r2/r5).  
+D7 A - One pre-launch `LAUNCH [v1]` note records set ID, source, intended slots and checkout intent even if no child starts; confirm each slot separately and never silently relaunch an unknown (`refutations.md` r1/r3/r8).
+
+### Final ranked upstream asks
+
+1. mu · `extension/mu-run.ts`: propagate `MU_ACTOR_SESSION` / `MU_ACTOR_ANCHOR` · attributable delegate operations.
+2. mu · `agent.close` / `task.close`: persist `repo_root`, `target_ref`, `base_sha`, `head_sha`, `preserved_ref` before teardown · landing checks after cleanup.
+3. mu · `task close --if-ready`: reject failed required blockers; support stdin for `--why` / `--evidence` · enforce blocker integrity outside mural.
+4. mu · separate transcript-settle acknowledgments from shell `mu wait` cursors; retain `owed` across Esc · recover missed delivery.
+5. mu · typed `DecisionSet` via CLI/SDK and sync v3, with supersession, per-unit source→landed SHA and `{initiator,onBehalfOf,origin,actionId}` · validated, syncable decisions and attribution.
+6. pi · `--fork <src> --at-entry <id>` / `--before-entry <id>` plus persisted `originEntryId` · exact parallel forks without a live parent.
+
+### Final slice plan
+
+**Slice 1a:** Zero-upstream: fix readers and actor-env scrub; ship paged two-up Join Review, dashed `JOIN [v1]` with frozen evidence, launch-note support, landing ladder and mural-only close guard.  
+**Slice 1b:** Zero-upstream after r1/r9 smoke tests: tail-guarded whole-session Fork, bounded `mural:` waves, and transcript-checked Return; wire subtask diamonds before explicit `--task`/`--attempt` dispatch. Only Promote turns a speculative arm into a prerequisite; Next shows one card per set and resurfaces it when new evidence arrives.  
+**Slice 2:** Capture provenance and landing metadata; enforce the mu close gate.  
+**Slice 3:** Fix settle delivery without making review depend on it.  
+**Slice 4:** Ship typed decisions and sync v3.  
+**Slice 5:** Enable exact entry forks when pi ships the flags.
+
+### Blocking objection: Any mural-managed launch before its Goal-scoped intent is durable
+
+A failed launch can leave no child to discover, and a successful taskless fork can still disappear from the Goal (`refutations.md` r1/r3).
+
+---
+
+<!-- member: Integrity auditor (claude-opus-5-5) -->
+## Integrity Auditor - Round 3 (final)
+
+### Votes
+- **D1 A, with amendment.** The child header must record `originEntryId` and `position`, and prompt-1 forks must flush to a file. I concede the ctl surface: 0/81 callers have `MU_CTL_SOCK` and `ctx.fork` hijacks the parent pane (r5; pragmatist R2 #2).
+- **D2 A, with amendment.** Unpinned forks get no note and no Goal edge. If one is promoted later, its `FORK [v1]` is labelled "recorded after launch". A convention must not invent a Goal (my R2 #4), and the native handoff covers the steward's case.
+- **D3 B, with amendment.** This is the attest rung I proposed in R2: human names a `landed_sha`, mural checks it with `--is-ancestor` and writes `LANDED [v1]`, labelled "attested source→landed". Three limits:
+  - "no code" is refused when `base..tip` is non-empty.
+  - An unverified attestation is never drawn solid.
+  - A rejected *required* merger cannot be waved through by listing it as DROPPED (steward R2 #4).
+
+  Only 4 of 20 real landings pass `--is-ancestor` (r8), so option A would push users to the CLI.
+- **D4 A.** Write `--root` and `base_sha` into `LAUNCH [v1]`, sourced `mural:observed`. Diamond cones share blockers (gt-usage §2.4), and a shared cwd corrupts work (results 1v5).
+- **D5 A.** 1a fixes the false closes that are happening now (r7 hill2). 1b waits on the r1 and r9 smoke tests.
+- **D6 A.** I moved this in R2: 26.4% of settles go missing (r5), while `JOIN [v1]` notes are durable and can be migrated later.
+- **D7 A, with amendment.**
+  - Each slot carries `repo_root`, `target_ref` and `base_sha`.
+  - A failed slot is recorded as "launch failed" and never deleted.
+  - A child is confirmed by an appended line that cites its `parentSession`.
+
+  The steward's r1/r3 point stands: a failed launch leaves no child to find.
+
+### Final ranked upstream asks
+1. **mu · `mu-run.ts` sets `MU_ACTOR_SESSION` and `MU_ACTOR_ANCHOR`.** Closes the 261/348 `NULL` provenance groups (gt-usage §4).
+2. **mu · `agent.close`/`task.close` persist `(repo_root, target_ref, base_sha, head_sha, preserved_ref)` before `forgetWorktree`/`deleteAgent`.** Stops a loss that cannot be undone (r8).
+3. **mu · `task close --if-ready` fails on a rejected required blocker, and `--why`/`--evidence` read from stdin.** Turns mural's client-side guard into a real gate (r7).
+4. **mu · `mu wait` in bash stops consuming `wait_cursors`, and `owed` survives Esc.** Makes `⇠` trustworthy.
+5. **mu · per-unit `(source_ref, source_sha→landed_sha, repo_root, target_ref)` receipt.** Upgrades `LANDED [v1]` to a synced record (r8 §2).
+6. **mu · typed `{initiator, onBehalfOf, origin, actionId}` on register, spawn and note.** Gives mural its own identity (r9).
+7. **mu · typed DecisionSet + sync v3.** Validates `kept ∪ dropped ∪ deferred = candidates` and supports `supersedes`. Existing `JOIN [v1]` notes migrate with their labels kept.
+8. **pi · `--fork <src> --at-entry|--before-entry <id>` + `originEntryId`.** Unlocks turn-level `f` (r4).
+
+### Final slice plan
+- **1a:**
+  - Env scrub, the `mural:<id>` caller, and the reader fixes.
+  - Join Review with a dashed `JOIN [v1]`, using r7 ordering (preview, abort if dirty, then JOIN) and idempotent retries.
+  - The landing ladder plus the attest rung.
+  - A close guard labelled "client-side", and mu's `CLOSED/done` shown as "closed (mu) · landing unverified".
+- **1b:**
+  - `LAUNCH [v1]`.
+  - Whole-session `f`, smoke-gated (r1) and refusing a leaf mismatch.
+  - `s` for waves (r9 smoke) and for subtasks with worktrees.
+  - `R` with two separate glyphs: `⇠` for a real settle, "relayed by mural" for mural's own relay.
+  - `p` Promote.
+- **2:** Asks 1–4. The guard moves server-side.
+- **3:** Ask 8, entry fork.
+- **4:** Asks 5–7, with the notes migrated.
+
+### Blocking objection
+I would reject a spec that draws anything solid "landed" or closes a Goal as landed without `merge-base --is-ancestor` on a named target ref. That covers:
+- a user attestation whose `landed_sha` failed verification;
+- "no code" when `base..tip` has commits;
+- a merger's `CLOSE:` SHA;
+- `--if-ready` alone.
+
+r7 found a parent closed `done` over a rejected merge (crew-hill2/hill2), and r8 shows that ancestry is the only exact fact available. Anything less is a convention drawn as a fact.
+
+---
+
+<!-- member: Ship-it pragmatist (gemini-4-neon) -->
+## The Ship-It Pragmatist - Round 3 (final)
+
+### Votes
+- D1 A - `0/81` real delegate callers and `0/3,322` spawns have `$MU_CTL_SOCK`, closed sessions have no pane, and `ctx.fork` hijacks the live parent, whereas CLI flags let `mu agent spawn` launch parallel siblings and flush prompt-1 forks (`refutations.md` r4, r5).
+- D2 A - `73.7%` of sessions are 1-turn explorations (`gt-usage.md` §1.1), so unpinned forks should stay zero-ceremony on the Context shelf via `parentSession` without fabricating a Goal, writing `LAUNCH [v1]` only when Goal-pinned or Promoted (`r3`).
+- D3 B with `LANDED [v1]` and merger lock - Only `4/20` landed `mu/*` branches pass `--is-ancestor` and `6/20` fail `git cherry` (`r8`), so hard-block rejected mergers (never bypassable via `DROPPED`), running waves, and detached `merge_*` tips, verify named `landed_sha` via `--is-ancestor`, allow `"no code"`, and never paint unverified `CLOSED/done` solid `"landed"` (`r7`, `r8`).
+- D4 A - Diamond cones run concurrent builders (`gt-usage.md` §2.4) that clobber shared cwds (`results.md` 1v5), and recording `--root` + `base_sha` upfront prevents `releaseWorktree` data loss (`r8`), while chat-fork worktrees stay opt-in and capped (`r6`).
+- D5 A - Two zero-upstream PRs ship immediate value this week (ending false parent closes and fixing 20-call triage) in 1a without gating on the unverified r1/r9 launch smoke tests (`r1`, `r7`, `r9`, `r10`).
+- D6 A - `26.4%` of settles fail daily (`91.3%` via `bash` `mu wait` cursor theft + `Esc`), whereas dashed versioned `JOIN [v1]` notes are already durable and migrate cleanly to `DecisionSet` later (`gt-usage.md` §3.2; `r2`, `r5`).
+- D7 A with note-free unpinned forks per D2 - One pre-launch Goal note avoids N-note churn, keys one Next card per set, tracks failed spawns, and captures `(repo_root, target_ref, base_sha)` before teardown erases them (`r3`, `r6`, `r8`).
+
+### Final ranked upstream asks
+1. `mu` · `mu-run.ts` (`MU_ACTOR_SESSION`/`MU_ACTOR_ANCHOR` env) · closes `261/348` (`75%`) post-v7 `NULL` delegate provenance (`gt-usage.md` §4).
+2. `mu` · `agents/close.ts`, `worktree.ts`, `tasks/lifecycle.ts` (persist `repo_root, target_ref, base_sha, head_sha, preserved_ref` on close; reject `--if-ready` on rejected blockers/mergers; stdin `-` for `task close --why/--evidence`) · stops daily metadata loss and shell-bypass false closes (`r7`, `r8`).
+3. `mu` · `wait-item.ts`, `extension/nudge.ts`, `extension/delegate.ts` (decouple transcript settle tracking from `bash` `mu wait` `wait_cursors`; preserve `owed` across `Esc`) · fixes `26.4%` lost settles (`r5`).
+4. `pi` · CLI `pi --fork <src> [--at-entry <id> | --before-entry <id>] --session-id <uuid>` + `originEntryId` (flushing prompt-1 via `createBranchedSession`) · unlocks turn-level branching after diagnosis and `/tree` revival in parallel panes (independent external repo; `r4`).
+5. `mu` · typed action context `{initiator, onBehalfOf, origin, actionId}` across register/spawn/note · replaces `--author mural` prose without spoofing `pi:` callers (`r9`).
+6. `mu` · typed `DecisionSet` (`kept∪dropped∪deferred`, `supersedes`, per-unit `source_sha->landed_sha`) + segment sync v3 · upgrades dashed `JOIN [v1]`/`LANDED [v1]` notes to validated synced receipts (`r2`, `r8`).
+
+### Final slice plan
+- Slice 1a (this week, 0 upstream): Env scrub (`PI_*`/`MU_ACTOR_*`); `pi-jsonl.ts` fixes (active-leaf `⇠`, distinct `relayed by mural`, `codemode` `call_id`s, `custom_message`, `answered ●`); paged 2-up Join Review (`v`/`J`), dirty-tree pre-flight + retry-idempotent dashed `JOIN [v1]`, r8 landing ladder + `LANDED [v1]`, client-side Close guard (`C`), and `LAUNCH [v1]` indexing in `goals.ts`.
+- Slice 1b (this week, 0 upstream, after r1/r9 smoke tests pass): Tail-guarded whole-session `f` (`LAUNCH [v1]` when pinned, Context shelf unpinned), `s` (diamond-wired subtasks with default-on `--root` worktrees + bounded `--caller mural:<id>` waves + separate "Ask orchestrator"), fixed `p` (`--mule`/`--host`), and transcript-verified `R`.
+- Slice 2 (`mu` asks #1–#3): Tighten provenance, landing/close durability, and settle reliability with zero UI rewrite.
+- Slice 3 (`pi` ask #4, parallel track): Enable Prompt Rail `at-entry`/`before-entry` forks and historical `/tree` revival.
+- Slice 4 (`mu` asks #5–#6): Migrate dashed notes onto synced `DecisionSet` + typed action context (defer taskless `spawn_receipts` unless measured need warrants schema cost).
+
+### Blocking objection
+Refusing `Close (C)` whenever `git merge-base --is-ancestor` fails without a human-attested `landed_sha` / `"no code"` rung (D3 A) — `refutations.md` r8 measured only `4/20` (`20%`) of actually-landed `mu/*` branches passing `--is-ancestor` (`6/20` fail even `git cherry` on context shifts), so strict refusal blocks up to `80%` of real code Goals plus every research Goal, pushing users back to CLI `mu task close --if-ready` where rejected merges silently pass (`r7`).
