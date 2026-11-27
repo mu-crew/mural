@@ -33,6 +33,7 @@ import { modalOpen } from "../lib/keys";
 import { isTypingTarget } from "../lib/nav";
 import { bandsByTask, buildBands } from "../lib/provenance";
 import { useJson } from "../lib/useJson";
+import { loadViewState, saveViewState } from "../lib/view-state";
 import { ThreadView } from "./ThreadView";
 
 export const ROW_H = 38;
@@ -151,13 +152,21 @@ export function GoalBody({
   onOpenSession,
 }: GoalViewProps & { data: GoalData }) {
   const goalKey = data.goalKey;
-  const [brushed, setBrushed] = useState<string>(selected ?? goalKey);
+  const goalStateKey = `goal:${goalKey}`;
+  const [brushed, setBrushed] = useState<string>(
+    () => selected ?? loadViewState(goalStateKey).activeKey ?? goalKey,
+  );
+  const goalMounted = useRef(false);
   useEffect(() => {
-    void brushed;
+    saveViewState(goalStateKey, { activeKey: brushed });
+    if (!goalMounted.current) {
+      goalMounted.current = true;
+      return;
+    }
     document
       .querySelector<HTMLElement>('[data-goal-view] [aria-current="true"]')
       ?.scrollIntoView({ block: "nearest", behavior: "smooth" });
-  }, [brushed]);
+  }, [brushed, goalStateKey]);
   // History (Alt+[ / Alt+]) can change `selected` while mounted: follow it.
   useEffect(() => {
     setBrushed(selected ?? goalKey);

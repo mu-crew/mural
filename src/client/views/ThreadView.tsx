@@ -74,6 +74,7 @@ import {
 } from "../lib/thread";
 import type { ThreadActionContext } from "../lib/thread-actions";
 import { useJson } from "../lib/useJson";
+import { loadViewState, saveViewState } from "../lib/view-state";
 import {
   buildOutline,
   diffStats,
@@ -578,8 +579,11 @@ function ThreadBody({
   // `picked` is an explicit branch choice; otherwise the view follows the live head.
   const [picked, setPicked] = useState<string | null>(initialLeafId ?? null);
   const [query, setQuery] = useState(initialQuery);
+  const threadStateKey = `thread:${sessionKey}`;
   const [pending, setPending] = useState<PendingComment | null>(null);
-  const [activeItemIdx, setActiveItemIdx] = useState<number>(-1);
+  const [activeItemIdx, setActiveItemIdx] = useState<number>(
+    () => loadViewState(threadStateKey).index ?? -1,
+  );
   const [showRetracted, setShowRetracted] = useState(false);
   const [visibleCount, setVisibleCount] = useState(DEFAULT_VISIBLE_ITEMS);
   const [atBottom, setAtBottom] = useState(true);
@@ -591,8 +595,29 @@ function ThreadBody({
   const [preview, setPreview] = useState<PreviewTarget | null>(null);
   const search = useRef<HTMLInputElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
-  const stuck = useRef(true);
+  const savedScroll = loadViewState(threadStateKey).scrollTop;
+  const stuck = useRef(savedScroll === undefined);
   const prevCount = useRef(0);
+
+  useEffect(() => {
+    saveViewState(threadStateKey, { index: activeItemIdx });
+  }, [activeItemIdx, threadStateKey]);
+
+  useEffect(() => {
+    const el = scroller.current;
+    if (!el) return;
+    if (typeof savedScroll === "number") {
+      el.scrollTop = savedScroll;
+      stuck.current = el.scrollHeight - el.scrollTop - el.clientHeight < 48;
+      setAtBottom(stuck.current);
+    }
+    const onScroll = () => saveViewState(threadStateKey, { scrollTop: el.scrollTop });
+    el.addEventListener("scroll", onScroll, { passive: true });
+    return () => {
+      saveViewState(threadStateKey, { scrollTop: el.scrollTop });
+      el.removeEventListener("scroll", onScroll);
+    };
+  }, [threadStateKey, savedScroll]);
 
   const viewLeaf = picked ?? defaultLeaf(tree);
   const { comments, add, remove, markSent } = useComments(sessionKey, viewLeaf ?? undefined);

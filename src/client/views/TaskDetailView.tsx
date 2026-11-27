@@ -8,6 +8,7 @@ import { MarkdownBody } from "../components/Markdown";
 import { modalOpen } from "../lib/keys";
 import { type OutboxItem, postTaskNoteNow, taskComment } from "../lib/outbox";
 import { useJson } from "../lib/useJson";
+import { loadViewState, saveViewState } from "../lib/view-state";
 
 export interface TaskDetailViewProps {
   workstream: string;
@@ -56,23 +57,43 @@ function Body({
   onPosted,
 }: TaskDetailViewProps & { detail: TaskDetail; onPosted: () => void }) {
   const beautify = useBeautify(detail);
+  const viewKey = `task:${detail.key}`;
   // Which comment box is open: the whole task, or a note by seq.
   const [commenting, setCommenting] = useState<number | "task" | null>(null);
-  // Active note index for j/k navigation + `r` reply.
-  const [activeNote, setActiveNote] = useState<number>(-1);
+  // Active note index for j/k navigation + `r` reply (restored on Back).
+  const [activeNote, setActiveNote] = useState<number>(() => loadViewState(viewKey).index ?? -1);
+  const sectionRef = useRef<HTMLElement>(null);
   const noteListRef = useRef<HTMLOListElement>(null);
+  const mounted = useRef(false);
   const [added, setAdded] = useState(0);
   const [notice, setNotice] = useState<string | null>(null);
+  useEffect(() => {
+    const scroller = sectionRef.current;
+    if (!scroller) return;
+    const saved = loadViewState(viewKey).scrollTop;
+    if (typeof saved === "number") scroller.scrollTop = saved;
+    const onScroll = () => saveViewState(viewKey, { scrollTop: scroller.scrollTop });
+    scroller.addEventListener("scroll", onScroll, { passive: true });
+    return () => {
+      saveViewState(viewKey, { scrollTop: scroller.scrollTop });
+      scroller.removeEventListener("scroll", onScroll);
+    };
+  }, [viewKey]);
   useEffect(() => {
     if (!notice) return;
     const t = setTimeout(() => setNotice(null), 3500);
     return () => clearTimeout(t);
   }, [notice]);
   useEffect(() => {
+    saveViewState(viewKey, { index: activeNote });
+    if (!mounted.current) {
+      mounted.current = true;
+      return;
+    }
     if (activeNote < 0 || activeNote >= detail.notes.length) return;
     const el = noteListRef.current?.querySelector<HTMLElement>(`[data-note-idx="${activeNote}"]`);
     el?.scrollIntoView({ block: "nearest", behavior: "smooth" });
-  }, [activeNote, detail.notes.length]);
+  }, [activeNote, detail.notes.length, viewKey]);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement | null;
@@ -171,6 +192,7 @@ function Body({
     );
   return (
     <section
+      ref={sectionRef}
       data-task-detail
       className="flex h-full w-full flex-col overflow-y-auto bg-zinc-950 text-zinc-200"
     >

@@ -4,6 +4,7 @@ import { PlacementBadge, SourceBadge } from "../components/Badges";
 import { HarnessAvatar, ThreadMark } from "../components/Vocab";
 import { fuzzyFilter } from "../lib/fuzzy";
 import { isTypingTarget, navIndex } from "../lib/nav";
+import { loadViewState, saveViewState } from "../lib/view-state";
 
 const STATE_TONE: Record<string, string> = {
   busy: "border-sky-500/60 bg-sky-500/15 text-sky-300",
@@ -29,9 +30,10 @@ interface Props {
 
 export function AgentsView({ agents, onOpen, keysEnabled }: Props) {
   const [query, setQuery] = useState("");
-  const [index, setIndex] = useState(0);
+  const [index, setIndex] = useState(() => loadViewState("agents").index ?? 0);
   const search = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLUListElement>(null);
+  const mounted = useRef(false);
 
   const shown = useMemo(
     () =>
@@ -46,7 +48,24 @@ export function AgentsView({ agents, onOpen, keysEnabled }: Props) {
   const sel = shown.length ? Math.min(index, shown.length - 1) : -1;
 
   useEffect(() => {
-    void sel;
+    const scroller = listRef.current?.closest("main");
+    if (!scroller) return;
+    const saved = loadViewState("agents").scrollTop;
+    if (typeof saved === "number") scroller.scrollTop = saved;
+    const onScroll = () => saveViewState("agents", { scrollTop: scroller.scrollTop });
+    scroller.addEventListener("scroll", onScroll, { passive: true });
+    return () => {
+      saveViewState("agents", { scrollTop: scroller.scrollTop });
+      scroller.removeEventListener("scroll", onScroll);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (sel >= 0) saveViewState("agents", { index: sel });
+    if (!mounted.current) {
+      mounted.current = true;
+      return;
+    }
     const el = listRef.current?.querySelector<HTMLElement>('[aria-current="true"]');
     el?.scrollIntoView({ block: "nearest", behavior: "smooth" });
   }, [sel]);

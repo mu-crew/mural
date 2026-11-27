@@ -5,6 +5,7 @@ import { HarnessAvatar, harnessOfKey, TaskMark, ThreadMark } from "../components
 import { describeResult, type Tone } from "../lib/api";
 import { fuzzyFilter } from "../lib/fuzzy";
 import { isTypingTarget, navIndex } from "../lib/nav";
+import { loadViewState, saveViewState } from "../lib/view-state";
 
 export type NextShape = "task" | "thread" | "combined";
 const TERMINAL: NextKind[] = ["done", "error", "crashed", "dead", "refused_delegate"];
@@ -66,9 +67,10 @@ export function NextView({
   initialFilter = {},
 }: Props) {
   const [filter, setFilter] = useState<NextFilter>(initialFilter);
-  const [index, setIndex] = useState(0);
+  const [index, setIndex] = useState(() => loadViewState("next").index ?? 0);
   const search = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLUListElement>(null);
+  const mounted = useRef(false);
   /** Item whose Abort awaits an explicit inline confirmation. */
   const [confirmAbort, setConfirmAbort] = useState<string | null>(null);
   const [status, setStatus] = useState<{ id: string; tone: Tone; text: string } | null>(null);
@@ -76,8 +78,26 @@ export function NextView({
   const shown = filterNext(items, filter);
   const sel = Math.min(index, Math.max(shown.length - 1, 0));
 
+  // Restore saved scroll position on mount and persist it as the user scrolls / leaves.
   useEffect(() => {
-    void sel;
+    const scroller = listRef.current?.closest("main");
+    if (!scroller) return;
+    const saved = loadViewState("next").scrollTop;
+    if (typeof saved === "number") scroller.scrollTop = saved;
+    const onScroll = () => saveViewState("next", { scrollTop: scroller.scrollTop });
+    scroller.addEventListener("scroll", onScroll, { passive: true });
+    return () => {
+      saveViewState("next", { scrollTop: scroller.scrollTop });
+      scroller.removeEventListener("scroll", onScroll);
+    };
+  }, []);
+
+  useEffect(() => {
+    saveViewState("next", { index: sel });
+    if (!mounted.current) {
+      mounted.current = true;
+      return;
+    }
     const el = listRef.current?.querySelector<HTMLElement>('[aria-current="true"]');
     el?.scrollIntoView({ block: "nearest", behavior: "smooth" });
   }, [sel]);
