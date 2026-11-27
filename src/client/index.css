@@ -2,11 +2,22 @@
 
 :root {
   color-scheme: dark;
+  --font-sans:
+    ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto,
+    "GeistMono Nerd Font Propo", "GeistMono Nerd Font", "JetBrainsMono Nerd Font Propo",
+    "JetBrainsMono Nerd Font", "Hack Nerd Font", "Symbols Nerd Font", "Apple Symbols",
+    "Segoe UI Symbol", sans-serif;
+  --font-mono:
+    "GeistMono Nerd Font", "GeistMono Nerd Font Mono", "JetBrainsMono Nerd Font",
+    "JetBrainsMono Nerd Font Mono", "Hack Nerd Font", "FiraCode Nerd Font", "MesloLGS NF",
+    "Symbols Nerd Font Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas,
+    "Apple Symbols", monospace;
 }
 
 body {
   background: #0e0f12;
   color: #e6e6e6;
+  font-family: var(--font-sans);
 }
 
 * {
