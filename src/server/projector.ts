@@ -172,15 +172,41 @@ export function sortNext(items: NextItem[]): NextItem[] {
 // ---- Merge helpers -------------------------------------------------------
 
 /**
- * UPSTREAM GAP (murmur): `jumpTarget()` is not exported from the SDK. The token format
- * (`j1:` + base64url JSON `[host_id, server, pane]`, murmur/src/jump-target.ts) is
- * re-derived here; ask murmur to export it and delete this.
+ * The pane's murmur jump token. `murmur status --json` publishes it per pane
+ * (`jump_target`), so that one is used as is. UPSTREAM GAP (murmur): neither
+ * `jumpTarget()` nor `StatusJsonPane` is exported from the SDK, so for a pane without
+ * one the token (`j1:` + base64url JSON `[host_id, server, pane]`,
+ * murmur/src/jump-target.ts) is re-derived here. A Rex server stays a bare
+ * `{ kind: "rex" }` on the wire (one Rex server per host), so a local and a remote Rex
+ * block differ by `host_id` alone, as murmur's own tokens do.
  */
-export function jumpTargetOf(p: Pick<PaneView, "host_id" | "server" | "pane">): string {
+export function jumpTargetOf(
+  p: Pick<PaneView, "host_id" | "server" | "pane"> & { jump_target?: unknown },
+): string {
+  if (typeof p.jump_target === "string" && p.jump_target.startsWith("j1:")) return p.jump_target;
   const body = JSON.stringify([p.host_id, p.server, p.pane]);
   return `j1:${Buffer.from(body, "utf8").toString("base64url")}`;
 }
 
+/** The server kind a `j1:` token names (`default`, `label`, `path`, `rex`), or null. */
+export function jumpTargetServerKind(token: string): string | null {
+  if (!token.startsWith("j1:")) return null;
+  try {
+    const v: unknown = JSON.parse(Buffer.from(token.slice(3), "base64url").toString("utf8"));
+    if (!Array.isArray(v) || v.length !== 3) return null;
+    const s: unknown = v[1];
+    return s && typeof s === "object" && typeof (s as { kind?: unknown }).kind === "string"
+      ? (s as { kind: string }).kind
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The `mux_server` part of a pane session key. Every Rex pane is `rex`: the wire has no
+ * Rex server name, and the key's host id already tells a local Rex from a peer's.
+ */
 const serverName = (s: TmuxServer | string | null | undefined): string =>
   !s
     ? "default"
@@ -1284,8 +1310,12 @@ export function createProjector(o: ProjectorOptions): Projector {
     accept: (spec) => serial(`task:${spec.workstream}/${spec.goal}`, () => o.actions.accept(spec)),
     jump: (jumpTarget, client) =>
       serial(`jump:${jumpTarget}`, async () => {
+        // A Rex pane, local or remote, is jumped to through Rex.app (`session.select`
+        // on $REX_CLIENT), never a tmux client: murmur ignores --client for it, so
+        // none is picked or echoed.
+        if (jumpTargetServerKind(jumpTarget) === "rex") return o.actions.jump(jumpTarget);
         if (client !== undefined) return o.actions.jump(jumpTarget, { client });
-        // Rex jumps need no tmux client; let the CLI resolve the target.
+        // Launched inside Rex: no tmux client to move; let the CLI resolve the target.
         if (launch.rexSession) return o.actions.jump(jumpTarget);
         const [best] = (await listClients()).sort((a, b) => b.activity - a.activity);
         if (!best)
