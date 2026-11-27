@@ -102,6 +102,19 @@ Shipped from dogfooding v0.4.0 on the `mural-demo` playground and live crews.
 - **Perf**: the Graph tab (React Flow + d3) is lazy-loaded; main bundle 870 kB → 671 kB.
 - **Tests**: happy-dom click-through tests for the side-panel history and the Goal peek; fixed a
   stream race (a write landing before the first stat-poll baseline was missed).
+- **Hardening from a two-model adversarial review (2 rounds)**:
+  - Goal pin only clears on a confirmed 404 for that goal; `useJson` results are tied to their URL.
+  - murmur is polled via `murmur status --json --cached` with a read-only SDK store (no
+    in-process writes, no peer fetch on the poll path).
+  - `⌘↵` send-now persists to the outbox before delivery and never double-sends
+    (`indeterminate` items need Outbox confirmation).
+  - One Esc stack (topmost layer first) that views respect; the Goal peek owns the keyboard;
+    `Enter` never swallowed on focused controls; StrictMode-safe restore.
+  - A `null` JSONL line no longer drops a transcript; Beautify via stdin (bounded, no implicit
+    context, no EPIPE crash, cache keyed by prompt + model); no file-existence oracle via `base`.
+  - Abort smoke-tested live: `mu agent abort` works (busy → idle in ~36 ms); `murmur stop` only
+    delivers an Escape that pi ignores mid-tool, so mural reports it as unconfirmed
+    (upstream ask #7).
 
 ## Next: adopt the upstream asks (expected soon)
 
