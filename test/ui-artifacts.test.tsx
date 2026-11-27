@@ -9,7 +9,14 @@ import {
   loadFileInfo,
   toolPath,
 } from "../src/client/lib/artifacts";
-import { parseFileRef, splitLinks, splitLinksAndTasks } from "../src/client/lib/links";
+import {
+  dirOf,
+  joinRel,
+  parseFileRef,
+  splitLinks,
+  splitLinksAndTasks,
+  withBase,
+} from "../src/client/lib/links";
 import type { ConversationTree, TurnNode } from "../src/shared/types";
 
 const files: FileLinks = { openFile: vi.fn(), openHtml: vi.fn() };
@@ -214,7 +221,7 @@ const info = (o: Partial<FileInfo>): FileInfo => ({
 });
 
 describe("ArtifactPreviewBody", () => {
-  it("html: sandboxed srcdoc without same-origin, toggle and new-tab link", () => {
+  it("html file: sandboxed /artifact src (relative assets resolve), no same-origin, toggle, new-tab link", () => {
     const h = renderToStaticMarkup(
       <ArtifactPreviewBody
         info={info({
@@ -227,7 +234,8 @@ describe("ArtifactPreviewBody", () => {
     );
     expect(h).toContain('sandbox="allow-scripts"');
     expect(h).not.toContain("allow-same-origin");
-    expect(h).toContain("&lt;h1&gt;R&lt;/h1&gt;");
+    expect(h).toContain('src="/artifact/r1/r.html"');
+    expect(h).not.toContain("srcDoc=");
     expect(h).toContain('data-html-mode="source"');
     expect(h).toContain('href="/artifact/r1/r.html"');
     expect(h).toContain('rel="noopener noreferrer"');
@@ -235,6 +243,13 @@ describe("ArtifactPreviewBody", () => {
 
   it("html source mode shows code", () => {
     expect(renderToStaticMarkup(<HtmlPreview html="<b/>" title="t" />)).toContain("<iframe");
+  });
+
+  it("inline HTML (no file) still uses a sandboxed srcdoc", () => {
+    const h = renderToStaticMarkup(<HtmlPreview html="<h1>R</h1>" title="t" />);
+    expect(h).toContain("srcDoc=");
+    expect(h).toContain('sandbox="allow-scripts"');
+    expect(h).not.toContain("allow-same-origin");
   });
 
   it("code: line numbers and highlighted line", () => {
@@ -292,5 +307,22 @@ describe("loadFileInfo", () => {
       throw new Error("down");
     }) as unknown as typeof fetch;
     expect(await loadFileInfo("x", "s", boom)).toMatchObject({ state: "notice" });
+  });
+});
+
+describe("doc-relative link helpers", () => {
+  it("parses ./ and ../ hrefs as file refs", () => {
+    expect(parseFileRef("./peer.md")?.path).toBe("./peer.md");
+    expect(parseFileRef("../src/auth.ts:7")).toMatchObject({ path: "../src/auth.ts", line: 7 });
+  });
+  it("attaches the doc dir only to relative refs", () => {
+    expect(withBase({ path: "./x.md" }, "/r/docs")).toEqual({ path: "./x.md", base: "/r/docs" });
+    expect(withBase({ path: "/abs/x.md" }, "/r/docs")).toEqual({ path: "/abs/x.md" });
+    expect(withBase({ path: "~/x.md" }, "/r/docs")).toEqual({ path: "~/x.md" });
+  });
+  it("joins relative image paths against the doc dir", () => {
+    expect(dirOf("/r/docs/spec.md")).toBe("/r/docs");
+    expect(joinRel("/r/docs", "../img/a.png")).toBe("/r/img/a.png");
+    expect(joinRel("/r/docs", "./a.png")).toBe("/r/docs/a.png");
   });
 });

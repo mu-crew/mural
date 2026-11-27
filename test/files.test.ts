@@ -61,6 +61,9 @@ beforeAll(async () => {
   writeFileSync(join(cwd, "long.md"), "a".repeat(1024 * 1024 + 10));
   writeFileSync(join(cwd, "report", "index.html"), '<link rel="stylesheet" href="style.css">');
   writeFileSync(join(cwd, "report", "style.css"), "body{}");
+  mkdirSync(join(cwd, "docs"), { recursive: true });
+  writeFileSync(join(cwd, "docs", "spec.md"), "see [peer](./peer.md)");
+  writeFileSync(join(cwd, "docs", "peer.md"), "# peer\n");
   symlinkSync(join(outside, "secret.txt"), join(cwd, "link.txt"));
   symlinkSync(outside, join(cwd, "linkdir"));
   const projector = {
@@ -78,6 +81,25 @@ beforeAll(async () => {
 afterAll(async () => {
   await server.close();
   rmSync(tmp, { recursive: true, force: true });
+});
+
+describe("GET /api/files doc-relative base", () => {
+  const withBase = (path: string, base: string) =>
+    get(`/api/files?path=${encodeURIComponent(path)}&session=s1&base=${encodeURIComponent(base)}`);
+  it("resolves ./ and ../ against the referring doc's directory first", async () => {
+    const peer = (await (await withBase("./peer.md", join(cwd, "docs"))).json()) as FileInfo;
+    expect(peer.path).toBe(join(cwd, "docs", "peer.md"));
+    const up = (await (await withBase("../a.ts", join(cwd, "docs"))).json()) as FileInfo;
+    expect(up.path).toBe(join(cwd, "a.ts"));
+  });
+  it("falls back to the session cwd when the doc-relative path does not exist", async () => {
+    const f = (await (await withBase("README.md", join(cwd, "docs"))).json()) as FileInfo;
+    expect(f.path).toBe(join(cwd, "README.md"));
+  });
+  it("still enforces the allowed roots for doc-relative paths", async () => {
+    const r = await withBase("../outside/secret.txt", cwd);
+    expect(r.status).toBe(403);
+  });
 });
 
 describe("GET /api/files", () => {

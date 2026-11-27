@@ -100,10 +100,13 @@ export async function loadFileInfo(
   path: string,
   sessionKey: string,
   fetchImpl: typeof fetch = fetch,
+  base?: string,
 ): Promise<LoadedFile> {
   try {
     const res = await fetchImpl(
-      `/api/files?path=${encodeURIComponent(path)}&session=${encodeURIComponent(sessionKey)}`,
+      `/api/files?path=${encodeURIComponent(path)}&session=${encodeURIComponent(sessionKey)}${
+        base ? `&base=${encodeURIComponent(base)}` : ""
+      }`,
     );
     const body = (await res.json().catch(() => ({}))) as FileInfo & { error?: string };
     if (res.ok) return { state: "ok", info: body };

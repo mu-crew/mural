@@ -142,7 +142,8 @@ export interface FilesOptions {
 
 export interface Files {
   /** `path` may be absolute, `~/`, or relative to `cwd`. `cwd` also covers the agent worktree. */
-  info(path: string, cwd: string | null): FileResult<FileInfo>;
+  /** `base`: directory of the referring artifact; relative paths try it before `cwd`. */
+  info(path: string, cwd: string | null, base?: string | null): FileResult<FileInfo>;
   /** Raw bytes for `/artifact/<rootId>/<relpath>`. */
   artifact(rootId: string, relpath: string): FileResult<{ mime: string; data: Buffer }>;
 }
@@ -203,11 +204,14 @@ export function createFiles(opts: FilesOptions = {}): Files {
   }
 
   return {
-    info(path, cwd) {
+    info(path, cwd, docDir) {
       let p = path.trim();
       if (!p || p.includes("\0")) return { ok: false, status: 404, message: "not found" };
       if (p === "~") p = home;
       else if (p.startsWith("~/")) p = join(home, p.slice(2));
+      // Doc-relative first (a link inside an artifact). The root check below still applies.
+      const fromBase = !isAbsolute(p) && docDir && isAbsolute(docDir) ? resolve(docDir, p) : null;
+      if (fromBase && real(fromBase)) p = fromBase;
       if (!isAbsolute(p)) {
         if (!cwd) return { ok: false, status: 404, message: "no session cwd for relative path" };
         const direct = resolve(cwd, p);

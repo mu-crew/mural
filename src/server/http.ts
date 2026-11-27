@@ -300,7 +300,7 @@ export function createApp(opts: AppOptions): Hono {
     if (!path) return c.json({ error: "path required" }, 400);
     const key = c.req.query("session");
     const cwd = key ? await projector.sessionCwd(key) : null;
-    const r = files.info(path, cwd);
+    const r = files.info(path, cwd, c.req.query("base") ?? null);
     return r.ok ? c.json(r.data) : c.json({ error: r.message }, r.status);
   });
   app.get("/artifact/:rootId/*", (c) => {

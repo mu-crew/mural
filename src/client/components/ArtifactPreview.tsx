@@ -1,13 +1,14 @@
-import { useEffect, useRef, useState } from "react";
+import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import type { CommentAnchor, InlineComment } from "../../shared/types";
 import { type FileInfo, type LoadedFile, loadFileInfo, type PreviewTarget } from "../lib/artifacts";
 import { copyImageFromUrl } from "../lib/clipboard";
 import { modalOpen } from "../lib/keys";
+import { dirOf, withBase } from "../lib/links";
 import { isTypingTarget } from "../lib/nav";
 import { useEscapeCapture } from "../lib/useEscapeCapture";
 import { CommentBox } from "./Composer";
 import { CopyButton } from "./CopyButton";
-import { CodeBlock, MarkdownBody } from "./Markdown";
+import { CodeBlock, type FileLinks, FileLinksContext, MarkdownBody } from "./Markdown";
 import { ResizablePanel } from "./ResizablePanel";
 
 const btn = "rounded border border-zinc-700 px-1.5 py-0.5 text-xs hover:bg-zinc-800";
@@ -31,11 +32,14 @@ export function HtmlPreview({
   html,
   title,
   openHref,
+  src,
   truncated,
 }: {
   html: string;
   title: string;
   openHref?: string | undefined;
+  /** File-backed HTML: load from its sandboxed /artifact URL so relative href/src resolve. */
+  src?: string | undefined;
   truncated?: boolean | undefined;
 }) {
   const [mode, setMode] = useState<"preview" | "source">("preview");
@@ -57,7 +61,7 @@ export function HtmlPreview({
         <span className="ml-auto" />
         {openHref && <OpenInTab href={openHref} />}
       </div>
-      {truncated && (
+      {truncated && !src && (
         <p className="text-xs text-yellow-300">
           Truncated at 1 MB — open in new tab for the full file.
         </p>
@@ -66,7 +70,7 @@ export function HtmlPreview({
         <iframe
           title={title}
           sandbox="allow-scripts"
-          srcDoc={html}
+          {...(src ? { src } : { srcDoc: html })}
           className="min-h-[300px] w-full flex-1 rounded border border-zinc-700 bg-white"
         />
       ) : (
@@ -127,6 +131,7 @@ export function ArtifactPreviewBody({
           html={info.text as string}
           title={info.path}
           openHref={info.rawUrl}
+          src={info.rawUrl}
           truncated={info.truncated}
         />
       )}
@@ -197,19 +202,34 @@ export function ArtifactPreview({
     anchor: CommentAnchor;
   } | null>(null);
   const path = target.type === "file" ? target.path : null;
+  const base = target.type === "file" ? target.base : undefined;
   useEffect(() => {
     setLoaded(null);
     setPending(null);
     if (!path) return;
     let live = true;
-    loadFileInfo(path, sessionKey, fetchImpl).then((r) => live && setLoaded(r));
+    loadFileInfo(path, sessionKey, fetchImpl, base).then((r) => live && setLoaded(r));
     return () => {
       live = false;
     };
-  }, [path, sessionKey, fetchImpl]);
+  }, [path, base, sessionKey, fetchImpl]);
 
   const title = target.type === "file" ? target.path : (target.title ?? "HTML artifact");
   const okInfo = loaded?.state === "ok" ? loaded.info : null;
+  // Links inside this artifact resolve relative to its own directory (then the session cwd).
+  const parentLinks = useContext(FileLinksContext);
+  const docDir = okInfo ? dirOf(okInfo.path) : undefined;
+  const docLinks = useMemo<FileLinks | null>(
+    () =>
+      parentLinks && docDir
+        ? {
+            openFile: (r) => parentLinks.openFile(withBase(r, docDir)),
+            openHtml: parentLinks.openHtml,
+            baseDir: docDir,
+          }
+        : parentLinks,
+    [parentLinks, docDir],
+  );
   const openArtifactComment = () => {
     setMenuOpen(false);
     const selected = globalThis.getSelection?.()?.toString().trim();
@@ -318,32 +338,34 @@ export function ArtifactPreview({
           </span>
         }
       >
-        <div className="flex h-full min-h-0 flex-1 flex-col overflow-y-auto p-2">
-          {target.type === "html" && <HtmlPreview html={target.html} title={title} />}
-          {target.type === "file" && !loaded && <p className="text-xs text-zinc-500">Loading…</p>}
-          {loaded?.state === "notice" && (
-            <p data-artifact-notice role="note" className="text-xs text-zinc-400">
-              {loaded.message}
-            </p>
-          )}
-          {loaded?.state === "ok" && target.type === "file" && (
-            <ArtifactPreviewBody
-              info={loaded.info}
-              line={target.line}
-              onComment={onAddComment ? setPending : undefined}
-            />
-          )}
-          {pending && (
-            <CommentBox
-              label={pending.label}
-              onCancel={() => setPending(null)}
-              onSave={(body, kind) => {
-                onAddComment?.(pending.anchor, pending.quote, body, kind);
-                setPending(null);
-              }}
-            />
-          )}
-        </div>
+        <FileLinksContext.Provider value={docLinks}>
+          <div className="flex h-full min-h-0 flex-1 flex-col overflow-y-auto p-2">
+            {target.type === "html" && <HtmlPreview html={target.html} title={title} />}
+            {target.type === "file" && !loaded && <p className="text-xs text-zinc-500">Loading…</p>}
+            {loaded?.state === "notice" && (
+              <p data-artifact-notice role="note" className="text-xs text-zinc-400">
+                {loaded.message}
+              </p>
+            )}
+            {loaded?.state === "ok" && target.type === "file" && (
+              <ArtifactPreviewBody
+                info={loaded.info}
+                line={target.line}
+                onComment={onAddComment ? setPending : undefined}
+              />
+            )}
+            {pending && (
+              <CommentBox
+                label={pending.label}
+                onCancel={() => setPending(null)}
+                onSave={(body, kind) => {
+                  onAddComment?.(pending.anchor, pending.quote, body, kind);
+                  setPending(null);
+                }}
+              />
+            )}
+          </div>
+        </FileLinksContext.Provider>
       </ResizablePanel>
     </div>
   );

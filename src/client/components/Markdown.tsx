@@ -5,7 +5,7 @@ import Markdown, { defaultUrlTransform } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import type { TaskRefMap } from "../lib/dag-context";
 import { useHighlight } from "../lib/highlight";
-import { type FileRef, parseFileRef, splitLinksAndTasks } from "../lib/links";
+import { type FileRef, isRelPath, joinRel, parseFileRef, splitLinksAndTasks } from "../lib/links";
 import { assetSrc } from "../lib/thread";
 import { CopyButton } from "./CopyButton";
 import { DiffViewer } from "./DiffViewer";
@@ -22,6 +22,8 @@ export const TaskLinksContext = createContext<TaskLinks | null>(null);
 export interface FileLinks {
   openFile: (ref: FileRef) => void;
   openHtml: (html: string, title?: string) => void;
+  /** Directory of the artifact being rendered: relative image srcs resolve against it. */
+  baseDir?: string | undefined;
 }
 
 /** Makes file paths clickable (→ Artifact Preview). Absent = paths stay plain text. */
@@ -229,7 +231,10 @@ export function MarkdownBody({ text }: { text: string }) {
           strong: ({ children }) => <strong>{linkify(children, links, files)}</strong>,
           em: ({ children }) => <em>{linkify(children, links, files)}</em>,
           img: ({ src, alt }) => {
-            const s = assetSrc(typeof src === "string" ? src : undefined);
+            const raw = typeof src === "string" ? src : undefined;
+            const s = assetSrc(
+              raw && files?.baseDir && isRelPath(raw) ? joinRel(files.baseDir, raw) : raw,
+            );
             return s ? (
               <img
                 src={s}

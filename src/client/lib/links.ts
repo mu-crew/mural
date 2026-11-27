@@ -5,7 +5,35 @@ export interface FileRef {
   path: string;
   line?: number;
   col?: number;
+  /** Directory of the referring artifact: relative paths resolve against it first. */
+  base?: string;
 }
+
+const isRelPath = (p: string) => !p.startsWith("/") && !p.startsWith("~") && !/^[a-z]+:/i.test(p);
+
+/** Posix dirname (for absolute artifact paths returned by the server). */
+export function dirOf(path: string): string {
+  const i = path.lastIndexOf("/");
+  return i <= 0 ? "/" : path.slice(0, i);
+}
+
+/** Resolve a relative path against an absolute directory (posix, client-side). */
+export function joinRel(base: string, rel: string): string {
+  const out = base.split("/").filter(Boolean);
+  for (const part of rel.split("/")) {
+    if (!part || part === ".") continue;
+    if (part === "..") out.pop();
+    else out.push(part);
+  }
+  return `/${out.join("/")}`;
+}
+
+/** Attach the referring doc's directory to relative refs (absolute / ~ refs unchanged). */
+export function withBase(ref: FileRef, base: string | undefined): FileRef {
+  return base && isRelPath(ref.path) ? { ...ref, base } : ref;
+}
+
+export { isRelPath };
 
 export type LinkPart =
   | string
