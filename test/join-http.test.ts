@@ -4,7 +4,6 @@ import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { createApp } from "../src/server/http.js";
 import type { Projector } from "../src/server/projector.js";
-import { formatJoin } from "../src/shared/conventions.js";
 import { cleanupTmp, mkTmp } from "./tmp.js";
 
 afterAll(cleanupTmp);
@@ -18,12 +17,11 @@ writeFileSync(join(repo, "f"), "x");
 sh("add", "f");
 sh("commit", "-q", "-m", "c");
 
-const writes: string[] = [];
-const slots = [{ ref: "delegate:a" }, { ref: "delegate:b" }];
+// The projector owns the JOIN checks; the route hands it a read-only `git status` probe.
+const seen: string[] = [];
 const projector = {
-  goal: async () => ({ ok: true, data: { sets: [{ id: "s1", slots }] } }),
-  join: async (_w: string, _i: string, text: string) => {
-    writes.push(text);
+  join: async (_w: string, _i: string, _text: string, checkout: (p: string) => Promise<string>) => {
+    for (const p of [repo, "/nonexistent/mural-join"]) seen.push(await checkout(p));
     return { ok: true, code: "ok" };
   },
 } as unknown as Projector;
@@ -34,39 +32,14 @@ const post = (body: unknown) =>
     headers: { host: "127.0.0.1", "content-type": "application/json" },
     body: JSON.stringify(body),
   });
-const text = (refs: string[]) =>
-  formatJoin({
-    set: "s1",
-    entries: refs.map((ref) => ({ verdict: "keep" as const, ref, reason: "ok" })),
-    evidence: [],
-    rationale: "r",
-  });
 
 describe("POST /api/actions/join", () => {
-  it("refuses an incomplete or foreign JOIN, and a dirty worktree, without writing", async () => {
-    const base = { workstream: "w", task: "g" };
-    expect(await (await post({ ...base, text: text(["delegate:a"]) })).json()).toMatchObject({
-      ok: false,
-      code: "refused",
-    });
-    expect(
-      await (await post({ ...base, text: text(["delegate:a", "delegate:zzz"]) })).json(),
-    ).toMatchObject({ ok: false, code: "refused" });
+  it("validates the shape, then probes worktrees: clean, dirty, could not check", async () => {
+    expect((await post({ workstream: "w", task: "g" })).status).toBe(400);
+    expect((await post({ workstream: "W!", task: "g", text: "x" })).status).toBe(400);
+    await post({ workstream: "w", task: "g", text: "JOIN [v1] set=s1" });
     writeFileSync(join(repo, "dirty"), "x");
-    const dirty = await (
-      await post({ ...base, text: text(["delegate:a", "delegate:b"]), repo })
-    ).json();
-    expect(dirty).toMatchObject({ ok: false, code: "refused" });
-    expect(dirty.message).toContain("dirty worktree");
-    expect(writes).toEqual([]);
-  });
-
-  it("writes the complete JOIN once the worktree is clean", async () => {
-    sh("add", "dirty");
-    sh("commit", "-q", "-m", "d");
-    const t = text(["delegate:a", "delegate:b"]);
-    const r = await (await post({ workstream: "w", task: "g", text: t, repo })).json();
-    expect(r).toMatchObject({ ok: true });
-    expect(writes).toEqual([t]);
+    await post({ workstream: "w", task: "g", text: "JOIN [v1] set=s1" });
+    expect(seen).toEqual(["clean", "unknown", "dirty", "unknown"]);
   });
 });

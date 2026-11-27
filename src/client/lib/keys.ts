@@ -33,8 +33,11 @@ export function chordStep(
 }
 
 const MODAL =
-  '[role="dialog"][aria-label="Keyboard shortcuts"], [role="dialog"][aria-label="Command palette"], [data-write-modal], [data-review-outbox], [data-diff-modal], [data-join-review]';
-/** True while the help, palette or write modal is mounted: view/drawer handlers (capture phase) must stand down. */
+  '[role="dialog"][aria-label="Keyboard shortcuts"], [role="dialog"][aria-label="Command palette"], [data-write-modal], [data-review-outbox], [data-diff-modal]';
+/**
+ * True while the help, palette or write modal is mounted: view/drawer handlers (capture phase)
+ * must stand down. The inline Join Review is not a modal (it is an Esc layer): `?` still works.
+ */
 export function modalOpen(doc: Pick<Document, "querySelector"> = document): boolean {
   return !!doc.querySelector(MODAL);
 }

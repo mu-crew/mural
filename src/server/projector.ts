@@ -7,6 +7,7 @@ import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "n
 import { homedir } from "node:os";
 import { extname, isAbsolute, join, sep } from "node:path";
 import { type PaneView, renderState, type TmuxServer } from "@mu-crew/murmur";
+import { canonicalNote, parseJoin } from "../shared/conventions.js";
 import type {
   ActionResult,
   ActionTarget,
@@ -144,8 +145,18 @@ export interface Projector {
   feedback(target: ActionTarget, comments: InlineComment[], note?: string): Promise<ActionResult>;
   taskNote(ws: string, id: string, text: string, review?: boolean): Promise<ActionResult>;
   closeTask(spec: CloseSpec): Promise<ActionResult>;
-  /** Write a JOIN [v1] note as mural; a byte-identical earlier note makes a retry a no-op. */
-  join(ws: string, id: string, text: string): Promise<ActionResult>;
+  /**
+   * Write a JOIN [v1] review note as mural, all inside the Goal's serialisation: the JOIN is
+   * complete for a set on the Goal, `supersedes` names the current decision (none for the
+   * first), every candidate worktree mu records is clean (`checkout` reads one), and a retry
+   * of the current decision (canonical text) is a no-op.
+   */
+  join(
+    ws: string,
+    id: string,
+    text: string,
+    checkout: (path: string) => Promise<"clean" | "dirty" | "unknown">,
+  ): Promise<ActionResult>;
   landed(ws: string, id: string, landed: Landed): Promise<ActionResult>;
   model(target: ActionTarget, model: string, effort?: string): Promise<ActionResult>;
   promote(spec: PromoteSpec): Promise<ActionResult>;
@@ -909,6 +920,45 @@ export function createProjector(o: ProjectorOptions): Projector {
       },
     };
   }
+  /**
+   * Worktrees of the candidates' agents (live agents bound to the slot's task or session,
+   * and the task's mu owner), read from mu. "No worktree" passes; a worktree that could not
+   * be checked, or is dirty, is the refusal message.
+   */
+  async function candidateCheckouts(
+    goal: GoalData,
+    set: NonNullable<GoalData["sets"]>[number],
+    checkout: (path: string) => Promise<"clean" | "dirty" | "unknown">,
+  ): Promise<string | null> {
+    const agents = (await ensure()).snapshot.agents;
+    const owners = new Map<string, string>(); // "ws/agent" -> slot ref
+    for (const s of set.slots) {
+      const taskKey = s.taskKey ?? (s.ref.startsWith("task:") ? s.ref.slice(5) : undefined);
+      const sessionKey =
+        s.sessionKey ?? /^thread:(pi:[^@]+)/i.exec(s.ref)?.[1]?.toLowerCase() ?? undefined;
+      for (const a of agents)
+        if (
+          a.workstream &&
+          a.source !== "murmur" &&
+          ((taskKey && a.taskKey === taskKey) ||
+            (sessionKey && a.sessionKey?.toLowerCase() === sessionKey))
+        )
+          owners.set(`${a.workstream}/${a.name}`, s.ref);
+      const owner = taskKey ? goal.nodes.find((n) => n.key === taskKey)?.owner : null;
+      if (taskKey && owner) owners.set(`${taskKey.slice(0, taskKey.indexOf("/"))}/${owner}`, s.ref);
+    }
+    for (const [key, ref] of owners) {
+      const [aws, agent] = [key.slice(0, key.indexOf("/")), key.slice(key.indexOf("/") + 1)];
+      const r = await o.mu.readWorktree?.(aws, agent);
+      if (r?.health.status !== "ok")
+        return `could not check the worktree of ${key} (${ref}): mu's worktree record is unreadable`;
+      if (!r.data) continue; // no worktree: nothing to be dirty
+      const st = await checkout(r.data.path);
+      if (st === "unknown") return `could not check worktree ${r.data.path} (${ref})`;
+      if (st === "dirty") return `dirty worktree: ${r.data.path} (${ref})`;
+    }
+    return null;
+  }
   const delegateSessionKeyOf = (taskKey: string): string | undefined => {
     const [ws, task] = [
       taskKey.slice(0, taskKey.indexOf("/")),
@@ -1061,6 +1111,14 @@ export function createProjector(o: ProjectorOptions): Projector {
           return src ? o.session.readLinks?.(src) : undefined;
         },
         forkOf: (key) => forkOf(c, key),
+        hasEntry: (key, entry) => {
+          const src = lookup(c, key);
+          try {
+            return !!src && !!o.session.readSession(src).nodes[entry];
+          } catch {
+            return false;
+          }
+        },
         delegateSessionKey: delegateSessionKeyOf,
       });
       if (data && !ov) data.wavesUnreadable = true;
@@ -1317,11 +1375,32 @@ export function createProjector(o: ProjectorOptions): Projector {
       serial(`task:${ws}/${id}`, () => o.actions.taskNote(ws, id, text, { review })),
     closeTask: (spec) =>
       serial(`task:${spec.workstream}/${spec.task}`, () => o.actions.close(spec)),
-    join: (ws, id, text) =>
-      serial(`task:${ws}/${id}`, async () => {
+    join: (ws, id, raw, checkout) =>
+      serial(`task:${ws}/${id}`, async (): Promise<ActionResult> => {
+        const refuse = (message: string): ActionResult => ({ ok: false, code: "refused", message });
+        const text = canonicalNote(raw);
+        const g = await api.goal(ws, id);
+        if (!g.ok) return refuse(`cannot read goal ${ws}/${id}: ${g.message}`);
+        const set = g.data.sets?.find((s) => s.id === /^JOIN \[v1\] set=(\S+)/.exec(text)?.[1]);
+        const refs = new Set(set?.slots.map((s) => s.ref));
+        const j = parseJoin({ author: MURAL_AUTHOR, text }, (r) => refs.has(r));
+        // Completeness: kept ∪ dropped ∪ deferred must equal the set's candidates.
+        if (!set || !j || j.set !== set.id || j.entries.length !== refs.size)
+          return refuse("not a complete JOIN [v1] for a set on this goal");
+        // The dedupe read must succeed: an unread note list cannot prove this is no retry.
         const nd = (await o.mu.readTaskDetail(ws, id)).data;
-        if (nd?.notes.some((n) => n.author === MURAL_AUTHOR && n.text === text))
+        if (!nd) return refuse(`cannot read the notes of ${ws}/${id}; not writing`);
+        const cur = set.decision;
+        if (cur && nd.notes.find((n) => n.seq === cur.seq)?.text === text)
           return { ok: true, code: "ok", message: "already recorded" };
+        if (j.supersedes !== cur?.seq)
+          return refuse(
+            cur
+              ? `supersedes must name the current decision (note #${cur.seq})`
+              : "no earlier decision on this set: supersedes must be omitted",
+          );
+        const dirty = await candidateCheckouts(g.data, set, checkout);
+        if (dirty) return refuse(dirty);
         return o.actions.taskNote(ws, id, text, { review: true });
       }),
     landed: (ws, id, l) => serial(`task:${ws}/${id}`, () => o.actions.landed(ws, id, l)),

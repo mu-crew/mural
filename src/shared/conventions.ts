@@ -20,6 +20,13 @@ const SET_RE = /^[A-Za-z0-9_-]+$/;
 const SHA = "[0-9a-f]{7,40}";
 
 export const isRef = (s: string): boolean => REF_RE.test(s);
+
+/** Line 1 is a convention sentinel: only mural's dedicated routes may write such a note. */
+export const isReservedNote = (text: string): boolean =>
+  /^(?:LAUNCH|JOIN|LANDED) \[v1\]/.test(text.replace(/^\n+/, ""));
+
+/** mu stores stdin notes without trailing newlines: compare and write the stored form. */
+export const canonicalNote = (text: string): string => text.replace(/\n+$/, "");
 const oneLine = (s: string) => s.replace(/\s+/g, " ").trim();
 
 function lines(text: string): string[] | null {

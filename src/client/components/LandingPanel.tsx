@@ -1,6 +1,6 @@
 // Landing evidence per code unit (spec §6): ladder badges, `L` attest dialog, `C` close
 // with the guard. Solid only for rungs 1-2; everything unverified is dashed.
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { ActionResult } from "../../shared/types";
 import { describeResult, postAction } from "../lib/api";
 import { modalOpen } from "../lib/keys";
@@ -37,6 +37,8 @@ interface Props {
   keysEnabled?: boolean | undefined;
   /** Changes whenever the goal data does, so the evidence re-reads. */
   refreshKey?: string | number;
+  /** An attest or close was written: the Goal should re-read too. */
+  onChanged?: () => void;
   post?: (path: string, body: unknown) => Promise<ActionResult>;
 }
 
@@ -57,6 +59,7 @@ export function LandingPanel({
   brushed,
   keysEnabled = true,
   refreshKey,
+  onChanged,
   post = postAction,
 }: Props) {
   const storeKey = `landing:${workstream}/${id}`;
@@ -78,8 +81,14 @@ export function LandingPanel({
     const onKey = (e: KeyboardEvent) => {
       if (isTypingTarget(e.target) || e.metaKey || e.ctrlKey || e.altKey) return;
       if (modalOpen() || escapeLayerOpen()) return;
-      if (e.key === "L" && unit) setDialog("attest");
-      else if (e.key === "C") setDialog("close");
+      // preventDefault: the letter must not land in the dialog's focused first field.
+      if (e.key === "L" && unit) {
+        e.preventDefault();
+        setDialog("attest");
+      } else if (e.key === "C") {
+        e.preventDefault();
+        setDialog("close");
+      }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -200,7 +209,10 @@ export function LandingPanel({
           post={post}
           onClose={(changed) => {
             setDialog(null);
-            if (changed) setBump((n) => n + 1);
+            if (changed) {
+              setBump((n) => n + 1);
+              onChanged?.();
+            }
           }}
         />
       )}
@@ -213,7 +225,10 @@ export function LandingPanel({
           post={post}
           onClose={(changed) => {
             setDialog(null);
-            if (changed) setBump((n) => n + 1);
+            if (changed) {
+              setBump((n) => n + 1);
+              onChanged?.();
+            }
           }}
         />
       )}
@@ -221,18 +236,30 @@ export function LandingPanel({
   );
 }
 
+/** Focus the dialog's first field (or button) on open, so Enter never hits the page behind. */
+function useFocusFirst() {
+  const root = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    root.current?.querySelector<HTMLElement>("input, button")?.focus();
+  }, []);
+  return root;
+}
+
 function Shell({
   kind,
   heading,
+  root,
   children,
 }: {
   kind: string;
   heading: string;
+  root: React.RefObject<HTMLDivElement | null>;
   children: React.ReactNode;
 }) {
   return (
     <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/50">
       <div
+        ref={root}
         role="dialog"
         aria-modal="true"
         aria-label={heading}
@@ -269,7 +296,8 @@ function AttestDialog({
   post: NonNullable<Props["post"]>;
   onClose: (changed: boolean) => void;
 }) {
-  useEscapeCapture(true, () => onClose(false));
+  useEscapeCapture(true, () => onClose(r?.ok === true));
+  const first = useFocusFirst();
   const [repo, setRepo] = useState(explicit.repo || unit.target?.repo || "");
   const [target, setTarget] = useState(explicit.target || unit.target?.ref || "");
   const [landed, setLanded] = useState("");
@@ -291,7 +319,7 @@ function AttestDialog({
     setR(res);
   };
   return (
-    <Shell kind="attest" heading={`Attest landed: ${unit.key}`}>
+    <Shell kind="attest" heading={`Attest landed: ${unit.key}`} root={first}>
       <p className="text-[11px] text-zinc-500">
         mural verifies the sha with <code>git merge-base --is-ancestor</code> before recording.
       </p>
@@ -363,7 +391,8 @@ function CloseDialog({
   post: NonNullable<Props["post"]>;
   onClose: (changed: boolean) => void;
 }) {
-  useEscapeCapture(true, () => onClose(false));
+  useEscapeCapture(true, () => onClose(r?.ok === true));
+  const first = useFocusFirst();
   const [evidence, setEvidence] = useState("");
   const [r, setR] = useState<ActionResult | null>(null);
   const [busy, setBusy] = useState(false);
@@ -381,7 +410,7 @@ function CloseDialog({
     setR(res);
   };
   return (
-    <Shell kind="close" heading={`Close ${workstream}/${id}`}>
+    <Shell kind="close" heading={`Close ${workstream}/${id}`} root={first}>
       {blocked ? (
         <p data-close-refused role="alert" className="text-red-300">
           Refused (client-side guard): {reasons.join("; ")}

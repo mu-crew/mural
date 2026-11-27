@@ -326,10 +326,16 @@ export function App() {
   const route = formatRoute(stateToRoute(view, activeWorkstream, detail, goal));
   const goalPicks = useJson<GoalPick[]>("/api/goals");
   // Feeds the persistent FocusBar (status + progress) while outside the Goal board.
+  // Re-read when the Goal's workstream moves (mu latestSeq) or the Goal page wrote to it.
+  const [goalRev, setGoalRev] = useState(0);
+  const goalSeq = goal
+    ? snapshot?.workstreams.find((w) => w.name === goal.workstream)?.latestSeq
+    : undefined;
   const goalRes = useJson<GoalData>(
     goal
       ? `/api/goals/${encodeURIComponent(goal.workstream)}/${encodeURIComponent(goal.id)}`
       : null,
+    `${goalSeq ?? ""}:${goalRev}`,
   );
   const goalData =
     goal && goalRes.state === "ok" && goalRes.data.goalKey === `${goal.workstream}/${goal.id}`
@@ -854,6 +860,8 @@ export function App() {
                 agents={allAgents}
                 steerFor={steerFor}
                 keysEnabled={keysEnabled}
+                refreshKey={goalSeq}
+                onChanged={() => setGoalRev((n) => n + 1)}
                 onSelect={(selected) => setGoal((g) => (g ? { ...g, selected } : g))}
                 onAllGoals={showAllGoals}
                 onOpenTask={openTask}

@@ -32,6 +32,7 @@ const graph: WorkGraph = {
 const fork = (child: string, parent = `pi:${SRC}`): GoalFork => ({
   parentSessionKey: parent,
   childSessionKey: child,
+  originEntryId: "e1",
   receipt: { source: "pi-jsonl:header", precision: "entity", durability: "durable" },
 });
 const launch = (set: string, slots: string[], kind: "fork" | "wave" = "fork") =>
@@ -43,7 +44,7 @@ const launch = (set: string, slots: string[], kind: "fork" | "wave" = "fork") =>
     slots,
   });
 const build = (
-  notes: { seq: number; author: string; text: string }[],
+  notes: { seq: number; author: string; kind?: string; text: string }[],
   forkOf: (k: string) => GoalFork | undefined = () => undefined,
   delegates: never[] = [],
 ) =>
@@ -54,6 +55,7 @@ const build = (
     agents: [],
     linksOf: () => undefined,
     forkOf,
+    hasEntry: () => true,
     notes,
   });
 
@@ -107,6 +109,7 @@ describe("LAUNCH [v1] indexing", () => {
     const j = (refs: string[], author = "mural") => ({
       seq: 0,
       author,
+      kind: "review",
       text: formatJoin({ set: "s1", entries: entries(refs), evidence: [], rationale: "r" }),
     });
     const g = build([
@@ -145,6 +148,7 @@ describe("wave slots", () => {
       agents: [],
       linksOf: () => undefined,
       forkOf: () => undefined,
+      hasEntry: () => true,
       reportLengthOf: () => 28254,
       notes: [
         {

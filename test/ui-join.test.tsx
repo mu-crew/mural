@@ -149,7 +149,7 @@ describe("Join Review r10 smoke", () => {
     expect(r1.querySelector("[data-state]")?.textContent).toBe("● answered");
     expect(r1.textContent).toContain("120 chars");
     expect(r1.textContent).toContain("seen via delegate");
-    expect(q(`[data-join-row="${id(2)}"]`).textContent).toContain("CONFIRMED");
+    expect(q(`[data-join-row="${id(2)}"] [data-state]`).textContent).toBe("confirmed");
     expect(q(`[data-join-row="${id(5)}"]`).textContent).toContain("28254 chars");
     expect(q(`[data-join-row="${id(20)}"]`)?.textContent ?? "").not.toBe("x"); // on page 2
   });

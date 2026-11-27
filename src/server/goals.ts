@@ -3,7 +3,7 @@
 // exact return ports and forks. Pure: the projector injects transcript/session lookups.
 
 import type { DelegateRow } from "@mu-crew/mu";
-import { type Launch, parseJoin, parseLaunch } from "../shared/conventions.js";
+import { type Launch, MURAL_AUTHOR, parseJoin, parseLaunch } from "../shared/conventions.js";
 import type {
   AgentSummary,
   GoalData,
@@ -51,10 +51,19 @@ export interface GoalInputs {
   /** mu ops with exact session provenance for this workstream. */
   provenance?: readonly Provenance[];
   /** Notes on the Goal task itself, oldest first (LAUNCH / JOIN / ACCEPT live here). */
-  notes?: readonly { seq: number; author: string; text: string }[];
+  notes?: readonly { seq: number; author: string; kind?: string; text: string }[];
+  /** Whether a session's transcript has entry `entryId` (entry-qualified `thread:` refs). */
+  hasEntry?(sessionKey: string, entryId: string): boolean;
 }
 
 const PI_SESSION = /^pi:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** `thread:pi:<uuid>[@<entryId>]` -> lower-cased session key and the exact entry, if any. */
+function threadRef(ref: string): { key: string; entry?: string } | undefined {
+  const m = /^thread:(pi:[^@]+)(?:@(.+))?$/i.exec(ref);
+  if (!m) return undefined;
+  return { key: (m[1] as string).toLowerCase(), ...(m[2] ? { entry: m[2] } : {}) };
+}
 
 /** Reverse adjacency over `blocks` edges: node -> its direct blockers. */
 function blockersOf(edges: readonly WorkEdge[]): Map<string, string[]> {
@@ -281,12 +290,16 @@ export function buildGoal(i: GoalInputs): GoalData | null {
   const notes = i.notes ?? [];
   const knownSessions = new Set<string>([...sessions].map((s) => s.toLowerCase()));
   for (const p of i.provenance ?? []) knownSessions.add(p.sessionKey.toLowerCase());
+  // An entry-qualified ref resolves only when that entry exists in that transcript.
+  const entryExists = (t: { key: string; entry?: string }) =>
+    !t.entry || i.hasEntry?.(t.key, t.entry) === true;
   const resolves = (ref: string): boolean => {
     if (ref.startsWith("task:")) return cone.has(ref.slice(5));
-    const m = /^thread:(pi:[^@]+)/.exec(ref);
-    return !!m && knownSessions.has((m[1] as string).toLowerCase());
+    const t = threadRef(ref);
+    return !!t && knownSessions.has(t.key) && entryExists(t);
   };
   const sets: GoalSet[] = [];
+  const waveOf = new Map<string, GoalWave | undefined>();
   const launches = new Map<string, Launch>();
   for (const n of notes) {
     const l = parseLaunch(n, resolves);
@@ -302,17 +315,44 @@ export function buildGoal(i: GoalInputs): GoalData | null {
       slots,
     });
   }
+  // The one wave a set's `delegate:<label>` slots may match: the source's wave, narrowed
+  // to the source turn and then to the set's own label. Ambiguity observes nothing.
+  function launchWave(l: Launch): GoalWave | undefined {
+    if (waveOf.has(l.set)) return waveOf.get(l.set);
+    let cand = [...waves.values()];
+    const st = threadRef(l.source);
+    if (l.source.startsWith("wave:"))
+      cand = cand.filter((w) => w.id.replaceAll("|", "/") === l.source.slice(5));
+    else if (st) {
+      cand = cand.filter((w) => w.callerSessionKey?.toLowerCase() === st.key);
+      const atTurn = cand.filter((w) => w.callerTurnId?.split(":")[0] === st.entry);
+      if (cand.length > 1 && atTurn.length > 0) cand = atTurn;
+    }
+    if (cand.length > 1) cand = cand.filter((w) => w.wave === l.set || w.wave === `mural:${l.set}`);
+    const w = cand.length === 1 ? cand[0] : undefined;
+    waveOf.set(l.set, w);
+    return w;
+  }
   function observeSlot(ref: string, l: Launch): SetSlot {
     const requested: SetSlot = { ref, observed: false };
-    const thread = /^thread:(pi:[^@]+)/i.exec(ref);
+    const thread = threadRef(ref);
     if (thread) {
-      const key = (thread[1] as string).toLowerCase();
-      const src = /^thread:(pi:[^@]+)/i.exec(l.source)?.[1]?.toLowerCase();
+      const key = thread.key;
+      if (!entryExists(thread)) return requested;
+      const src = threadRef(l.source);
       const f = i.forkOf(key);
-      if (f && (!src || f.parentSessionKey.toLowerCase() === src)) {
+      // A thread source demands matching lineage (session, and the exact fork entry when
+      // the source names one); nothing else, a live agent included, can stand in for it.
+      const lineage =
+        !!f &&
+        (!src ||
+          (f.parentSessionKey.toLowerCase() === src.key &&
+            (!src.entry || f.originEntryId === src.entry)));
+      if (f && lineage) {
         if (!forks.some((x) => x.childSessionKey === f.childSessionKey)) forks.push(f);
         return { ref, observed: true, via: "parentSession", sessionKey: key, state: "forked" };
       }
+      if (src || f) return requested;
       const a = i.agents.find((x) => x.sessionKey?.toLowerCase() === key);
       if (a)
         return {
@@ -339,40 +379,46 @@ export function buildGoal(i: GoalInputs): GoalData | null {
         : requested;
     }
     const want = ref.slice(ref.indexOf(":") + 1);
-    for (const w of waves.values())
-      for (const c of w.calls) {
-        if (
-          ref.startsWith("wave:")
-            ? w.id.replaceAll("|", "/") !== want
-            : c.callId !== want && c.label !== want
-        )
-          continue;
-        const ret = returns.find((r) => r.callId === c.callId);
-        return {
-          ref,
-          observed: true,
-          via: "delegate",
-          callId: c.callId,
-          taskKey: c.taskKey,
-          state: c.state,
-          ...(c.verdict ? { verdict: c.verdict } : {}),
-          ...(c.label ? { label: c.label } : {}),
-          ...(c.reportLength !== undefined ? { reportLength: c.reportLength } : {}),
-          ...(c.sessionKey ? { sessionKey: c.sessionKey } : {}),
-          ...(ret ? { returned: true } : {}),
-          ...(c.offBranchDelivery ? { offBranchDelivery: true } : {}),
-        };
+    const all = [...waves.values()];
+    let match: GoalWave["calls"][number] | undefined;
+    if (ref.startsWith("wave:"))
+      match = all.find((w) => w.id.replaceAll("|", "/") === want)?.calls[0];
+    else {
+      // A durable call id is exact anywhere; a label only within the set's own wave, once.
+      match = all.flatMap((w) => w.calls).find((c) => c.callId === want);
+      if (!match) {
+        const byLabel = launchWave(l)?.calls.filter((c) => c.label === want) ?? [];
+        if (byLabel.length === 1) match = byLabel[0];
       }
-    return requested;
+    }
+    if (!match) return requested;
+    const c = match;
+    const ret = returns.find((r) => r.callId === c.callId);
+    return {
+      ref,
+      observed: true,
+      via: "delegate",
+      callId: c.callId,
+      taskKey: c.taskKey,
+      state: c.state,
+      ...(c.verdict ? { verdict: c.verdict } : {}),
+      ...(c.label ? { label: c.label } : {}),
+      ...(c.reportLength !== undefined ? { reportLength: c.reportLength } : {}),
+      ...(c.sessionKey ? { sessionKey: c.sessionKey } : {}),
+      ...(ret ? { returned: true } : {}),
+      ...(c.offBranchDelivery ? { offBranchDelivery: true } : {}),
+    };
   }
-  // Latest complete JOIN per set wins; partial or foreign JOINs stay plain prose.
+  // Latest complete JOIN per set wins, and only as a review-kind mural note naming the
+  // decision it supersedes (none for the first); partial or foreign JOINs stay plain prose.
   for (const n of notes) {
     const set = sets.find((s) => s.id === /^JOIN \[v1\] set=(\S+)/.exec(n.text)?.[1]);
-    if (!set || n.author !== "mural") continue;
+    if (!set || n.author !== MURAL_AUTHOR || n.kind !== "review") continue;
     const refs = new Set(set.slots.map((s) => s.ref));
     const j = parseJoin(n, (r) => refs.has(r));
     if (!j || j.set !== set.id || j.entries.length !== refs.size) continue;
     if (!j.entries.every((e) => refs.has(e.ref))) continue;
+    if (j.supersedes !== set.decision?.seq) continue;
     const d: GoalDecision = {
       seq: n.seq,
       entries: j.entries,

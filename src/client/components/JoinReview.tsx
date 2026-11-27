@@ -4,10 +4,17 @@
 // untouched item is never an implicit drop (refutation r10). At most two full previews.
 import { useEffect, useMemo, useRef, useState } from "react";
 import { formatJoin, type Verdict } from "../../shared/conventions";
-import type { ActionResult, GoalSet, SetSlot, TaskDetail } from "../../shared/types";
+import type {
+  ActionResult,
+  ConversationTree,
+  GoalSet,
+  SetSlot,
+  TaskDetail,
+} from "../../shared/types";
 import { describeResult, postAction } from "../lib/api";
 import { BUCKET_LABEL, pageRows, rosterBucket } from "../lib/goal-layout";
-import { navIndex } from "../lib/nav";
+import { modalOpen } from "../lib/keys";
+import { blurStaleButton, navIndex } from "../lib/nav";
 import { useEscapeCapture } from "../lib/useEscapeCapture";
 import { useJson } from "../lib/useJson";
 
@@ -39,17 +46,53 @@ export function slotState(s: SetSlot): string {
 
 const textOf = (s: SetSlot) => `${s.ref} ${s.label ?? ""} ${slotState(s)}`.toLowerCase();
 
-function Preview({ slot, onUnpin }: { slot: SetSlot; onUnpin: () => void }) {
+/** Latest assistant answer on the active branch (walk up from the active leaf). */
+export function latestAnswer(t: Pick<ConversationTree, "activeLeafId" | "nodes">): string | null {
+  for (let n = t.activeLeafId ? t.nodes[t.activeLeafId] : undefined; n; ) {
+    if (n.role === "assistant" && !n.retracted && n.text.trim()) return n.text;
+    n = n.parentId ? t.nodes[n.parentId] : undefined;
+  }
+  return null;
+}
+
+function Preview({
+  slot,
+  onUnpin,
+  onShown,
+}: {
+  slot: SetSlot;
+  onUnpin: () => void;
+  onShown: (text: string) => void;
+}) {
   const [ws, id] = (slot.taskKey ?? "").split("/");
   const task = useJson<TaskDetail>(
     slot.taskKey && ws && id
       ? `/api/tasks/${encodeURIComponent(ws)}/${encodeURIComponent(id)}`
       : null,
   );
-  const report =
-    task.state === "ok"
-      ? [...task.data.notes].reverse().find((n) => n.kind === "report")
-      : undefined;
+  // A taskless fork arm: its answer lives in the session transcript.
+  const session = useJson<ConversationTree>(
+    !slot.taskKey && slot.sessionKey && slot.observed
+      ? `/api/sessions/${encodeURIComponent(slot.sessionKey)}`
+      : null,
+  );
+  const notes = task.state === "ok" ? [...(task.data.notes ?? [])].reverse() : [];
+  const report = notes.find((n) => n.kind === "report");
+  const close = report ? undefined : notes.find((n) => n.kind === "close");
+  const answer = session.state === "ok" ? latestAnswer(session.data) : null;
+  const shown = report
+    ? { text: report.text, from: "report" }
+    : close
+      ? { text: close.text, from: "close note (no report)" }
+      : answer !== null
+        ? { text: answer, from: "latest answer on the active branch" }
+        : null;
+  const shownText = shown?.text;
+  useEffect(() => {
+    if (shownText !== undefined) onShown(shownText);
+  }, [shownText, onShown]);
+  const loading = task.state === "loading" && !!slot.taskKey;
+  const sessionLoading = session.state === "loading" && !slot.taskKey && !!slot.sessionKey;
   return (
     <article
       data-join-preview={slot.ref}
@@ -58,6 +101,7 @@ function Preview({ slot, onUnpin }: { slot: SetSlot; onUnpin: () => void }) {
       <header className="flex items-center gap-2">
         <span className="font-mono text-zinc-200">{slot.ref}</span>
         <span className="text-zinc-400">{slotState(slot)}</span>
+        {shown && <span className="text-zinc-500">· {shown.from}</span>}
         <button
           type="button"
           onClick={onUnpin}
@@ -66,26 +110,33 @@ function Preview({ slot, onUnpin }: { slot: SetSlot; onUnpin: () => void }) {
           unpin
         </button>
       </header>
-      {report ? (
+      {shown ? (
         <pre
           data-preview-body
           className="mt-1 max-h-72 overflow-auto whitespace-pre-wrap text-zinc-300"
         >
-          {report.text}
+          {shown.text}
         </pre>
       ) : (
         <p data-preview-missing className="mt-1 text-zinc-500">
           {!slot.observed
             ? "launch requested, not observed: no source yet"
-            : !slot.taskKey
-              ? `${slot.via ?? "slot"}: no report note to show`
-              : task.state === "loading"
-                ? "loading…"
-                : "source missing: no report note readable"}
+            : loading || sessionLoading
+              ? "loading…"
+              : slot.taskKey
+                ? "source missing: no report or close note readable"
+                : slot.sessionKey
+                  ? "source missing: no assistant answer on the active branch"
+                  : `${slot.via ?? "slot"}: no source to show`}
         </p>
       )}
     </article>
   );
+}
+
+async function sha256(text: string): Promise<string> {
+  const d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+  return [...new Uint8Array(d)].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
 export function JoinReview({
@@ -94,6 +145,8 @@ export function JoinReview({
   set,
   onClose,
   onRecorded,
+  onNextSet,
+  keysEnabled = true,
   post = postAction,
 }: {
   workstream: string;
@@ -101,6 +154,9 @@ export function JoinReview({
   set: GoalSet;
   onClose: () => void;
   onRecorded?: () => void;
+  /** `v`: switch to the next candidate set on the Goal (decided or not). */
+  onNextSet?: () => void;
+  keysEnabled?: boolean;
   post?: (path: string, body: unknown) => Promise<ActionResult>;
 }) {
   const [cursor, setCursor] = useState(0);
@@ -125,18 +181,15 @@ export function JoinReview({
   const undecided = set.slots.filter((s) => !decisions.has(s.ref));
   const complete = undecided.length === 0;
   const prior = new Map(set.decision?.entries.map((e) => [e.ref, e.verdict]));
-  const repo = useMemo(() => {
-    try {
-      const v = JSON.parse(localStorage.getItem(`landing:${workstream}/${goal}`) ?? "{}") as {
-        repo?: string;
-      };
-      return v.repo?.startsWith("/") ? v.repo : "";
-    } catch {
-      return "";
-    }
-  }, [workstream, goal]);
+  // Excerpts actually shown in a preview, by ref: hashed into the JOIN's evidence lines.
+  const excerpts = useRef(new Map<string, string>());
+  const shownBy = useMemo(() => {
+    const m = new Map<string, (text: string) => void>();
+    for (const s of set.slots) m.set(s.ref, (text) => excerpts.current.set(s.ref, text));
+    return m;
+  }, [set.slots]);
 
-  useEscapeCapture(true, () => {
+  const isTop = useEscapeCapture(true, () => {
     const a = document.activeElement;
     if (a instanceof HTMLElement && root.current?.contains(a) && a.tagName === "INPUT") a.blur();
     else onClose();
@@ -161,18 +214,24 @@ export function JoinReview({
   const record = async () => {
     if (!complete || busy) return;
     setBusy(true);
+    const evidence = [];
+    for (const s of set.slots) {
+      const t = excerpts.current.get(s.ref);
+      if (t !== undefined) evidence.push({ ref: s.ref, sha256: await sha256(t) });
+    }
     const text = formatJoin({
       set: set.id,
       ...(set.decision ? { supersedes: set.decision.seq } : {}),
+      // Per-entry reasons are not collected yet: never copy the overall rationale onto each.
       entries: set.slots.map((s) => ({
         verdict: decisions.get(s.ref) as Verdict,
         ref: s.ref,
-        reason: rationale,
+        reason: "",
       })),
-      evidence: [],
+      evidence,
       rationale,
     });
-    const r = await post("join", { workstream, task: goal, text, ...(repo ? { repo } : {}) });
+    const r = await post("join", { workstream, task: goal, text });
     setBusy(false);
     const d = describeResult(r);
     setResult({
@@ -182,16 +241,19 @@ export function JoinReview({
     if (r.ok) onRecorded?.();
   };
 
-  const act = useRef({ decide, pin, record });
-  act.current = { decide, pin, record };
-  const nav = useRef({ at, shown: shown.length, pages });
-  nav.current = { at, shown: shown.length, pages };
+  const act = useRef({ decide, pin, record, onNextSet });
+  act.current = { decide, pin, record, onNextSet };
+  const nav = useRef({ at, shown: shown.length, pages, keysEnabled });
+  nav.current = { at, shown: shown.length, pages, keysEnabled };
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement | null;
       if (e.metaKey || e.ctrlKey || e.altKey) return;
+      // Stand down under anything opened on top (modal, palette, help, another Esc layer).
+      if (!nav.current.keysEnabled || modalOpen() || !isTop()) return;
       if (t && (["INPUT", "TEXTAREA", "SELECT"].includes(t.tagName) || t.isContentEditable)) return;
       const n = navIndex(e.key, Math.max(nav.current.at, 0), nav.current.shown);
+      if (n !== null || e.key === "[" || e.key === "]") blurStaleButton();
       if (n !== null) setCursor(n);
       else if (e.key in KEY_VERDICT) act.current.decide(KEY_VERDICT[e.key] as Verdict);
       else if (e.key === "p") act.current.pin();
@@ -201,12 +263,13 @@ export function JoinReview({
       } else if (e.key === "/") filterInput.current?.focus();
       else if (e.key === "r") rationaleInput.current?.focus();
       else if (e.key === "a") void act.current.record();
+      else if (e.key === "v" && act.current.onNextSet) act.current.onNextSet();
       else return;
       e.preventDefault();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, []);
+  }, [isTop]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: re-run when the cursor moves
   useEffect(() => {
     root.current
@@ -292,7 +355,9 @@ export function JoinReview({
               >
                 {slotState(s)}
               </span>
-              {s.verdict && <span data-verdict-label>{s.verdict}</span>}
+              {s.verdict && !slotState(s).includes(s.verdict.toLowerCase()) && (
+                <span data-verdict-label>{s.verdict}</span>
+              )}
               {s.via === "delegate" && s.state === "done" && (
                 <span data-report-length className="text-zinc-500">
                   {s.reportLength !== undefined ? `${s.reportLength} chars` : "report missing"}
@@ -330,7 +395,7 @@ export function JoinReview({
         </button>
         <span className="text-zinc-600">
           j/k move · y keep · n drop · d defer · p pin ({pins.length}/{MAX_PREVIEWS}) · [ ] page · a
-          record
+          record{onNextSet ? " · v next set" : ""}
         </span>
       </nav>
       {pinned.length > 0 && (
@@ -340,6 +405,7 @@ export function JoinReview({
               key={s.ref}
               slot={s}
               onUnpin={() => setPins((p) => p.filter((x) => x !== s.ref))}
+              onShown={shownBy.get(s.ref) as (text: string) => void}
             />
           ))}
         </div>
@@ -366,7 +432,7 @@ export function JoinReview({
           a · Record decision
         </button>
         <span className="text-zinc-500">
-          {repo ? `dirty check: ${repo}` : "worktree not checked (set a repo in Landing)"}
+          dirty check: the candidates' worktrees, by mural at record time
         </span>
       </div>
       {result && (

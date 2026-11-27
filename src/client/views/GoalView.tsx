@@ -12,7 +12,7 @@ import type {
 import { ArtifactPreview } from "../components/ArtifactPreview";
 import { FocusBar, type GoalPick } from "../components/FocusBar";
 import { GutterSvg } from "../components/GutterSvg";
-import { JoinReview } from "../components/JoinReview";
+import { JoinReview, slotState } from "../components/JoinReview";
 import { LandingPanel } from "../components/LandingPanel";
 import { FileLinksContext } from "../components/Markdown";
 import { ProvenanceBands } from "../components/ProvenanceBands";
@@ -88,6 +88,10 @@ export interface GoalViewProps {
     jumpTarget?: string;
     blocked: boolean;
   };
+  /** Bumped when mu state moves (workstream latestSeq): the Goal re-fetches silently. */
+  refreshKey?: string | number | undefined;
+  /** Something on the Goal was written (JOIN, attest, close): re-fetch it now. */
+  onChanged?: () => void;
 }
 
 /** Thread to peek at for a task: active binding first, then any binding, then a live owner. */
@@ -177,13 +181,20 @@ export function orchestratorsOf(
 }
 
 export function GoalView(props: GoalViewProps) {
+  const [localRev, setLocalRev] = useState(0);
   const fetched = useJson<GoalData>(
     props.data
       ? null
       : `/api/goals/${encodeURIComponent(props.workstream)}/${encodeURIComponent(props.id)}`,
+    `${props.refreshKey ?? ""}:${localRev}`,
   );
+  const { onChanged } = props;
+  const changed = useCallback(() => {
+    setLocalRev((n) => n + 1);
+    onChanged?.();
+  }, [onChanged]);
   const data = props.data ?? (fetched.state === "ok" ? fetched.data : null);
-  if (data) return <GoalBody {...props} data={data} />;
+  if (data) return <GoalBody {...props} data={data} onChanged={changed} />;
   return fetched.state === "error" ? (
     <p role="alert" className="p-4 text-sm text-red-400">
       Could not load goal: {fetched.message}
@@ -298,6 +309,7 @@ export function GoalBody({
   onOpenTask,
   onOpenSession,
   steerFor,
+  onChanged,
 }: GoalViewProps & { data: GoalData }) {
   const goalKey = data.goalKey;
   const goalStateKey = `goal:${goalKey}`;
@@ -383,6 +395,16 @@ export function GoalBody({
   const reviewSet = sets.find((s) => s.id === reviewId);
   const setsRef = useRef(sets);
   setsRef.current = sets;
+  // `v`: the next set after the last one reviewed (undecided first, else the next one), so
+  // every set, decided or not, is reachable by keyboard; inside the review `v` cycles.
+  const lastReview = useRef<string | null>(null);
+  if (reviewId) lastReview.current = reviewId;
+  const nextSet = useCallback((preferUndecided: boolean) => {
+    const all = setsRef.current;
+    const at = all.findIndex((s) => s.id === lastReview.current);
+    const order = [...all.slice(at + 1), ...all.slice(0, at + 1)];
+    return ((preferUndecided ? order.find((s) => !s.decision) : undefined) ?? order[0])?.id ?? null;
+  }, []);
   const nodeByKey = useMemo(() => new Map(data.nodes.map((n) => [n.key, n])), [data.nodes]);
   const waveCount = useMemo(() => {
     const m = new Map<string, number>();
@@ -484,7 +506,7 @@ export function GoalBody({
       else if (e.key === "u") toGoal();
       else if ((e.key === "v" || e.key === "J") && setsRef.current.length > 0) {
         e.preventDefault();
-        setReviewId((setsRef.current.find((s) => !s.decision) ?? setsRef.current[0])?.id ?? null);
+        setReviewId(nextSet(true));
       } else if (e.key === "/") {
         e.preventDefault();
         filterInput.current?.focus();
@@ -494,7 +516,7 @@ export function GoalBody({
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [keysEnabled, rows, brushed, brush, openRow, toGoal, peek, closePeek, peekBack]);
+  }, [keysEnabled, rows, brushed, brush, openRow, toGoal, peek, closePeek, peekBack, nextSet]);
 
   const start = Math.max(0, Math.floor(scrollTop / ROW_H) - OVERSCAN);
   const end = Math.min(rows.length, Math.ceil((scrollTop + VIEW_H) / ROW_H) + OVERSCAN);
@@ -645,8 +667,9 @@ export function GoalBody({
             workstream={workstream}
             id={id}
             brushed={brushed}
-            keysEnabled={keysEnabled}
+            keysEnabled={keysEnabled && !peek}
             refreshKey={data.nodes.map((n) => `${n.key}:${n.status}`).join(",")}
+            {...(onChanged ? { onChanged } : {})}
           />
           {sets.length > 0 && (
             <section
@@ -656,6 +679,10 @@ export function GoalBody({
             >
               {sets.map((s) => {
                 const seen = s.slots.filter((x) => x.observed).length;
+                const answered = s.slots.filter(
+                  (x) => x.observed && slotState(x) === BUCKET_LABEL.answered.toLowerCase(),
+                ).length;
+                const returned = s.slots.filter((x) => x.returned).length;
                 return (
                   <div
                     key={s.id}
@@ -671,7 +698,14 @@ export function GoalBody({
                     </span>
                     <span className="font-mono text-zinc-200">{s.id}</span>
                     <span data-set-tally className="text-zinc-500">
-                      {seen} observed
+                      {seen} available · {answered} ● answered · {returned} ⇠ returned ·{" "}
+                      {s.decision ? s.decision.entries.length : 0} decided ·{" "}
+                      <span
+                        title="landing is a git fact: see the Landing panel"
+                        className="rounded border border-dashed border-zinc-700 px-1"
+                      >
+                        landed: see Landing
+                      </span>
                       {seen < s.slots.length ? (
                         <span
                           data-launch-requested
@@ -721,7 +755,10 @@ export function GoalBody({
               workstream={workstream}
               goal={id}
               set={reviewSet}
+              keysEnabled={keysEnabled}
               onClose={() => setReviewId(null)}
+              {...(onChanged ? { onRecorded: onChanged } : {})}
+              {...(sets.length > 1 ? { onNextSet: () => setReviewId(nextSet(false)) } : {})}
             />
           )}
           {liveOwnerList.length + orchestrators.length > 0 && (
@@ -997,6 +1034,8 @@ export function GoalBody({
                   <span className="text-zinc-500">
                     {s.targets} targets · {s.failures} failures · {s.tally.confirmed}✓{" "}
                     {s.tally.refuted}✗ {s.tally.pending}…
+                    {s.tally.answered > 0 ? ` ${s.tally.answered}●` : ""}
+                    {s.tally.unverified > 0 ? ` ${s.tally.unverified}?` : ""}
                     {s.tally.pruned > 0 ? ` · ${s.tally.pruned} pruned` : ""}
                   </span>
                   {w.callerSessionKey && w.callerTurnId ? (
