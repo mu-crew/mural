@@ -9,7 +9,7 @@ import type {
 } from "../../shared/types";
 import { describeResult, postAction, type Tone } from "../lib/api";
 import type { PastedImage } from "../lib/clipboard";
-import { sendStoredToAgent } from "../lib/outbox";
+import { sendStoredToAgent, storedOutboxIds } from "../lib/outbox";
 import { useEscapeCapture } from "../lib/useEscapeCapture";
 import { ModelSelector } from "./ModelSelector";
 import { PastedImagePills, usePastedImages, withImageRefs } from "./PastedImages";
@@ -135,7 +135,7 @@ export function CommentBox({
         ) : (
           <button
             type="button"
-            disabled={!body.trim() && paste.images.length === 0}
+            disabled={busy || (!body.trim() && paste.images.length === 0)}
             onClick={() => onSave(withImageRefs(body.trim(), paste.images), kind)}
             className="ml-auto rounded bg-blue-600 px-2 py-0.5 text-white disabled:opacity-40"
           >
@@ -291,6 +291,15 @@ export function Composer({
   // ids can then never be delivered twice from here and the Review Outbox.
   const sendReview = async () => {
     if (!target || drafts.length === 0) return;
+    // Never a partial send reported as "Done": every tray draft must be durably stored first.
+    const missing = drafts.length - storedOutboxIds(drafts.map((c) => c.id)).size;
+    if (missing > 0) {
+      setStatus({
+        tone: "error",
+        text: `${missing} comment${missing === 1 ? " is" : "s are"} not saved (browser storage unavailable): nothing sent`,
+      });
+      return;
+    }
     setBusy(true);
     const r = await sendStoredToAgent(
       drafts.map((c) => c.id),

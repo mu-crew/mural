@@ -168,6 +168,7 @@ function GroupCard({
             type="button"
             data-confirm-retry
             className={`${btn} border-amber-500/60 text-amber-200`}
+            disabled={busy}
             onClick={onSend}
           >
             Confirm resend

@@ -141,7 +141,7 @@ describe("no duplicate delivery", () => {
       },
     );
     expect(posted).toBe(0);
-    expect(o).toMatchObject({ persisted: true, result: null });
+    expect(o).toMatchObject({ persisted: true, result: { ok: false, code: "failed" } });
     expect(sendNowNotice(o, "x").ok).toBe(false);
   });
 

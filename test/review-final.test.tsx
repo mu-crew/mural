@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { BranchSwitcher } from "../src/client/components/BranchSwitcher";
 import { CommentBox, Composer } from "../src/client/components/Composer";
 import { ReviewOutbox } from "../src/client/components/ReviewOutbox";
-import { OUTBOX_KEY, type OutboxItem, useOutbox } from "../src/client/lib/outbox";
+import { OUTBOX_KEY, type OutboxItem, sendToAgent, useOutbox } from "../src/client/lib/outbox";
 import { escapeLayerOpen } from "../src/client/lib/useEscapeCapture";
 import { TaskDetailView } from "../src/client/views/TaskDetailView";
 import type {
@@ -266,5 +266,102 @@ describe("Beautify late replies", () => {
     } finally {
       globalThis.fetch = realFetch;
     }
+  });
+});
+
+describe("gate round", () => {
+  it("an item already sending in another request is never posted again", async () => {
+    let store: OutboxItem[] = [item("a")];
+    const get = () => store;
+    const set = (x: OutboxItem[]) => {
+      store = x;
+      return true;
+    };
+    let posts = 0;
+    let release: (r: ActionResult) => void = () => {};
+    const slow = () => {
+      posts++;
+      return new Promise<ActionResult>((r) => {
+        release = r;
+      });
+    };
+    const first = sendToAgent(get, set, ["a"], { target }, { post: slow });
+    expect(store[0]?.state).toBe("sending");
+    // e.g. Outbox "Confirm resend" while the Composer's request is still pending
+    expect(
+      await sendToAgent(get, set, ["a"], { target }, { post: slow, confirmed: true }),
+    ).toBeNull();
+    expect(posts).toBe(1);
+    release({ ok: true, code: "ok" });
+    await first;
+    expect(store[0]?.state).toBe("sent");
+  });
+
+  it("a failed durable write reverts the in-memory state and reports an error, posting nothing", async () => {
+    const before = [item("a")];
+    let shown = before;
+    const set = (x: OutboxItem[]) => {
+      shown = x;
+      return x === before; // only the revert "succeeds"
+    };
+    let posts = 0;
+    const r = await sendToAgent(
+      () => before,
+      set,
+      ["a"],
+      { target },
+      {
+        post: async () => {
+          posts++;
+          return { ok: true, code: "ok" };
+        },
+      },
+    );
+    expect(posts).toBe(0);
+    expect(r).toMatchObject({ ok: false, code: "failed" });
+    expect(shown[0]?.state).toBe("draft");
+  });
+
+  it("Send review refuses (no partial 'Done') when a tray draft is not durably stored", async () => {
+    mem.setItem(OUTBOX_KEY, JSON.stringify([item("kept")]));
+    let posts = 0;
+    const post = async (): Promise<ActionResult> => {
+      posts++;
+      return { ok: true, code: "ok" };
+    };
+    const comments = [
+      { ...item("kept") },
+      { ...item("memory-only") },
+    ] as unknown as InlineComment[];
+    await act(async () =>
+      root.render(
+        <Composer
+          target={target}
+          post={post}
+          comments={comments}
+          initialTrayOpen
+          agentState="busy"
+        />,
+      ),
+    );
+    await click('[data-action="send-review"]');
+    expect(posts).toBe(0);
+    expect($('[role="status"]')?.textContent).toContain("not saved");
+  });
+
+  it("a busy CommentBox without send-now also blocks 'Add to review'", async () => {
+    await act(async () =>
+      root.render(<CommentBox label="c" onSave={() => {}} busy onCancel={() => {}} />),
+    );
+    const area = $("[data-comment-box] textarea") as HTMLTextAreaElement;
+    const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set;
+    await act(async () => {
+      setter?.call(area, "x");
+      area.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    const add = [...el.querySelectorAll("button")].find((b) =>
+      /Add to review/.test(b.textContent ?? ""),
+    ) as HTMLButtonElement;
+    expect(add.disabled).toBe(true);
   });
 });

@@ -339,6 +339,39 @@ export function renderTaskReviewNote(items: OutboxItem[]): string {
 
 export type Poster = (path: string, body: unknown) => Promise<ActionResult>;
 
+/**
+ * Claim `ids` for one delivery: only items this call moves into `sending` (never ones already
+ * `sending` from another in-flight request) are sendable. A failed durable write reverts the
+ * in-memory state and reports an error instead of posting.
+ */
+function claim(
+  get: () => OutboxItem[],
+  set: (items: OutboxItem[]) => unknown,
+  ids: string[],
+  opts: { confirmed?: boolean },
+): { sendable: OutboxItem[]; error?: ActionResult } {
+  const before = get();
+  const inFlight = new Set(before.filter((i) => i.state === "sending").map((i) => i.id));
+  const begun = beginSend(before, ids, opts);
+  const sendable = begun.filter(
+    (i) => ids.includes(i.id) && i.state === "sending" && !inFlight.has(i.id),
+  );
+  if (sendable.length === 0) return { sendable };
+  // Never POST unless `sending` is durable: otherwise a reload could resend it as a draft.
+  if (set(begun) === false) {
+    set(before);
+    return {
+      sendable: [],
+      error: {
+        ok: false,
+        code: "failed",
+        message: "could not save the outbox (browser storage unavailable); nothing was sent",
+      },
+    };
+  }
+  return { sendable };
+}
+
 /** Send items to an agent. Marks `sending` first, and only `ok` becomes `sent`. */
 export async function sendToAgent(
   get: () => OutboxItem[],
@@ -348,12 +381,9 @@ export async function sendToAgent(
   opts: { confirmed?: boolean; post?: Poster } = {},
 ): Promise<ActionResult | null> {
   if (!agent.target) return null;
-  const before = get();
-  const begun = beginSend(before, ids, opts);
-  const sendable = begun.filter((i) => ids.includes(i.id) && i.state === "sending");
+  const { sendable, error } = claim(get, set, ids, opts);
+  if (error) return error;
   if (sendable.length === 0) return null;
-  // Never POST unless `sending` is durable: otherwise a reload could resend it as a draft.
-  if (set(begun) === false) return null;
   const sentIds = sendable.map((i) => i.id);
   const post = opts.post ?? postAction;
   const r = await post("feedback", {
@@ -412,6 +442,12 @@ export async function sendNow(
  * writing the store directly. Used by the thread's "Send review" so it can never race the
  * Review Outbox: items move draft -> sending -> sent | failed | indeterminate exactly once.
  */
+/** Which of `ids` are actually in the durable outbox (a tray draft may be memory-only). */
+export function storedOutboxIds(ids: string[]): Set<string> {
+  const have = new Set(rawGet().map((i) => i.id));
+  return new Set(ids.filter((id) => have.has(id)));
+}
+
 export function sendStoredToAgent(
   ids: string[],
   target: ActionTarget,
@@ -438,10 +474,9 @@ export async function fileAsNote(
   taskKey: string,
   opts: { workstream?: string; confirmed?: boolean; post?: Poster } = {},
 ): Promise<ActionResult | null> {
-  const begun = beginSend(get(), ids, opts);
-  const sendable = begun.filter((i) => ids.includes(i.id) && i.state === "sending");
+  const { sendable, error } = claim(get, set, ids, opts);
+  if (error) return error;
   if (sendable.length === 0) return null;
-  if (set(begun) === false) return null;
   const post = opts.post ?? postAction;
   const slash = taskKey.indexOf("/");
   const workstream = slash > 0 ? taskKey.slice(0, slash) : opts.workstream;

@@ -163,6 +163,19 @@ describe("murmur adapter: production status runner (fake murmur on PATH)", () =>
     );
   });
 
+  it("maps the CLI's exit 4 (store from a newer murmur) to version_mismatch", async () => {
+    await withFakeMurmur(
+      `echo "murmur: store schema 9 is newer than this murmur (7)" >&2\nexit 4`,
+      async () => {
+        const a = createMurmurAdapter({ openStore: () => ({ close() {} }) as never });
+        expect((await a.readStatus()).health).toMatchObject({
+          status: "version_mismatch",
+          message: expect.stringContaining("newer"),
+        });
+      },
+    );
+  });
+
   it("maps the CLI's 'not initialised' to not_initialized", async () => {
     await withFakeMurmur(
       `echo "murmur is not initialised on this node; run: murmur init" >&2\nexit 1`,

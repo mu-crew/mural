@@ -49,10 +49,13 @@ const defaults: MurmurDeps = {
         { timeout: 10_000, maxBuffer: 32 * 1024 * 1024, encoding: "utf8" },
         (err, stdout, stderr) => {
           if (err) {
-            const out = `${stdout ?? ""}${stderr ?? ""}`;
+            const out = `${stdout ?? ""}${stderr ?? ""}`.trim();
+            // murmur exits 4 on a store from a newer murmur (src/cli-main.ts `tooNew`).
+            if ((err as { code?: unknown }).code === 4)
+              return reject(Object.assign(new Error(out), { code: "MURMUR_STORE_TOO_NEW" }));
             return reject(
               /not initiali[sz]ed/i.test(out)
-                ? Object.assign(new Error(out.trim()), { code: "MURMUR_NOT_INITIALIZED" })
+                ? Object.assign(new Error(out), { code: "MURMUR_NOT_INITIALIZED" })
                 : err,
             );
           }
@@ -125,7 +128,9 @@ export function createMurmurAdapter(overrides: Partial<MurmurDeps> = {}): Murmur
       lastHealth =
         (e as { code?: string }).code === "MURMUR_NOT_INITIALIZED"
           ? { status: "not_initialized", message: "murmur is not initialised; run `murmur init`" }
-          : fail(e);
+          : (e as { code?: string }).code === "MURMUR_STORE_TOO_NEW"
+            ? { status: "version_mismatch", message: (e as Error).message }
+            : fail(e);
       lastStatus = null;
       // Drop a possibly broken handle so the next tick reopens cleanly.
       const broken = store as (Store & { close?: () => void }) | null;
