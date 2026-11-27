@@ -87,6 +87,9 @@ export const piRunner: BeautifyRunner = (prompt, model) =>
       },
       (err, stdout) => (err ? reject(err) : resolve(stdout)),
     );
+    // A child that exits before reading stdin makes the write fail with EPIPE: that is the
+    // child's error (reported via the exec callback), never an uncaught crash of the server.
+    child.stdin?.on("error", () => {});
     child.stdin?.end(prompt);
   });
 

@@ -1,6 +1,10 @@
 // @vitest-environment happy-dom
 // @vitest-environment-options {"url":"http://localhost:4317/"}
+
+import { act, createElement } from "react";
+import { createRoot } from "react-dom/client";
 import { beforeEach, describe, expect, it } from "vitest";
+import { useComments } from "../src/client/lib/comments";
 import {
   loadOutbox,
   OUTBOX_KEY,
@@ -9,6 +13,12 @@ import {
   sendNowNotice,
 } from "../src/client/lib/outbox";
 import type { ActionResult } from "../src/shared/types";
+
+let trayIds: string[] = [];
+function TrayProbe() {
+  trayIds = useComments("pi:s1").comments.map((c) => `${c.id}:${c.state}`);
+  return null;
+}
 
 // Node >= 22's own `localStorage` getter shadows happy-dom's; use an in-memory Storage.
 class MemStorage {
@@ -136,7 +146,6 @@ describe("no duplicate delivery", () => {
   });
 
   it("the thread tray never offers in-flight or unknown items as sendable drafts", async () => {
-    const { useComments } = await import("../src/client/lib/comments");
     const items: OutboxItem[] = [
       { ...item(), id: "d", state: "draft" },
       { ...item(), id: "f", state: "failed", error: "x" },
@@ -144,18 +153,10 @@ describe("no duplicate delivery", () => {
       { ...item(), id: "i", state: "indeterminate", error: "timeout" },
     ];
     mem.setItem(OUTBOX_KEY, JSON.stringify(items));
-    const { act } = await import("react");
-    const { createRoot } = await import("react-dom/client");
-    const { createElement } = await import("react");
-    let seen: string[] = [];
-    function Probe() {
-      seen = useComments("pi:s1").comments.map((c) => `${c.id}:${c.state}`);
-      return null;
-    }
     (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
     const root = createRoot(document.createElement("div"));
-    await act(async () => root.render(createElement(Probe)));
-    expect(seen.sort()).toEqual(["d:draft", "f:draft"]);
+    await act(async () => root.render(createElement(TrayProbe)));
+    expect(trayIds.sort()).toEqual(["d:draft", "f:draft"]);
     await act(async () => root.unmount());
   });
 });

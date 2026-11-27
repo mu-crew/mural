@@ -360,7 +360,10 @@ function useBeautify(detail: TaskDetail) {
   const [markdown, setMarkdown] = useState<string | null>(null);
   // A beautified result belongs to the exact title + notes it was made from: drop it when a
   // note arrives or the title changes (live refresh), so it is never stale.
-  const inputs = `${detail.key}|${detail.title}|${detail.status}|${detail.notes.map((n) => n.seq).join(",")}`;
+  const inputs = `${detail.key}|${detail.title}|${detail.status}|${detail.substate}|${detail.notes.map((n) => n.seq).join(",")}`;
+  // Latest inputs, so a reply that lands after the task changed is dropped, not rendered.
+  const current = useRef(inputs);
+  current.current = inputs;
   const [madeFrom, setMadeFrom] = useState(inputs);
   if (madeFrom !== inputs) {
     setMadeFrom(inputs);
@@ -371,6 +374,7 @@ function useBeautify(detail: TaskDetail) {
   const [error, setError] = useState<string | null>(null);
   const run = async () => {
     if (markdown !== null) return setMode("beautified");
+    const askedFor = inputs;
     setBusy(true);
     setError(null);
     try {
@@ -385,6 +389,7 @@ function useBeautify(detail: TaskDetail) {
       };
       if (!res.ok || typeof j.markdown !== "string")
         throw new Error(j.error ?? j.message ?? `${res.status} ${res.statusText}`);
+      if (current.current !== askedFor) return; // task changed while waiting: stale result
       setMarkdown(j.markdown);
       setMode("beautified");
     } catch (e) {
@@ -407,6 +412,7 @@ function BeautifyBar({ b }: { b: ReturnType<typeof useBeautify> }) {
       <button
         type="button"
         data-beautify
+        title="Sends this task's notes to the configured Beautify model (MURAL_BEAUTIFY_MODEL) to reformat them; the AI output is a reformat, not a verified copy"
         disabled={b.busy}
         onClick={() => void b.run()}
         className="rounded border border-zinc-700 px-1.5 py-0.5 text-[11px] text-zinc-300 disabled:opacity-50"

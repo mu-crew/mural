@@ -342,7 +342,7 @@ export type Poster = (path: string, body: unknown) => Promise<ActionResult>;
 /** Send items to an agent. Marks `sending` first, and only `ok` becomes `sent`. */
 export async function sendToAgent(
   get: () => OutboxItem[],
-  set: (items: OutboxItem[]) => boolean | void,
+  set: (items: OutboxItem[]) => unknown,
   ids: string[],
   agent: Pick<AgentSummary, "target">,
   opts: { confirmed?: boolean; post?: Poster } = {},
@@ -420,7 +420,7 @@ export function sendNowNotice(o: SendNowOutcome, sentText: string): { ok: boolea
 /** File items as a durable review note on a task (works with zero live agents). */
 export async function fileAsNote(
   get: () => OutboxItem[],
-  set: (items: OutboxItem[]) => boolean | void,
+  set: (items: OutboxItem[]) => unknown,
   ids: string[],
   taskKey: string,
   opts: { workstream?: string; confirmed?: boolean; post?: Poster } = {},

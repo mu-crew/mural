@@ -37,7 +37,7 @@ describe("1. beautify", () => {
         argv = a;
         cwd = o.cwd;
         cb(null, "ok");
-        return { stdin: { end } };
+        return { stdin: { end, on: () => {} } };
       },
     }));
     const { piRunner } = await import("../src/server/beautify");
