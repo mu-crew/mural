@@ -456,6 +456,8 @@ describe("write verbs", () => {
       "g",
       "--note",
       "-",
+      "--note-author",
+      "mural",
       "--json",
     ]);
     expect(inputOf(exec)).toBe("brief");
@@ -543,6 +545,8 @@ describe("write verbs", () => {
       "p",
       "--note",
       "-",
+      "--note-author",
+      "mural",
       "--json",
     ]);
     expect(inputOf(exec)).toBe("shared");

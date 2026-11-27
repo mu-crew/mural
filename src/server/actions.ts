@@ -59,7 +59,7 @@ const T_FEEDBACK = 10_000;
 const ABORT_DEFAULT_S = 30;
 // Mural acts as itself: drop every borrowed pi/mu session identity var.
 const SCRUB =
-  /^(MU_AGENT_NAME|MU_WORKSTREAM|MU_CTL_SOCK|MU_MANAGED_AGENT|MU_AGENT_CLI|MU_PI_.*|MU_ACTOR_SESSION|MU_ACTOR_ANCHOR|PI_SESSION_ID|PI_SESSION_FILE|PI_SESSION_.*)$/;
+  /^(MU_AGENT_NAME|MU_WORKSTREAM|MU_CTL_SOCK|MU_MANAGED_AGENT|MU_AGENT_CLI|MU_PI_.*|MU_ACTOR_.*|PI_SESSION_.*)$/;
 
 /** The one env for every mu/murmur child process mural spawns. */
 export function buildEnv(base: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
@@ -420,7 +420,7 @@ export function createCliActions(options: CliActionsOptions = {}): CliActions {
         "--blocks",
         p.goal,
       ];
-      if (!blank(p.note)) add.push("--note", "-");
+      if (!blank(p.note)) add.push("--note", "-", "--note-author", "mural");
       add.push("--json");
       const added = mapMu(await run(mu, add, T_WRITE, p.note), "write");
       if (!added.ok || !spawnArgs) return added;
@@ -445,7 +445,7 @@ export function createCliActions(options: CliActionsOptions = {}): CliActions {
       const args = ["task", "add", ...p.tasks.map((t) => t.id)];
       for (const t of p.tasks) args.push(`--title=${t.title}`);
       args.push("-w", p.workstream, "--blocks", p.parent);
-      if (!blank(p.note)) args.push("--note", "-");
+      if (!blank(p.note)) args.push("--note", "-", "--note-author", "mural");
       args.push("--json");
       return mapMu(await run(mu, args, T_WRITE, p.note), "write");
     },

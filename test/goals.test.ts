@@ -333,3 +333,44 @@ describe("buildGoal tally and forks", () => {
     expect(g?.forks.map((f) => f.childSessionKey)).toEqual([inside]);
   });
 });
+
+describe("report length is independent of call state", () => {
+  it("a failed call with a readable 28K report projects its length", () => {
+    const g = buildGoal({
+      graph,
+      id: "root",
+      delegates: [row(CALL(1), "d1", { state: "failed", verdict: null })],
+      agents: [],
+      reportLengthOf: (k) => (k === "scratch/d1" ? 28254 : undefined),
+      linksOf: () => undefined,
+      forkOf: () => undefined,
+    });
+    expect(g?.waves[0]?.calls[0]).toMatchObject({ state: "failed", reportLength: 28254 });
+  });
+
+  it("the projector asks mu for the report of a failed call", async () => {
+    const f = fakes({
+      ov: muOverview({ delegates: [row(CALL(1), "d1", { state: "failed", verdict: null })] }),
+    });
+    f.mu.readWorkstreamGraph = async (ws) => ({
+      health: { status: "ok" },
+      data: ws === "w" ? graph : null,
+    });
+    const asked: string[] = [];
+    f.mu.readReportLengths = async (keys) => {
+      asked.push(...keys);
+      return { health: { status: "ok" }, data: { "scratch/d1": 28254 } };
+    };
+    const projector = createProjector({
+      mu: f.mu,
+      murmur: f.murmur,
+      session: f.session,
+      actions: f.actions,
+      env: {},
+      resolveSessionFile: () => undefined,
+    });
+    const r = await projector.goal("w", "root");
+    expect(asked).toEqual(["scratch/d1"]);
+    expect(r.ok && r.data?.waves[0]?.calls[0]?.reportLength).toBe(28254);
+  });
+});

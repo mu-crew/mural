@@ -140,7 +140,7 @@ describe("extractCallLinks", () => {
         customType: "mu-keep-driving",
         id: "k1", // abandoned arm
         parentId: "r1",
-        content: `Delegate answer: call ${CALL} REFUTED`,
+        content: `[mu] keep driving\n\nDelegate answer: call ${CALL}, task scratch/delegate_rev_1, done, REFUTED.\nreport`,
       },
       msg("u2", "r1", { role: "user", content: "other way" }), // active leaf, sibling of k1
     ]).calls;
@@ -155,10 +155,32 @@ describe("extractCallLinks", () => {
         customType: "mu-keep-driving",
         id: "k1",
         parentId: "r1",
-        content: `Delegate answer: call ${CALL} REFUTED`,
+        content: `[mu] keep driving\n\nDelegate answer: call ${CALL}, task scratch/delegate_rev_1, done, REFUTED.\nreport`,
       },
     ]).calls;
     expect(m).toMatchObject({ returnEntryId: "k1", returnTurnId: "k1" });
+  });
+
+  const cmCall = (id: string, code: string) => ({
+    type: "toolCall",
+    id,
+    name: "codemode",
+    arguments: { code },
+  });
+  const delegated = (id: string, n = 1) =>
+    `Delegated to scratch/delegate-x${n} (task scratch/delegate_x${n}_1, call ${id}). Its answer arrives with your next settle; carry on. Do not poll.`;
+  const cmResult = (toolCallId: string, text: string, calls: unknown[]) => ({
+    role: "toolResult",
+    toolCallId,
+    toolName: "codemode",
+    content: [{ type: "text", text: `Script completed\nOutput:\n${text}` }],
+    details: { calls },
+  });
+  const okDelegate = (n: number) => ({
+    id: `x/${n}`,
+    name: "mu_delegate",
+    args: '{"label":"x"}',
+    status: "ok",
   });
 
   it("attributes call ids issued from codemode to the issuing turn", () => {
@@ -167,40 +189,58 @@ describe("extractCallLinks", () => {
       msg("a1", "u1", {
         role: "assistant",
         content: [
-          {
-            type: "toolCall",
-            id: "cm1",
-            name: "codemode",
-            arguments: { code: "await tools.mu_delegate({label:'x'})" },
-          },
-          {
-            type: "toolCall",
-            id: "cm2",
-            name: "codemode",
-            arguments: { code: "await tools.read({path:'a'})" },
-          },
+          cmCall("cm1", "console.log(await tools.mu_delegate({label:'x'}))"),
+          cmCall("cm2", "await tools.read({path:'a'})"),
         ],
       }),
-      msg("r1", "a1", {
-        role: "toolResult",
-        toolCallId: "cm1",
-        toolName: "codemode",
-        content: [{ type: "text", text: `Delegated: ${CALL}` }],
-      }),
-      msg("r2", "r1", {
-        role: "toolResult",
-        toolCallId: "cm2",
-        toolName: "codemode",
-        content: [{ type: "text", text: `unrelated ${CALL}9` }],
-      }),
+      msg("r1", "a1", cmResult("cm1", delegated(CALL), [okDelegate(1)])),
+      msg("r2", "r1", cmResult("cm2", `unrelated ${CALL}9`, [])),
     ]).calls;
     expect(l).toMatchObject({ callId: CALL, callerTurnId: "a1" });
     expect(extractCallLinks([]).calls).toEqual([]);
   });
 
-  it("recognises mu-keep-driving settle deliveries (done lines), not running ones", () => {
-    const other = `${CALL}9`;
-    const [l, r] = extractCallLinks([
+  it("codemode output that only echoes an id never claims the call", () => {
+    const OLD = `pi:${U1}:2524ed-7`;
+    const NEW = `pi:${U1}:2524ed-8`;
+    // A snippet that mentions mu_delegate but never invoked it: no structured call.
+    const [echo] = extractCallLinks([
+      msg("a1", null, {
+        role: "assistant",
+        content: [
+          cmCall("cm1", `// mu_delegate earlier\nconsole.log(${JSON.stringify(delegated(OLD))})`),
+        ],
+      }),
+      msg("r1", "a1", cmResult("cm1", delegated(OLD), [])),
+    ]).calls;
+    expect(echo?.callerTurnId).toBeUndefined();
+    // A real invocation that also echoes an id already seen earlier: only the new id is its own.
+    const links = extractCallLinks([
+      {
+        type: "custom_message",
+        customType: "mu-delegate",
+        id: "s0",
+        parentId: null,
+        content: `answer for ${OLD}`,
+        details: { calls: [OLD] },
+      },
+      msg("a1", "s0", {
+        role: "assistant",
+        content: [cmCall("cm1", "console.log(await tools.mu_delegate({label:'x'}), old)")],
+      }),
+      msg(
+        "r1",
+        "a1",
+        cmResult("cm1", `${delegated(NEW, 1)}\n${delegated(OLD, 2)}`, [okDelegate(1)]),
+      ),
+    ]).calls;
+    expect(links.find((c) => c.callId === NEW)?.callerTurnId).toBe("a1");
+    expect(links.find((c) => c.callId === OLD)?.callerTurnId).toBeUndefined();
+  });
+
+  it("only producer answer headers in a keep-driving settle are deliveries", () => {
+    const B = `${CALL}9`;
+    const links = extractCallLinks([
       msg("a1", null, { role: "assistant", content: [call("tc1")] }),
       msg("r1", "a1", result("tc1", CALL)),
       {
@@ -208,25 +248,74 @@ describe("extractCallLinks", () => {
         customType: "mu-keep-driving",
         id: "k1",
         parentId: "r1",
-        content: `[mu] keep driving\n- scratch/d1 (done, CONFIRMED; call ${CALL})\n- scratch/d2: running (call ${other})`,
+        content: [
+          "[mu] keep driving",
+          "",
+          "Work you own is still running, so the settle ran `mu wait --ready --on-stall exit --json` for you. Its result:",
+          `{"events":[{"kind":"delegate","ref":"delegate:${CALL}"}]}`,
+          "",
+          `Delegate answer: call ${CALL}, task scratch/delegate_rev_1, done, CONFIRMED.`,
+          `I am done, but do not yet have the answer to B (call ${B}).`,
+          `- scratch/d2 done (call ${B})`,
+          "",
+          `Owed: 1 delegate still running (call ${B}).`,
+        ].join("\n"),
       },
     ]).calls;
-    expect(l).toMatchObject({
-      callId: CALL,
+    expect(links.find((c) => c.callId === CALL)).toMatchObject({
       returnEntryId: "k1",
       returnKind: "delegate_settle",
       verdict: "CONFIRMED",
     });
-    expect(r?.returnEntryId).toBeUndefined();
-    const [d] = extractCallLinks([
+    const b = links.find((c) => c.callId === B);
+    expect(b?.returnEntryId).toBeUndefined();
+    expect(b?.verdict).toBeUndefined();
+  });
+
+  it("a header naming another task than the call's own is not its delivery", () => {
+    const [l] = extractCallLinks([
+      msg("a1", null, { role: "assistant", content: [call("tc1")] }),
+      msg("r1", "a1", result("tc1", CALL)),
       {
         type: "custom_message",
         customType: "mu-keep-driving",
-        id: "k2",
-        content: `Delegate answer: call ${CALL} REFUTED`,
+        id: "k1",
+        parentId: "r1",
+        content: `[mu] x\n\nDelegate answer: call ${CALL}, task scratch/other_task, done.`,
       },
     ]).calls;
-    expect(d).toMatchObject({ returnEntryId: "k2", verdict: "REFUTED" });
+    expect(l?.returnEntryId).toBeUndefined();
+  });
+
+  it("an unrecorded whole answer (structured call_id) is a delivery", () => {
+    const [l] = extractCallLinks([
+      msg("a1", null, { role: "assistant", content: [call("tc1")] }),
+      msg("r1", "a1", result("tc1", CALL)),
+      {
+        type: "custom_message",
+        customType: "mu-delegate",
+        id: "s1",
+        parentId: "r1",
+        content: "Delegate scratch/rev finished: REFUTED ...",
+        details: { name: "rev", workstream: "scratch", call_id: CALL, outcome: "done" },
+      },
+    ]).calls;
+    expect(l).toMatchObject({ returnEntryId: "s1", returnKind: "delegate_settle" });
+  });
+
+  it("a mu-return message is not a native return (relays are their own state)", () => {
+    const [l] = extractCallLinks([
+      msg("a1", null, { role: "assistant", content: [call("tc1")] }),
+      msg("r1", "a1", result("tc1", CALL)),
+      {
+        type: "custom_message",
+        customType: "mu-return",
+        id: "m1",
+        parentId: "r1",
+        content: `digest: call ${CALL} done`,
+      },
+    ]).calls;
+    expect(l?.returnEntryId).toBeUndefined();
   });
 
   it("defaults workstream and splits ws/task records when omitted", () => {
@@ -273,7 +362,7 @@ describe("extractCallLinks", () => {
     expect(l?.returnEntryId).toBeUndefined();
   });
 
-  it("recovers a return from a branch_summary naming the call id", () => {
+  it("a branch summary never implies a return", () => {
     const [l] = extractCallLinks([
       msg("u1", null, { role: "user", content: "go" }),
       {
@@ -281,17 +370,11 @@ describe("extractCallLinks", () => {
         id: "b1",
         parentId: "u1",
         fromId: "u1",
-        summary: `explored; delegate ${CALL} was CONFIRMED`,
+        summary: `explored; delegate ${CALL} was queued; nothing returned`,
       },
     ]).calls;
-    expect(l).toMatchObject({
-      callId: CALL,
-      returnEntryId: "b1",
-      returnTurnId: "b1",
-      returnKind: "branch_summary",
-      verdict: "CONFIRMED",
-    });
-    expect(l?.callerTurnId).toBeUndefined();
+    expect(l?.returnEntryId).toBeUndefined();
+    expect(l?.returnKind).toBeUndefined();
   });
 });
 

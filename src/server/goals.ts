@@ -197,7 +197,7 @@ export function buildGoal(i: GoalInputs): GoalData | null {
     const w = wave(c.caller, c.workstream, c.wave ?? "");
     const taskKey = `${c.workstream}/${c.task}`;
     const sessionKey = i.delegateSessionKey?.(taskKey);
-    const reportLength = c.state === "done" ? i.reportLengthOf?.(taskKey) : undefined;
+    const reportLength = i.reportLengthOf?.(taskKey);
     w.calls.push({
       callId: c.callId,
       taskKey,

@@ -11,6 +11,7 @@ const BORROWED = {
   PI_SESSION_X: "1",
   MU_ACTOR_SESSION: "a",
   MU_ACTOR_ANCHOR: "b",
+  MU_ACTOR_FUTURE: "c",
 };
 
 describe("mural acts as itself", () => {
@@ -38,6 +39,24 @@ describe("mural acts as itself", () => {
     await createCliActions({ exec, env: {} }).taskNote("ws", "t", "x");
     const args = exec.mock.calls[0]?.[1] ?? [];
     expect(args[args.indexOf("--author") + 1]).toBe("mural");
+  });
+
+  it("promote and split initial notes carry --note-author mural", async () => {
+    const exec = vi.fn<Exec>(async () => ({ code: 0, stdout: "{}", stderr: "" }));
+    const a = createCliActions({ exec, env: {} });
+    await a.promote({ workstream: "ws", goal: "g", id: "n", title: "T", note: "brief" });
+    await a.split({
+      workstream: "ws",
+      parent: "p",
+      tasks: [
+        { id: "a", title: "A" },
+        { id: "b", title: "B" },
+      ],
+      note: "shared",
+    });
+    expect(exec).toHaveBeenCalledTimes(2);
+    for (const [, args] of exec.mock.calls)
+      expect(args[args.indexOf("--note-author") + 1]).toBe("mural");
   });
 
   it("muralCaller is stable and persisted 0600", () => {

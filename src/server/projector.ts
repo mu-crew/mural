@@ -1041,7 +1041,7 @@ export function createProjector(o: ProjectorOptions): Projector {
         (
           await o.mu.readReportLengths?.(
             (ov?.delegates ?? [])
-              .filter((c) => c.state === "done" && c.record?.workstream === ws)
+              .filter((c) => c.record?.workstream === ws)
               .map((c) => `${c.workstream}/${c.task}`),
           )
         )?.data ?? {};

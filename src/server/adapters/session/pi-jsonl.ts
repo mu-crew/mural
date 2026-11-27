@@ -54,7 +54,7 @@ export interface CallLink {
   label?: string;
   /** `ws/task` of the delegate task, from the toolResult details. */
   delegateTask?: string;
-  /** Raw entry id that delivered the answer (settle message or branch summary). */
+  /** Raw entry id of the settle entry that delivered the answer. */
   returnEntryId?: string;
   /** Nearest conversation node at/above `returnEntryId` (what `?turn=` can address). */
   returnTurnId?: string;
@@ -85,13 +85,26 @@ function textOfContent(c: unknown): string {
 }
 
 const CALL_ID_RE = /pi:[0-9a-f]{8}-[0-9a-f-]{27}:[A-Za-z0-9]+-\d+/gi;
+const CALL_ID = CALL_ID_RE.source;
+/** mu's settle answer header (extension/settle-events.ts `answerBlock` / `unreadable`), a block's first line. */
+const ANSWER_HEAD_RE = new RegExp(
+  `^Delegate answer: call (${CALL_ID})(?:, task (\\S+), [a-z]+\\b|\\. Its row is unreadable here)`,
+  "i",
+);
+/** mu_delegate's own result lines (extension/delegate.ts, delegate-process-format.ts). */
+const ISSUED_RE = new RegExp(
+  `^(?:Delegated to \\S+ \\((?:task \\S+, )?call|Queued as \\S+ \\([^\\n]*?call|REFUSED, not started:[^\\n]*?call) (${CALL_ID})\\)`,
+  "i",
+);
 const VERDICT_RE = /\b(CONFIRMED|REFUTED|UNVERIFIED)\b/;
 
 /**
  * Exact `call_id` -> caller turn / return links from a pi transcript: `mu_delegate`
- * toolCall + toolResult pairs, `mu-delegate` settle custom messages (answers shown;
- * "Interrupted ... dropped" ones are not deliveries) and `branch_summary` entries that
- * name a call id. No timestamps, no heuristics.
+ * toolCall + toolResult pairs, and deliveries only from producer-owned records: the
+ * structured ids of `mu-delegate` messages (answers shown; wakes and "Interrupted ...
+ * dropped" notices are not deliveries) and mu's answer headers in `mu-keep-driving`
+ * settles. Report text, branch summaries and `mu-return` (a mural relay, its own state)
+ * never deliver. No timestamps, no heuristics.
  */
 export function extractCallLinks(entries: Json[]): SessionLinks {
   const parentOf = new Map<string, string | null>();
@@ -108,6 +121,7 @@ export function extractCallLinks(entries: Json[]): SessionLinks {
   parentOf.clear();
   const callOwner = new Map<string, { turn: string; args: Json }>(); // toolCall id
   const codemodeOwner = new Map<string, string>(); // codemode toolCall id -> assistant turn
+  const seenIds = new Set<string>(); // call ids any earlier entry mentions
   const calls = new Map<string, CallLink>();
   const turnOf = (id: string | null | undefined): string | undefined => {
     let cur = id ?? null;
@@ -143,7 +157,7 @@ export function extractCallLinks(entries: Json[]): SessionLinks {
     const turn = turnOf(e.id);
     if (turn) l.returnTurnId = turn;
     l.returnKind = kind;
-    const line = text.split("\n").find((x) => x.includes(callId)) ?? text;
+    const line = text.split("\n").find((x) => x.includes(callId)) ?? "";
     const v = VERDICT_RE.exec(line)?.[1];
     if (v) l.verdict = v;
     l.summary = line.replace(/^-\s*/, "").trim().slice(0, 300);
@@ -151,6 +165,8 @@ export function extractCallLinks(entries: Json[]): SessionLinks {
 
   for (const e of entries) {
     if (!e || typeof e !== "object" || typeof e.id !== "string") continue;
+    const before = new Set(seenIds);
+    for (const id of JSON.stringify(e).match(CALL_ID_RE) ?? []) seenIds.add(id);
     parentOf.set(e.id, e.parentId ?? null);
     if (e.type === "compaction" || e.type === "branch_summary" || isReturnMessage(e))
       isNode.add(e.id);
@@ -163,23 +179,27 @@ export function extractCallLinks(entries: Json[]): SessionLinks {
           if (b?.type === "toolCall" && typeof b.id === "string") {
             if (b.name === "mu_delegate")
               callOwner.set(b.id, { turn: e.id, args: b.arguments ?? {} });
-            // Calls issued from codemode JS (`tools.mu_delegate(...)`): their ids are in the output.
-            else if (
-              b.name === "codemode" &&
-              JSON.stringify(b.arguments ?? {}).includes("mu_delegate")
-            )
-              codemodeOwner.set(b.id, e.id);
+            // Calls issued from codemode JS (`tools.mu_delegate(...)`): see its toolResult.
+            else if (b.name === "codemode") codemodeOwner.set(b.id, e.id);
           }
       } else if (m.role === "toolResult" && m.toolName === "codemode") {
         const turn = codemodeOwner.get(m.toolCallId);
         if (!turn) continue;
-        const ids = new Set<string>(
-          `${textOfContent(m.content)}\n${JSON.stringify(m.details ?? "")}`.match(CALL_ID_RE) ?? [],
-        );
-        for (const id of ids) {
-          const l = get(id);
-          l.callerTurnId ??= turn;
+        // Structured evidence only: codemode's `details.calls` must record that many
+        // successful mu_delegate invocations, and each id must be new here and printed in
+        // mu_delegate's own result line. An echoed or older id never claims the call.
+        const issued = Array.isArray(m.details?.calls)
+          ? (m.details.calls as Json[]).filter(
+              (c) => c?.name === "mu_delegate" && c?.status === "ok",
+            ).length
+          : 0;
+        const ids = new Set<string>();
+        for (const line of textOfContent(m.content).split("\n")) {
+          const id = ISSUED_RE.exec(line.trim())?.[1];
+          if (id && !before.has(id)) ids.add(id);
         }
+        if (issued === 0 || ids.size > issued) continue; // nothing issued, or ambiguous
+        for (const id of ids) get(id).callerTurnId ??= turn;
       } else if (m.role === "toolResult" && m.toolName === "mu_delegate") {
         const callId = m.details?.call_id;
         if (typeof callId !== "string") continue;
@@ -213,28 +233,30 @@ export function extractCallLinks(entries: Json[]): SessionLinks {
     } else if (e.type === "custom_message" && e.customType === "mu-delegate") {
       const content = typeof e.content === "string" ? e.content : "";
       // A wake (`details.wake`) only POINTS at recorded answers; the settle carries them.
+      // `details.call_id`: an unrecorded answer, shown whole in this message.
       const shown =
-        typeof e.details?.wake !== "number" && Array.isArray(e.details?.calls)
-          ? (e.details.calls as unknown[])
-          : [];
+        typeof e.details?.wake === "number"
+          ? []
+          : Array.isArray(e.details?.calls)
+            ? (e.details.calls as unknown[])
+            : [e.details?.call_id];
       for (const id of shown)
         if (typeof id === "string") deliver(id, e, "delegate_settle", content);
-    } else if (e.type === "custom_message" && e.customType === "mu-return") {
-      const content = typeof e.content === "string" ? e.content : "";
-      for (const id of new Set<string>(content.match(CALL_ID_RE) ?? []))
-        deliver(id, e, "delegate_settle", content);
     } else if (e.type === "custom_message" && e.customType === "mu-keep-driving") {
-      // Settle deliveries ride the keep-driving nudge: only lines that report an answer
-      // (`Delegate answer: call <id>` or a `done` call) count; running/pending lines do not.
+      // Settle deliveries ride the keep-driving nudge: only mu's answer header, the first
+      // line of a block (`Delegate answer: call <id>, task <ws/task>, <state>`), whose task
+      // is the call's own when known. Report text that names an id never counts.
       const content = typeof e.content === "string" ? e.content : "";
-      for (const line of content.split("\n")) {
-        if (!/Delegate answer|\bdone\b/i.test(line)) continue;
-        for (const id of new Set<string>(line.match(CALL_ID_RE) ?? []))
-          deliver(id, e, "delegate_settle", line);
-      }
-    } else if (e.type === "branch_summary" && typeof e.summary === "string") {
-      for (const id of new Set<string>(e.summary.match(CALL_ID_RE) ?? []))
-        deliver(id, e, "branch_summary", e.summary);
+      const lines: string[] = content.split("\n");
+      lines.forEach((line, i) => {
+        if (i > 0 && lines[i - 1] !== "") return;
+        const h = ANSWER_HEAD_RE.exec(line);
+        const id = h?.[1];
+        if (!id) return;
+        const task = calls.get(id)?.delegateTask;
+        if (h[2] && task && h[2] !== task) return;
+        deliver(id, e, "delegate_settle", line);
+      });
     }
   }
   return { calls: [...calls.values()] };
