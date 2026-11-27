@@ -1,9 +1,9 @@
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactNode, useRef, useState } from "react";
 import type { ActionResult, TaskDetail, WorkGraph } from "../../shared/types";
 import type { ArtifactRef } from "../lib/artifacts";
 import { buildLineage, type LineageNode, splitKey } from "../lib/dag-context";
-import { modalOpen } from "../lib/keys";
 import { THREAD_ACTIONS, type ThreadActionContext, writeContext } from "../lib/thread-actions";
+import { useDismiss } from "../lib/useEscapeCapture";
 import { useJson } from "../lib/useJson";
 import type { OutlineEntry } from "../lib/work-runs";
 import { CopyButton } from "./CopyButton";
@@ -428,26 +428,8 @@ export function ThreadActionsMenu({
   const [open, setOpen] = useState(defaultOpen);
   const [write, setWrite] = useState<WriteKind | null>(null);
   const root = useRef<HTMLDivElement>(null);
-  // Capture phase: Esc or clicking outside closes only the menu.
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape" || modalOpen()) return;
-      e.stopImmediatePropagation();
-      setOpen(false);
-    };
-    const onDown = (e: PointerEvent) => {
-      if (root.current && e.target instanceof Node && !root.current.contains(e.target)) {
-        setOpen(false);
-      }
-    };
-    window.addEventListener("keydown", onKey, true);
-    window.addEventListener("pointerdown", onDown, true);
-    return () => {
-      window.removeEventListener("keydown", onKey, true);
-      window.removeEventListener("pointerdown", onDown, true);
-    };
-  }, [open]);
+  // Esc (when topmost) or clicking outside closes only the menu.
+  useDismiss(open, root, () => setOpen(false));
   return (
     <div ref={root} className="relative" data-thread-actions>
       <button

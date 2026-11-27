@@ -19,10 +19,10 @@ describe("review fixes (source-level guards; no DOM env)", () => {
   it("ArtifactPreview fills height and Esc closes only the menu", () => {
     const s = src("components/ArtifactPreview.tsx");
     expect(s).toContain("flex h-full min-h-0");
-    expect(s).toContain("useEscapeCapture(menuOpen, () => setMenuOpen(false))");
+    expect(s).toContain("useDismiss(menuOpen, menuRoot, () => setMenuOpen(false))");
     const h = src("lib/useEscapeCapture.ts");
     expect(h).toContain("stopImmediatePropagation");
-    expect(h).toContain('addEventListener("keydown", h, true)');
+    expect(h).toContain('addEventListener("keydown", onKey, true)');
   });
 
   it("PromptRail scrolls, dismisses popovers, and positions them fixed", () => {

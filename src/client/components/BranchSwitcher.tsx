@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import type { ConversationTree, TurnNode } from "../../shared/types";
-import { useEscapeCapture } from "../lib/useEscapeCapture";
+import { useDismiss } from "../lib/useEscapeCapture";
 
 export interface BranchOption {
   nodeId: string;
@@ -86,17 +86,7 @@ interface Props {
 export function BranchSwitcher({ tree, viewLeafId, onSelect, defaultOpen = false }: Props) {
   const [open, setOpen] = useState(defaultOpen);
   const root = useRef<HTMLDivElement>(null);
-  useEscapeCapture(open, () => setOpen(false));
-  useEffect(() => {
-    if (!open) return;
-    const onDown = (e: PointerEvent) => {
-      if (root.current && e.target instanceof Node && !root.current.contains(e.target)) {
-        setOpen(false);
-      }
-    };
-    window.addEventListener("pointerdown", onDown, true);
-    return () => window.removeEventListener("pointerdown", onDown, true);
-  }, [open]);
+  useDismiss(open, root, () => setOpen(false));
   const opts = branchOptions(tree, viewLeafId);
   if (opts.length < 2) return null;
   return (

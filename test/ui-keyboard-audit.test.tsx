@@ -101,7 +101,6 @@ describe("modal guard", () => {
     for (const f of [
       "views/ThreadView.tsx",
       "components/ArtifactPreview.tsx",
-      "components/ThreadDrawer.tsx",
       "components/PromptRail.tsx",
     ])
       expect(src(f)).toContain("modalOpen()");

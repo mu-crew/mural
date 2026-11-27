@@ -5,7 +5,7 @@ import { copyImageFromUrl } from "../lib/clipboard";
 import { modalOpen } from "../lib/keys";
 import { dirOf, withBase } from "../lib/links";
 import { isTypingTarget } from "../lib/nav";
-import { useEscapeCapture } from "../lib/useEscapeCapture";
+import { escapeLayerOpen, useDismiss } from "../lib/useEscapeCapture";
 import { CommentBox } from "./Composer";
 import { CopyButton } from "./CopyButton";
 import { CodeBlock, type FileLinks, FileLinksContext, MarkdownBody } from "./Markdown";
@@ -164,8 +164,7 @@ function useEscapeClose(onClose: () => void) {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape" || isTypingTarget(e.target) || e.metaKey || e.ctrlKey || e.altKey)
         return;
-      if (modalOpen()) return;
-      if (document.querySelector("[data-thread-actions] [role=menu]")) return;
+      if (modalOpen() || escapeLayerOpen()) return;
       e.stopImmediatePropagation();
       ref.current();
     };
@@ -195,7 +194,8 @@ export function ArtifactPreview({
   useEscapeClose(onClose);
   const [loaded, setLoaded] = useState<LoadedFile | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
-  useEscapeCapture(menuOpen, () => setMenuOpen(false));
+  const menuRoot = useRef<HTMLDivElement>(null);
+  useDismiss(menuOpen, menuRoot, () => setMenuOpen(false));
   const [pending, setPending] = useState<{
     quote: string;
     label: string;
@@ -279,7 +279,7 @@ export function ArtifactPreview({
     ) : null;
   const actions =
     onAddComment || okInfo?.rawUrl || copyItem ? (
-      <div className="relative" data-thread-actions>
+      <div ref={menuRoot} className="relative" data-thread-actions>
         <button
           type="button"
           aria-label="Artifact actions"
