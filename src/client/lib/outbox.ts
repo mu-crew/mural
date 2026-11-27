@@ -342,7 +342,7 @@ export type Poster = (path: string, body: unknown) => Promise<ActionResult>;
 /** Send items to an agent. Marks `sending` first, and only `ok` becomes `sent`. */
 export async function sendToAgent(
   get: () => OutboxItem[],
-  set: (items: OutboxItem[]) => void,
+  set: (items: OutboxItem[]) => boolean | void,
   ids: string[],
   agent: Pick<AgentSummary, "target">,
   opts: { confirmed?: boolean; post?: Poster } = {},
@@ -352,7 +352,8 @@ export async function sendToAgent(
   const begun = beginSend(before, ids, opts);
   const sendable = begun.filter((i) => ids.includes(i.id) && i.state === "sending");
   if (sendable.length === 0) return null;
-  set(begun);
+  // Never POST unless `sending` is durable: otherwise a reload could resend it as a draft.
+  if (set(begun) === false) return null;
   const sentIds = sendable.map((i) => i.id);
   const post = opts.post ?? postAction;
   const r = await post("feedback", {
@@ -419,7 +420,7 @@ export function sendNowNotice(o: SendNowOutcome, sentText: string): { ok: boolea
 /** File items as a durable review note on a task (works with zero live agents). */
 export async function fileAsNote(
   get: () => OutboxItem[],
-  set: (items: OutboxItem[]) => void,
+  set: (items: OutboxItem[]) => boolean | void,
   ids: string[],
   taskKey: string,
   opts: { workstream?: string; confirmed?: boolean; post?: Poster } = {},
@@ -427,7 +428,7 @@ export async function fileAsNote(
   const begun = beginSend(get(), ids, opts);
   const sendable = begun.filter((i) => ids.includes(i.id) && i.state === "sending");
   if (sendable.length === 0) return null;
-  set(begun);
+  if (set(begun) === false) return null;
   const post = opts.post ?? postAction;
   const slash = taskKey.indexOf("/");
   const workstream = slash > 0 ? taskKey.slice(0, slash) : opts.workstream;

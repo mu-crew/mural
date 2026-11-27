@@ -14,11 +14,16 @@ import type { ActionResult } from "../src/shared/types";
 class MemStorage {
   #m = new Map<string, string>();
   fail = false;
+  /** Fail only the Nth write from now (1-based); 0 = off. */
+  failNth = 0;
+  #writes = 0;
   getItem(k: string) {
     return this.#m.get(k) ?? null;
   }
   setItem(k: string, v: string) {
-    if (this.fail) throw new Error("QuotaExceeded");
+    this.#writes++;
+    if (this.fail || (this.failNth && this.#writes === this.failNth))
+      throw new Error("QuotaExceeded");
     this.#m.set(k, v);
   }
   removeItem(k: string) {
@@ -26,6 +31,8 @@ class MemStorage {
   }
   clear() {
     this.#m.clear();
+    this.#writes = 0;
+    this.failNth = 0;
   }
 }
 const mem = new MemStorage();
@@ -106,5 +113,49 @@ describe("sendNow (⌘↵)", () => {
     );
     expect(o).toEqual({ persisted: false });
     expect(posted).toBe(false);
+  });
+});
+
+describe("no duplicate delivery", () => {
+  it("does not POST when persisting the `sending` transition fails", async () => {
+    mem.failNth = 2; // 1st write = draft (ok), 2nd write = sending (fails)
+    let posted = 0;
+    const o = await sendNow(
+      item(),
+      { kind: "note", taskKey: "ws/t" },
+      {
+        post: async () => {
+          posted++;
+          return { ok: true, code: "ok" };
+        },
+      },
+    );
+    expect(posted).toBe(0);
+    expect(o).toMatchObject({ persisted: true, result: null });
+    expect(sendNowNotice(o, "x").ok).toBe(false);
+  });
+
+  it("the thread tray never offers in-flight or unknown items as sendable drafts", async () => {
+    const { useComments } = await import("../src/client/lib/comments");
+    const items: OutboxItem[] = [
+      { ...item(), id: "d", state: "draft" },
+      { ...item(), id: "f", state: "failed", error: "x" },
+      { ...item(), id: "s", state: "sending" },
+      { ...item(), id: "i", state: "indeterminate", error: "timeout" },
+    ];
+    mem.setItem(OUTBOX_KEY, JSON.stringify(items));
+    const { act } = await import("react");
+    const { createRoot } = await import("react-dom/client");
+    const { createElement } = await import("react");
+    let seen: string[] = [];
+    function Probe() {
+      seen = useComments("pi:s1").comments.map((c) => `${c.id}:${c.state}`);
+      return null;
+    }
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    const root = createRoot(document.createElement("div"));
+    await act(async () => root.render(createElement(Probe)));
+    expect(seen.sort()).toEqual(["d:draft", "f:draft"]);
+    await act(async () => root.unmount());
   });
 });

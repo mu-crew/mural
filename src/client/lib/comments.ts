@@ -13,7 +13,11 @@ import {
 const readAll = (): OutboxItem[] =>
   migrateLegacy(parseItems(globalThis.localStorage?.getItem(OUTBOX_KEY)));
 
-/** Thread tray view of an outbox item: delivered is `sent`, everything else is still a draft. */
+/**
+ * Thread tray view of an outbox item: `sent` stays sent; `draft` and `failed` are drafts the tray
+ * may send. `sending` / `indeterminate` are excluded from the tray (see useComments): resending
+ * them needs the Review Outbox's explicit confirmation, never a one-click "Send review".
+ */
 export const asComment = (i: OutboxItem): InlineComment => ({
   ...toInline(i),
   state: i.state === "sent" ? "sent" : "draft",
@@ -72,5 +76,6 @@ export function useComments(sessionKey: string, branchHeadId?: string) {
           : x,
       ),
     );
-  return { comments: items.map(asComment), add, remove, markSent };
+  const inFlight = (i: OutboxItem) => i.state === "sending" || i.state === "indeterminate";
+  return { comments: items.filter((i) => !inFlight(i)).map(asComment), add, remove, markSent };
 }
