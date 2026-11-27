@@ -207,15 +207,43 @@ describe("delivery", () => {
     expect(state(h.get(), "a")).toBe("sent");
   });
 
-  it("files a review task note and marks via=note", async () => {
-    const h = harness([item("a", { state: "failed" })]);
+  it("files a concise review task note without thread boilerplate and marks via=note", async () => {
+    const h = harness([item("a", { state: "failed", body: "Use 1h TTL for mobile" })]);
     const post = vi.fn().mockResolvedValue(ok);
     await fileAsNote(h.get, h.set, ["a"], "T1", { post, workstream: "ws" });
     const [path, body] = post.mock.calls[0] as [string, Record<string, unknown>];
     expect(path).toBe("task-note");
     expect(body).toMatchObject({ task: "T1", workstream: "ws", review: true });
-    expect(String(body.text)).toContain("# Review feedback");
+    expect(String(body.text)).toContain("Use 1h TTL for mobile");
+    expect(String(body.text)).not.toContain("# Review feedback");
+    expect(String(body.text)).not.toContain("Anchor: turn");
     expect(h.get()[0]).toMatchObject({ state: "sent", via: "note" });
+  });
+
+  it("formats task and note-reply comments cleanly", async () => {
+    const h = harness([
+      item("t1", {
+        anchor: { type: "turn", turnId: "task" },
+        quote: "",
+        body: "Prefer 1h TTL",
+        kind: "suggestion",
+      }),
+      item("t2", {
+        anchor: { type: "turn", turnId: "note-2" },
+        quote: "Prefer 1h TTL",
+        body: "Agreed, let's ship 1h",
+        kind: null,
+      }),
+    ]);
+    const post = vi.fn().mockResolvedValue(ok);
+    await fileAsNote(h.get, h.set, ["t1", "t2"], "ws/T1", { post });
+    const [, body] = post.mock.calls[0] as [string, Record<string, unknown>];
+    const text = String(body.text);
+    expect(text).toContain("1. [suggestion] Prefer 1h TTL");
+    expect(text).toContain("2. Re: note #2");
+    expect(text).toContain("> Prefer 1h TTL");
+    expect(text).toContain("Agreed, let's ship 1h");
+    expect(text).not.toContain("```");
   });
 
   it("failed note stays failed", async () => {

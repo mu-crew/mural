@@ -294,6 +294,49 @@ export function groupMarkdown(g: Pick<OutboxGroup, "items" | "taskKey">): string
   return renderFeedback(g.items.map(toInline), g.taskKey ? { taskKey: g.taskKey } : {});
 }
 
+function firstLine(s: string, max = 120): string {
+  const line = s
+    .split("\n")
+    .map((l) => l.trim())
+    .find((l) => l.length > 0 && !l.startsWith("# ") && !l.startsWith("```"));
+  if (!line) return "";
+  return line.length > max ? `${line.slice(0, max - 1)}…` : line;
+}
+
+function formatNoteItem(c: OutboxItem): string {
+  const tag = c.kind ? `[${c.kind}] ` : "";
+  const body = c.body.trim();
+  const a = c.anchor;
+  if (a.type === "turn" && a.turnId === "task") {
+    return `${tag}${body}`;
+  }
+  const noteMatch = a.type === "turn" ? /^note-(\d+)$/.exec(a.turnId) : null;
+  if (noteMatch) {
+    const q = firstLine(c.quote);
+    return q
+      ? `${tag}Re: note #${noteMatch[1]}\n> ${q}\n\n${body}`
+      : `${tag}Re: note #${noteMatch[1]}\n\n${body}`;
+  }
+  const loc =
+    a.type === "diff" || a.type === "worktree"
+      ? a.lines.start === a.lines.end
+        ? `\`${a.path}:${a.lines.start}\``
+        : `\`${a.path}:${a.lines.start}-${a.lines.end}\``
+      : a.type === "artifact"
+        ? `\`${a.title ?? a.src ?? a.kind}\``
+        : `turn \`${a.turnId}\``;
+  const q = firstLine(c.quote);
+  return q ? `${tag}${loc}\n> ${q}\n\n${body}` : `${tag}${loc}\n\n${body}`;
+}
+
+/** Concise, human- and agent-readable Markdown for `mu task note --review` (no thread boilerplate). */
+export function renderTaskReviewNote(items: OutboxItem[]): string {
+  const [only] = items;
+  if (!only) return "";
+  if (items.length === 1) return formatNoteItem(only);
+  return items.map((c, i) => `${i + 1}. ${formatNoteItem(c).replace(/\n/g, "\n   ")}`).join("\n\n");
+}
+
 export type Poster = (path: string, body: unknown) => Promise<ActionResult>;
 
 /** Send items to an agent. Marks `sending` first, and only `ok` becomes `sent`. */
@@ -344,7 +387,7 @@ export async function fileAsNote(
   const r = await post("task-note", {
     ...(workstream ? { workstream } : {}),
     task: slash > 0 ? taskKey.slice(slash + 1) : taskKey,
-    text: renderFeedback(sendable.map(toInline), { taskKey }),
+    text: renderTaskReviewNote(sendable),
     review: true,
   }).catch(
     (e): ActionResult => ({
