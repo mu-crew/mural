@@ -369,6 +369,58 @@ export async function sendToAgent(
   return r;
 }
 
+/** Post a single task review note immediately; only calls `onFailure` (putting it in Outbox as failed) if delivery fails. */
+export async function postTaskNoteNow(
+  item: OutboxItem,
+  taskKey: string,
+  opts: { workstream?: string; post?: Poster; onFailure?: (failed: OutboxItem) => void } = {},
+): Promise<ActionResult> {
+  const post = opts.post ?? postAction;
+  const slash = taskKey.indexOf("/");
+  const workstream = slash > 0 ? taskKey.slice(0, slash) : opts.workstream;
+  const r = await post("task-note", {
+    ...(workstream ? { workstream } : {}),
+    task: slash > 0 ? taskKey.slice(slash + 1) : taskKey,
+    text: renderTaskReviewNote([item]),
+    review: true,
+  }).catch(
+    (e): ActionResult => ({
+      ok: false,
+      code: "timeout",
+      message: e instanceof Error ? e.message : String(e),
+    }),
+  );
+  if (!r.ok) {
+    const failed = resolveSend([{ ...item, state: "sending" }], [item.id], r, "note")[0];
+    if (failed) opts.onFailure?.(failed);
+  }
+  return r;
+}
+
+/** Send a single comment straight to a live agent; only calls `onFailure` (putting it in Outbox as failed) if delivery fails. */
+export async function sendCommentNow(
+  item: OutboxItem,
+  target: NonNullable<AgentSummary["target"]>,
+  opts: { post?: Poster; onFailure?: (failed: OutboxItem) => void } = {},
+): Promise<ActionResult> {
+  const post = opts.post ?? postAction;
+  const r = await post("feedback", {
+    target,
+    comments: [toInline(item)],
+  }).catch(
+    (e): ActionResult => ({
+      ok: false,
+      code: "timeout",
+      message: e instanceof Error ? e.message : String(e),
+    }),
+  );
+  if (!r.ok) {
+    const failed = resolveSend([{ ...item, state: "sending" }], [item.id], r, "agent")[0];
+    if (failed) opts.onFailure?.(failed);
+  }
+  return r;
+}
+
 /** File items as a durable review note on a task (works with zero live agents). */
 export async function fileAsNote(
   get: () => OutboxItem[],

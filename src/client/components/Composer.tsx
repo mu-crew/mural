@@ -47,10 +47,15 @@ const KINDS: NonNullable<InlineComment["kind"]>[] = ["issue", "suggestion", "que
 export function CommentBox({
   label,
   onSave,
+  onSendNow,
+  sendLabel = "Send now",
   onCancel,
 }: {
   label: string;
   onSave: (body: string, kind: InlineComment["kind"]) => void;
+  /** Immediate send/post bypass (⌘↵); falls back to Outbox only on failure. */
+  onSendNow?: ((body: string, kind: InlineComment["kind"]) => void) | undefined;
+  sendLabel?: string | undefined;
   onCancel: () => void;
 }) {
   const [body, setBody] = useState("");
@@ -82,7 +87,8 @@ export function CommentBox({
           } else if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
             if (body.trim() || paste.images.length > 0) {
               e.preventDefault();
-              onSave(withImageRefs(body.trim(), paste.images), kind);
+              const text = withImageRefs(body.trim(), paste.images);
+              (onSendNow ?? onSave)(text, kind);
             }
           }
         }}
@@ -102,14 +108,37 @@ export function CommentBox({
             {k}
           </button>
         ))}
-        <button
-          type="button"
-          disabled={!body.trim() && paste.images.length === 0}
-          onClick={() => onSave(withImageRefs(body.trim(), paste.images), kind)}
-          className="ml-auto rounded bg-blue-600 px-2 py-0.5 text-white disabled:opacity-40"
-        >
-          Add to review
-        </button>
+        {onSendNow ? (
+          <>
+            <button
+              type="button"
+              data-action="add-outbox"
+              disabled={!body.trim() && paste.images.length === 0}
+              onClick={() => onSave(withImageRefs(body.trim(), paste.images), kind)}
+              className="ml-auto rounded border border-zinc-600 px-2 py-0.5 text-zinc-200 hover:bg-zinc-800 disabled:opacity-40"
+            >
+              + Outbox
+            </button>
+            <button
+              type="button"
+              data-action="send-now"
+              disabled={!body.trim() && paste.images.length === 0}
+              onClick={() => onSendNow(withImageRefs(body.trim(), paste.images), kind)}
+              className="rounded bg-blue-600 px-2 py-0.5 text-white hover:bg-blue-500 disabled:opacity-40"
+            >
+              {sendLabel} ⌘↵
+            </button>
+          </>
+        ) : (
+          <button
+            type="button"
+            disabled={!body.trim() && paste.images.length === 0}
+            onClick={() => onSave(withImageRefs(body.trim(), paste.images), kind)}
+            className="ml-auto rounded bg-blue-600 px-2 py-0.5 text-white disabled:opacity-40"
+          >
+            Add to review
+          </button>
+        )}
         <button type="button" onClick={onCancel} className="px-1 text-zinc-400">
           Cancel
         </button>

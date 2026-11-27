@@ -61,6 +61,7 @@ import { useComments } from "../lib/comments";
 import { buildDagContext, buildTaskRefMap, splitKey } from "../lib/dag-context";
 import { modalOpen } from "../lib/keys";
 import { isTypingTarget } from "../lib/nav";
+import { type OutboxItem, sendCommentNow } from "../lib/outbox";
 import {
   defaultLeaf,
   entryIdOf,
@@ -334,6 +335,7 @@ function TurnCard({
   pending,
   startComment,
   saveComment,
+  sendComment,
   cancelComment,
   prominence,
   actions,
@@ -348,6 +350,9 @@ function TurnCard({
   pending: PendingComment | null;
   startComment: (p: PendingComment) => void;
   saveComment: (body: string, kind: Parameters<ReturnType<typeof useComments>["add"]>[3]) => void;
+  sendComment?:
+    | ((body: string, kind: Parameters<ReturnType<typeof useComments>["add"]>[3]) => void)
+    | undefined;
   cancelComment: () => void;
 }) {
   const mine =
@@ -398,7 +403,14 @@ function TurnCard({
           </div>
         </details>
         {cluster}
-        {mine && <CommentBox label={mine.label} onSave={saveComment} onCancel={cancelComment} />}
+        {mine && (
+          <CommentBox
+            label={mine.label}
+            onSave={saveComment}
+            onSendNow={sendComment}
+            onCancel={cancelComment}
+          />
+        )}
       </article>
     );
   }
@@ -420,7 +432,12 @@ function TurnCard({
     </p>
   );
   const comment = mine && (
-    <CommentBox label={mine.label} onSave={saveComment} onCancel={cancelComment} />
+    <CommentBox
+      label={mine.label}
+      onSave={saveComment}
+      onSendNow={sendComment}
+      onCancel={cancelComment}
+    />
   );
 
   if (node.role === "user") {
@@ -852,6 +869,28 @@ function ThreadBody({
     if (pending) add(pending.anchor, pending.quote, body, kind);
     setPending(null);
   };
+  const sendComment =
+    target && !historical
+      ? (body: string, kind: Parameters<typeof add>[3]) => {
+          if (!pending) return;
+          const p = pending;
+          setPending(null);
+          const item: OutboxItem = {
+            id: `c${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`,
+            sessionKey,
+            ...(taskKey ? { taskKey } : {}),
+            anchor: p.anchor,
+            quote: p.quote,
+            body,
+            kind,
+            createdAt: new Date().toISOString(),
+            state: "draft",
+          };
+          void sendCommentNow(item, target, {
+            onFailure: () => add(p.anchor, p.quote, body, kind),
+          });
+        }
+      : undefined;
   const turnCard = (
     n: TurnNode,
     anchor: ThreadAnchor,
@@ -866,6 +905,7 @@ function ThreadBody({
       startComment={setPending}
       cancelComment={() => setPending(null)}
       saveComment={saveComment}
+      sendComment={sendComment}
       {...(prominence ? { prominence } : {})}
       narration={narration}
       actions={actionContext(
@@ -927,6 +967,7 @@ function ThreadBody({
           <CommentBox
             label={runPending.label}
             onSave={saveComment}
+            onSendNow={sendComment}
             onCancel={() => setPending(null)}
           />
         )}

@@ -6,7 +6,7 @@ import { CommentBox } from "../components/Composer";
 import { HumanizedNote, ModeToggle, type NoteMode } from "../components/HumanizedNote";
 import { MarkdownBody } from "../components/Markdown";
 import { modalOpen } from "../lib/keys";
-import { type OutboxItem, taskComment } from "../lib/outbox";
+import { type OutboxItem, postTaskNoteNow, taskComment } from "../lib/outbox";
 import { useJson } from "../lib/useJson";
 
 export interface TaskDetailViewProps {
@@ -26,13 +26,15 @@ export interface TaskDetailViewProps {
 }
 
 export function TaskDetailView(props: TaskDetailViewProps) {
+  const [localRev, setLocalRev] = useState(0);
   const fetched = useJson<TaskDetail>(
     props.detail
       ? null
       : `/api/tasks/${encodeURIComponent(props.workstream)}/${encodeURIComponent(props.id)}`,
-    props.refreshKey,
+    `${props.refreshKey ?? ""}:${localRev}`,
   );
-  if (props.detail) return <Body {...props} detail={props.detail} />;
+  if (props.detail)
+    return <Body {...props} detail={props.detail} onPosted={() => setLocalRev((n) => n + 1)} />;
   if (fetched.state === "loading")
     return <p className="p-4 text-sm text-zinc-500">Loading task…</p>;
   if (fetched.state === "error")
@@ -41,7 +43,7 @@ export function TaskDetailView(props: TaskDetailViewProps) {
         Could not load task: {fetched.message}
       </p>
     );
-  return <Body {...props} detail={fetched.data} />;
+  return <Body {...props} detail={fetched.data} onPosted={() => setLocalRev((n) => n + 1)} />;
 }
 
 function Body({
@@ -51,11 +53,18 @@ function Body({
   onOpenSession,
   onOpenGraph,
   onComment,
-}: TaskDetailViewProps & { detail: TaskDetail }) {
+  onPosted,
+}: TaskDetailViewProps & { detail: TaskDetail; onPosted: () => void }) {
   const beautify = useBeautify(detail);
   // Which comment box is open: the whole task, or a note by seq.
   const [commenting, setCommenting] = useState<number | "task" | null>(null);
   const [added, setAdded] = useState(0);
+  const [notice, setNotice] = useState<string | null>(null);
+  useEffect(() => {
+    if (!notice) return;
+    const t = setTimeout(() => setNotice(null), 3500);
+    return () => clearTimeout(t);
+  }, [notice]);
   useEffect(() => {
     if (!onComment) return;
     const onKey = (e: KeyboardEvent) => {
@@ -75,12 +84,31 @@ function Body({
     return () => window.removeEventListener("keydown", onKey);
   }, [onComment]);
   const sessionKey = (bindings.find((b) => b.active) ?? bindings[0])?.sessionKey;
-  const save = (body: string, kind: Parameters<typeof taskComment>[1]["kind"]) => {
+  const makeItem = (body: string, kind: Parameters<typeof taskComment>[1]["kind"]) => {
     const note =
       typeof commenting === "number" ? detail.notes.find((n) => n.seq === commenting) : undefined;
-    onComment?.(taskComment(detail, { body, kind, sessionKey, note }));
+    return taskComment(detail, { body, kind, sessionKey, note });
+  };
+  const save = (body: string, kind: Parameters<typeof taskComment>[1]["kind"]) => {
+    onComment?.(makeItem(body, kind));
     setCommenting(null);
     setAdded((n) => n + 1);
+  };
+  const postNow = (body: string, kind: Parameters<typeof taskComment>[1]["kind"]) => {
+    const item = makeItem(body, kind);
+    setCommenting(null);
+    void postTaskNoteNow(item, detail.key, {
+      workstream: detail.workstream,
+      onFailure: (failed) => {
+        onComment?.(failed);
+        setNotice("Post failed — saved in Outbox");
+      },
+    }).then((r) => {
+      if (r.ok) {
+        onPosted();
+        setNotice("Note posted");
+      }
+    });
   };
   const commentBtn = (target: number | "task", label: string) =>
     onComment && (
@@ -100,7 +128,13 @@ function Body({
     );
   const box = (target: number | "task", label: string) =>
     commenting === target && (
-      <CommentBox label={label} onSave={save} onCancel={() => setCommenting(null)} />
+      <CommentBox
+        label={label}
+        onSave={save}
+        onSendNow={postNow}
+        sendLabel="Post note"
+        onCancel={() => setCommenting(null)}
+      />
     );
   return (
     <section
@@ -123,6 +157,11 @@ function Body({
             {added > 0 && (
               <span role="status" data-comment-added className="text-[11px] text-amber-300">
                 {added} in review outbox
+              </span>
+            )}
+            {notice && (
+              <span role="status" className="text-[11px] text-emerald-300">
+                {notice}
               </span>
             )}
           </div>
