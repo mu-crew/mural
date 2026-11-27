@@ -852,10 +852,16 @@ function ThreadBody({
           e.stopImmediatePropagation();
         }
         if (which && which !== "menu") e.stopImmediatePropagation();
-      } else if (e.key === "j") {
+      } else if (e.key === "j" || e.key === "k") {
         if (rendered.length === 0) return;
         e.preventDefault();
-        const next = Math.min(rendered.length - 1, activeItemIdx < 0 ? 0 : activeItemIdx + 1);
+        if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+        const next =
+          e.key === "j"
+            ? Math.min(rendered.length - 1, activeItemIdx < 0 ? 0 : activeItemIdx + 1)
+            : activeItemIdx < 0
+              ? rendered.length - 1
+              : Math.max(0, activeItemIdx - 1);
         setActiveItemIdx(next);
         const it = rendered[next];
         if (it) {
@@ -863,20 +869,7 @@ function ThreadBody({
           setAtBottom(false);
           scroller.current
             ?.querySelector<HTMLElement>(`[data-item-id="${CSS.escape(it.id)}"]`)
-            ?.scrollIntoView({ block: "nearest", behavior: "smooth" });
-        }
-      } else if (e.key === "k") {
-        if (rendered.length === 0) return;
-        e.preventDefault();
-        const prev = activeItemIdx <= 0 ? 0 : activeItemIdx - 1;
-        setActiveItemIdx(prev);
-        const it = rendered[prev];
-        if (it) {
-          stuck.current = false;
-          setAtBottom(false);
-          scroller.current
-            ?.querySelector<HTMLElement>(`[data-item-id="${CSS.escape(it.id)}"]`)
-            ?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+            ?.scrollIntoView({ block: "center", behavior: "smooth" });
         }
       } else if ((e.key === "r" || e.key === "c") && activeItemIdx >= 0) {
         const it = rendered[activeItemIdx];
@@ -892,9 +885,9 @@ function ThreadBody({
           }
         }
       } else if (e.key === "Enter" && activeItemIdx >= 0) {
+        e.preventDefault();
         const it = rendered[activeItemIdx];
         if (it?.kind === "work_run") {
-          e.preventDefault();
           setToggled((t) => ({ ...t, [it.id]: !isExpanded(it) }));
         }
       } else if (e.key === "/") {
