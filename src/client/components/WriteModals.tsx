@@ -56,12 +56,12 @@ export interface PromoteForm {
   effort: string;
 }
 
-/** Remote workspace = `--host` profile; remote loop = `--mule` worktree loop. */
+/** mu's placement guide: remote workspace = `--mule` (loop here, workspace there); remote loop = `--host` (both there). */
 export function buildPromote(f: PromoteForm): Record<string, unknown> {
   const placement =
     f.placement === "local"
       ? { kind: "local" }
-      : { kind: f.placement === "remote_loop" ? "mule" : "host", host: f.host.trim() };
+      : { kind: f.placement === "remote_workspace" ? "mule" : "host", host: f.host.trim() };
   return {
     workstream: f.workstream.trim(),
     goal: f.goal.trim(),

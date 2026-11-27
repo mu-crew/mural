@@ -194,14 +194,15 @@ describe("write modals", () => {
             placement: unknown;
           }
         ).placement,
-    ).toEqual({ kind: "host", host: "dev0" });
+      // mu/docs/guide/placement.md: remote workspace = `--mule`, remote loop = `--host`.
+    ).toEqual({ kind: "mule", host: "dev0" });
     expect(
       (
         buildPromote({ ...base, placement: "remote_loop", host: "dev0" }).spawn as {
           placement: unknown;
         }
       ).placement,
-    ).toEqual({ kind: "mule", host: "dev0" });
+    ).toEqual({ kind: "host", host: "dev0" });
     expect(buildPromote({ ...base, spawn: false })).not.toHaveProperty("spawn");
     expect(buildPromote({ ...base, model: "", effort: "high" }).spawn as object).not.toHaveProperty(
       "effort",
