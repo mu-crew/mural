@@ -342,9 +342,9 @@ export function App() {
   useEffect(() => {
     if (goal) saveGoal(goal);
   }, [goal]);
-  // Drop a stale pin (goal gone / workstream torn down) or one outside the active
-  // workstream filter, so the Goal tab falls back to the picker instead of a dead board.
-  const goalGone = !!goal && goalRes.state === "error";
+  // Drop a stale pin (goal gone / workstream torn down: a confirmed 404 for *this* goal) or
+  // one outside the active workstream filter. Transient errors (restart, 5xx) keep the pin.
+  const goalGone = !!goal && goalRes.state === "error" && goalRes.status === 404;
   const goalFiltered = !!goal && !!wsFilter && goal.workstream !== wsFilter;
   useEffect(() => {
     if (!goalGone && !goalFiltered) return;
@@ -833,7 +833,9 @@ export function App() {
             <TaskDetailView
               workstream={detail.workstream}
               id={detail.id}
-              refreshKey={snapshot?.generatedAt}
+              refreshKey={
+                snapshot?.workstreams.find((w) => w.name === detail.workstream)?.latestSeq
+              }
               {...(detail.bindings ? { bindings: detail.bindings } : {})}
               onOpenSession={openSession}
               onOpenGraph={onOpenGraph}
