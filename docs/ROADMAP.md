@@ -66,3 +66,10 @@ In `Next` (and anywhere both appear: Agents, Cmd+K, Graph side panels), task ite
 - Every right-hand sidepanel (`ArtifactPreview`, `ThreadDrawer`, `WorktreeDiffPanel`, and Goal's docked Split Peek) gets:
   - A smooth **drag-to-resize left handle** (width persisted in `localStorage`, clamped to sensible min/max).
   - An **Expand / Restore** button (and hotkey) toggling between saved width and full/wide reading mode for wide diffs and HTML reports, plus clean **Collapse** (`✕` / `Esc`).
+
+## Upstream asks
+
+Work that belongs in `mu` / `murmur` (never papered over in mural) is tracked in
+[upstream-asks.md](upstream-asks.md): idle-pane reporting (murmur), ctl model switching,
+a recorded orchestrator role, and `LogRow.workstreamName` (mu).
+

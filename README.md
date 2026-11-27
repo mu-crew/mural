@@ -35,3 +35,4 @@ Start the server (`node dist/cli.js --no-open`), then `npm run dev` for Vite wit
 - [Roadmap](docs/ROADMAP.md)
 - [Graph spec](docs/design/graph-spec.md)
 - [Spec](docs/specs/2026-11-26-mural.md)
+- [Upstream asks (mu / murmur)](docs/upstream-asks.md)
