@@ -262,3 +262,123 @@ STEAL:
    - **From X §3/§4 (Merge handoff `m`):** read-only git badges: solid for an ancestor of the target branch, dashed for a `git cherry` patch-match.
 
 FATAL: none. Neither attempt uses raw SQL, writes harness session files or fabricates a join. One minor shared issue: both register mural-launched waves with `--caller pi:<uuid>`. That attributes the calls to a pi session that did not issue them, so it should be labelled or fixed with a mural caller identity.
+
+## Round 2: swapped-order re-judges of the close pairs (all `claude-opus-5-5`)
+
+| Pair | Round 1 | Round 2 (swapped) | Aggregate |
+|---|---|---|---|
+| 1v2 | 1 chat-first 45–43 | 2 task-first 46–45 | 1 +1 (tie) |
+| 1v4 | 4 boring-minimal 50–47 | 4 boring-minimal 48–47 | 4 wins both |
+| 2v5 | 2 task-first 48–45 | 2 task-first 46–43 | 2 wins both |
+| 4v5 | 4 boring-minimal 48–47 | 5 question-first 50–46 | 5 +3 (split) |
+
+**Final ranking:** 1st **attempt 4 boring-minimal** (clear wins over 1, 2, 3; split with 5), 2nd **attempt 1 chat-first** (clear wins over 3, 5; tie with 2; loss to 4), 3rd **attempt 2 task-first** (clear win over 5; tie with 1; losses to 3, 4), 4th attempt 3 git-model (2 wins; one FATAL for parsing a prose grammar out of untyped notes), 5th attempt 5 question-first (no clear win, but its typed `DecisionSet` join record is the judges' consistent top "steal" for join quality).
+
+**Finalists for Stage 2 refutation:** attempts 4, 1 and 2. Carried as steals into the council: attempt 5's `DecisionSet` (typed candidates thread / task / delegate / wave, kept ∪ dropped = candidates, required rationale, `supersedes`), attempt 3's durable closed-worker branches (`mu agent close` keeps unmerged commits on `mu/<ws>/<agent>-<sha12>`).
+
+**Cross-cutting defects the judges found (apply to every finalist):** a merger's `CLOSE:` SHA is not proof of landing (merge recipe forbids the merger from pushing); a wave counts as returned only for the answers actually in the delivered entry; mural-launched waves must not claim `--caller pi:<uuid>`; fork children need explicit Goal membership; `mu task close --why -` / `--evidence -` do not read stdin; `mu task auto` needs `--cli` and only authorises a later `mu next`.
+
+## Round 2 judge reports
+
+### 1v2 swapped (X = attempt 2, Y = attempt 1)
+
+SCORES X: c1=4 c2=3 c3=4 c4=4 c5=4 c6=4 weighted=46
+SCORES Y: c1=3 c2=4 c3=5 c4=3 c5=4 c6=4 weighted=45
+WINNER: X (attempt-2-task-first.md) margin=1
+CLOSE: yes
+WHY:
+- **Goal-loop speed (c1).** X gives a fast path for the whole loop before any upstream change. You fork with `f` into N task arms running in worktrees (§2 G1), launch a wave with `w` (G4), then use `J` for Join Review, `m` for a `merge_<parent>` task, and close with `--if-ready`. The CLI surfaces I checked exist. `mu agent spawn` has `--next-free`, `--worktree`, `--task`, `--attempt` and `--send` (`mu/src/cli/agents.ts:1174-1233`). `mu delegates register` takes `--caller` as free text plus `--wave`, `--record`, `--label`, `--workspace` and `--text -`, and `run` is a mux-free runner (`mu/src/cli/delegates.ts:430-512`, `:159`). Y's no-upstream path makes you repeat `/fork` by hand in the pane, ask the caller to delegate, and paste returns as packets (§2, §5A/B). That path is honest but slow. Y only becomes fast after asks #1–#3 land.
+- **X's "works today" claims have real but fixable defects.** X pipes `--why -` and `--evidence -` through stdin, but `mu task close` does not read stdin for those flags (`mu/src/cli/tasks/lifecycle.ts:31-67`, `wire.ts:358-361`), so it would store a literal "-". Y gets this right with a compact `--evidence=review:REF,tip:SHA`. `--keep-branch` only applies to remote worktrees (`agent-close.ts:289-292`). `mu task auto` needs `--cli` and only authorises a later `mu next` (`wire.ts:511-518`), and nothing in X runs `mu next`. Join Review uses `k` for both move-up and Keep, which breaks hard rule 4's `j`/`k`. Reissue from mural is also wrong: `mu delegates reissue` refuses outside the pi session (`delegates.ts:518-521`). None of these is fatal, but they cost X on c3.
+- **Chats and tasks unified (c2).** X makes conversations "views onto tasks". It auto-seeds a Goal task on unbound threads (§1), and every fork mints `mu` tasks. X keeps `/tree` corrections local, which matches the 98.9% rewind fact, but this still pushes chats into task shape, which the brief says not to do. Y keeps forks taskless and uses Promote only when work becomes an obligation (§1, §2). One review sheet covers prompts, waves and task fan-ins (§4), so Y has the better single mental model.
+- **Honesty (c3).** Both keep available, returned (`⇠`) and accepted separate, and both fix the wake-pointer and singular `call_id` reader bugs (GT capabilities §5). X labels slice-1 forks `brief_seeded`, never as a fake `⑂` (§6). Y is stricter. A `branch_summary` that only names a call ID in its text counts as inferred, not a `⇠`. A requested wave size N is "intent, not proof". Y also refuses to rebuild typed joins by regex (§3, §6). Neither attempt contradicts the ground truth.
+- **Upstream realism (c4).** X's slice 1 is already useful: worktree task-forks, waves launched from mural, Join Review with superseded-closes, and merge tasks. Its asks are fewer, but Ask #1 is large (a fork bridge across pi, Claude and Codex, plus ctl navigate) and Ask #2 bundles sync v3. Y's asks #1–#3 are small, scoped to pi and independently shippable, but Ask #4 (workflow receipts plus sync v3) is broad. Y's slice 1 is thin for chats and only solid for task split and worker dispatch.
+- **Join quality (c6) is a tie at 4, for different reasons.** X records the drops as lifecycle changes: `close --as superseded` works on a task that is already CLOSED/done (`mu/src/tasks/lifecycle.ts:336-340`). It adds a structured `JOIN [v1]` review note with kept and dropped items, SHAs and rationale, and keeps the branches of dropped worktrees. Y records a reason for every keep, drop or defer, freezes the excerpts it cites, marks results "new since review", supersedes decisions instead of overwriting them, and records merge plans and results as source→landed SHAs "reviewer-attested" rather than derived from ancestry. But until Ask #4 lands, Y's record is only a prose review note.
+STEAL:
+1. X §2 G4 + §4 Next: launch delegate waves straight from mural with `mu delegates register --wave --record` and a bounded `mu delegates run` pool, and add `wave_ready` / `join_ready` Next cards driven by availability in `mu.db`. This works today and stays separate from return.
+2. X §2 G5/G6: Join Review closes dropped arms with `task close --as superseded|rejected --why` (passed as argv, not stdin), writes a structured review note on the parent, closes the parent with `--if-ready`, and creates a `merge_<parent>` task per mu's merge recipe, plus a read-only `git cherry` check of patch equivalence.
+3. Y §4 review sheet + §7 Ask #2: keep, drop or defer per row with a reason for each, pinned excerpts, "new since review", decisions superseded rather than overwritten, and a checked `agent return` that validates the expected leaf. Also keep investigation forks taskless so the DAG holds only obligations.
+FATAL: none
+
+### 1v4 swapped (X = attempt 4, Y = attempt 1)
+
+SCORES X: c1=4 c2=4 c3=4 c4=4 c5=4 c6=4 weighted=48
+SCORES Y: c1=3 c2=4 c3=5 c4=3 c5=4 c6=5 weighted=47
+WINNER: X (attempt-4-boring-minimal.md) margin=1
+CLOSE: yes
+WHY:
+- **Loop speed.** X wins c1 because its whole loop runs in slice 1 with single-key verbs: `f` with N prompt lines, `s` with a Delegate-wave tab, `v` Compare, `a` Accept, `m` merge handoff, `C` close (X §2, §5a–c). I checked that its "today" commands exist:
+  - `mu delegates register` takes `--caller/--text -/--label/--model/--workspace/--timeout/--wave/--record`, and `run` exists (`mu/src/cli/delegates.ts:430-494`).
+  - `task close` takes `--as/--why/--if-ready` (`mu/src/cli/tasks/wire.ts:405-430`).
+  - `agent spawn` takes `--command/--worktree/--from/--next-free/--send/--attempt` (`mu/src/cli/agents.ts:1182-1226`).
+  - `--command "pi --fork <id>"` still counts as a ctl-speaking pi spawn, because `speaksMuCtl` is true when `cli === "pi"` (`mu/src/harnesses.ts:527-531`).
+  - `pi --fork <path|id>` forks into the launch cwd (`pi-docs/cli.md`, Sessions).
+
+  Y's day-one paths are manual: a pane jump plus a human `/fork` three times, and "Ask caller to delegate" by prose (Y §2, §5A–B). Its fast path also routes through `;` plus typing an action label.
+- **Upstream realism.** X has four narrow asks (X §7): a pi `--fork --at` flag, `MU_ACTOR_*` env in `mu-run.ts` (which directly closes the 0/44 `delegate.register` gap in GT usage fact 8), `--review` structured fields bundled into the already-approved sync v3 (graph-spec Q4), and `wave_summaries`. Y's #2 (new ctl `return` op), #3 (new ctl `delegate_wave` plus a CLI verb) and #4 (`mu workflow record` with eight typed record kinds) are each bigger contracts. Y's #1 has a real strength: it reuses pi's shipped RPC `fork {entryId}`, so pi itself needs no change (GT capability fact 1).
+- **Honesty.** Y wins c3. It keeps "8 issued · 8 results · 6 returned · decision not recorded" separate (Y §4). It refuses to count a generic send or pasted prose as a receipt (Y §6, #2). It treats a call ID found in `branch_summary` free text as inferred, which matches gt-capabilities §5 ("matched by call-ID text"). It refuses to rebuild typed joins by regex (Y §3). X has several soft spots:
+  - It counts a `branch_summary` call-ID text match as a durable return (X §3).
+  - It shows a prefix-recognised `[mural-return]` `mu agent send` as a durable `⇠`.
+  - It promotes a parsed `KEPT:` header in a review note to a solid "accepted" badge.
+  - It calls returns "100% honest on day one" (X §6).
+  - Walkthrough (a) has the taskless forks appear on the Goal page, but the Goal only scans delegate callers, node bindings and assigned agents (gt-capabilities §5 ⑂), and X doesn't name the mural index this would need.
+
+  X does label whole-session fork degradation clearly ("copies full history") and fixes the wake-pointer false positive at `pi-jsonl.ts:162-165`.
+- **Join quality.** Y's review sheet records keep/drop/defer per row, each drop or defer with a reason. A later decision supersedes the earlier one rather than overwriting it. "New since review" rows must get a disposition. Merges get separate `Plan`/`Landed` records with original→landed SHAs, attested by the reviewer (Y §3, §4). X's `--review` header (`DECISION/KEPT/DROPPED/COMMIT/RATIONALE`) plus optional `close --as superseded --why` is durable and matches today's linear notes-based joins (GT usage fact 6). It has one shared rationale and no per-item reasons.
+- **Unification.** It's a tie. X uses the same verbs on `◖` and `▭` (a task fork is an alt task with `FORK-OF:`), plus one Compare drawer. It honestly admits the three-list seam (Forks / Outline / Wave Roster, X §9). Y anchors one review sheet on either the asking prompt or the parent task key, and keeps the task DAG for real obligations only. Neither forces chats into task shape or tasks into chat shape.
+- **Scale.** Both handle it about equally. X has a filterable index rail for 5–77 rows, folds inactive `/tree` arms that lived ≤60 s, and adds `dropped (N)`. Y pages 10 rows at a time, pins two previews, shows one Next item per fan-in, and avoids per-render session scans.
+STEAL:
+1. X §4/§2 "Compare drawer + Delegate-wave tab": a docked, failure-first index rail with 2-up pinning, starring that pre-fills `KEPT:`/`DROPPED:`, and `mu delegates register` + bounded `run` so mural can launch a wave today.
+2. Y §4 "Join review" + §3 `Decision`: a disposition and reason for every row (keep/drop/defer), "new since review" rows that must be decided, a supersede-don't-overwrite rule, and separate `Plan`/`Landed` merge receipts marked reviewer-attested.
+3. Y §7 #1: `mu agent spawn --fork-session SID --before-entry USER` built on pi's existing RPC `fork {entryId}` in an isolated opener, with a journaled idempotent request ID, so turn-level forks need no pi change. Ship it alongside X Ask 2's one-line `mu-run.ts` provenance fix.
+FATAL: none
+
+### 2v5 swapped (X = attempt 5, Y = attempt 2)
+
+SCORES X: c1=3 c2=4 c3=4 c4=3 c5=4 c6=4 weighted=43
+SCORES Y: c1=4 c2=3 c3=4 c4=4 c5=4 c6=4 weighted=46
+WINNER: Y (attempt-2-task-first.md) margin=3
+CLOSE: yes
+WHY:
+- **Goal-loop speed today.** In X, most of the loop only works after upstream changes. Walkthrough A step 3 needs F1, and step 6 needs D1. §3 says that "before D1, candidate selection lives only in the open modal and is lost on reload". So in slice 1 X can compare but cannot record a decision. Y's slice 1 (§8) covers the whole loop with CLIs that exist today:
+  - G1 forks with `task add --blocks` plus per-arm `agent spawn --task --worktree --send -`. `--next-free` and `--task` exist (`mu agent spawn --help`).
+  - G6 does the join in one `Cmd+Enter`: losers closed as superseded, agents closed, a JOIN note written, then `--if-ready`.
+  - Next gets `join_ready`/`wave_ready` cards.
+  This is the main reason Y wins c1 and c4.
+- **Join quality: X's design is better, Y's ships sooner.** X's D1 (§7) is append-only, validates that kept plus dropped equals the full candidate set, requires a rationale, and supports `supersedes` for reopening. That beats Y's `JOIN [v1]` grammar inside a `--review` note (§3). But Y's record exists in slice 1 and names the kept SHAs and sessions, the dropped tasks with their substates, and the rationale. Y also has Ask #3 for an atomic typed version. Y labels its slice-1 receipt `entity` precision and keeps free-text `ACCEPT:` notes marked untyped. That is an honest fallback, not a false acceptance; ground truth only says ordinary `ACCEPT:` prose is untyped (gt-capabilities §5).
+- **Chats and tasks unified: X is better.** X's `CandidateRef` (§3) covers threads, tasks, delegates and waves in one decision model, and conversation forks stay real session forks. Y makes every fork from a chat into a task with a worker (G1), which is the "forcing one into the other's shape" the brief warns against. Y admits this in §9 ("speculative pollution"). It does keep sub-minute `/tree` rewinds out of mu, which matches the measured usage of 98.9% newest-arm rewinds (gt-usage §1.3).
+- **Honesty: both are careful, each has a defect.**
+  - Both keep available, returned (`⇠`) and accepted apart, and both fix the wake-pointer and singular `call_id` reader bugs in `pi-jsonl.ts:133,164`.
+  - X: §2 Split registers delegates with `--caller pi:UUID`. The mural UI's write would then be attributed to that session as actor (`mu/src/delegates.ts:311`). That session's settle (`mu wait --ready` as its caller identity, `mu/extension/nudge.ts:231-265`) would also adopt the calls. gt-capabilities §5 says not to attribute a UI write to a thread just because the action was opened there. Y explicitly uses `--caller mural:<ws>/<parent>` and never spoofs.
+  - Y: it passes `--why -` and `--evidence -` to `mu task close`, but that command does not read stdin (`mu/src/cli/tasks/lifecycle.ts:31-71`). Each loser's close reason would be stored as a literal "-".
+  - Y has two smaller CLI slips: `mu delegates run -w` is not a valid flag, and `task auto` without its required `--cli`.
+- **Upstream realism.**
+  - X: three asks. F1 is pi-only spawn flags. W1 is batch registration. D1 is a new synced entity with an SDK, and it gates the central join.
+  - Y: four asks, and they are bigger. Ask #1 bundles pi, Claude and Codex forks plus ctl navigate. Ask #2 bundles provenance with a sync v3 format change.
+  - Y still scores higher because more of its value lands before any ask.
+  - X's "today" whole-session fork via `--command 'pi --fork SESSION'` checks out: `--command` is passed straight through (`mu/src/agents/spawn.ts:543-566`; gt-capabilities matrix: PARTIAL). But it spawns with no `--worktree`, so walkthrough A's three code attempts would edit the same files in one cwd. Y fixes this with worktrees on by default.
+
+STEAL:
+1. X §3/§7 D1: an append-only Decision Set with candidate refs of every kind, pick/combine/reject, kept ∪ dropped validated against the candidates, a required rationale, and `supersedes` for reopening. Use it as the typed target for Y's Ask #3.
+2. Y §3/§6: a slice-1 `JOIN [v1]` `--review` note grammar, plus loser closes as `superseded`/`rejected` and `agent close` that keeps unmerged branches. It gives a durable kept/dropped/why record before any upstream change lands.
+3. Y §4 Next cards `wave_ready`/`join_ready` and the FocusBar Join-ready pill, combined with X §4's three columns (available, `⇠` returned, accepted-by-decision) and its strict wording that integration is "proposed/reported", never "Git verified".
+
+FATAL: none. Closest: X's `--caller pi:UUID` on UI-launched delegate registrations attributes mural's write to a session it didn't come from (`mu/src/delegates.ts:311`; gt-capabilities §5). It is a CLI flag, not a store write, so I counted it under c3 rather than as a hard-rule violation.
+
+### 4v5 swapped (X = attempt 5, Y = attempt 4)
+
+SCORES X: c1=4 c2=4 c3=5 c4=3 c5=4 c6=5 weighted=50
+SCORES Y: c1=4 c2=3 c3=4 c4=4 c5=4 c6=4 weighted=46
+WINNER: X (attempt-5-question-first.md) margin=4
+CLOSE: yes
+WHY:
+- **The CLI calls in both are real; I checked them in the code.** Both fall back to a whole-session fork with `mu agent spawn … --command 'pi --fork …' --send -`. The flags `--command`, `--next-free`, `--send`, `--task`, `--attempt`, `--worktree` and `--from` all exist (`mu/src/cli/agents.ts:1174-1230`). `pi --fork <path|id>` takes no entry selector (`pi_cli/docs/cli.md` "Sessions"). Both run waves with `mu delegates register … --caller --text - --wave --record --label` and then `mu delegates run` (`mu/src/cli/delegates.ts:427-446,476-487`). Both use `task close --as … --why` and `--if-ready` (`mu/src/cli/tasks/wire.ts:405-428`). Neither attempt has a fatal "works today" claim, so the result rests on how good each design is.
+- **Join quality (c6) and unification (c2) favour X.** X §3/§7 D1 adds a `DecisionSet`. Its candidates can be a thread, a task, a delegate or a wave, `kept ∪ dropped = candidates` is enforced, a rationale is required, and a reopened decision gets a `supersedes` chain. That gives forks, task splits and delegate waves one join record, and it keeps join separate from close and merge (C §3: `task accept` is triage; the existing `ACCEPT:` note is untyped prose). Y §2/§4 records the join as a structured `--review` note (`KEPT:`/`DROPPED:`/`COMMIT:`/`RATIONALE:`). That record is durable and usable today, but nothing validates it until Ask 3. Y's own §9 admits chat forks, tasks and waves stay in three separate lists.
+- **Upstream realism (c4) favours Y.** Before D1 lands, X §3 has no durable record of a decision: selections are "lost on reload". X also drops today's Accept write instead of upgrading it. D1 itself is a new synced `mu` entity with its own CLI and SDK, which is not a small ask. X's F1 puts fork-at-entry into `mu agent spawn`. Y Slice 1 runs the whole loop today. Its Ask 1 is a single pi flag, `--fork <id> --at <entryId>`, over the existing `createBranchedSession` (C §1), and it plugs straight into the existing `--command` passthrough with no `mu` change.
+- **Honesty (c3).** Both fix the same false return that the code really has: an idle wake pointer counted as a return (`mural/src/server/adapters/session/pi-jsonl.ts:161-165`). That is the fact GT capability 5 / C §5 describes. X keeps every state separate: available, returned and accepted are three columns, and integration moves through proposed, reviewed and reported. X shows legacy `ACCEPT:` notes as untyped and labels integration "integration reported", not "Git verified". Y is mostly sound: `git cherry` matches are drawn dashed and pointer-only wakes show as `wake only`. But Y's `R` digest marks every cited call as `⇠` returned even though a summary written in mural is what gets delivered. Y also shows a parsed prose header as solid "accepted". Y's argument that Question-first violates graph-spec Q2 misreads it: Q4 itself plans separate return and accept records upstream.
+- **Goal-loop speed (c1) is a tie at the target.** X goes `J`, `1`, `Space`, rationale, `Ctrl+Enter`, and its single dense Join Review table compares 8 delegates better than Y's 2-up pin drawer (§4). X's "Questions needing a decision" section in Next is a strong way into the join. Y adds a Return gesture (`R`), a Merge handoff menu (`m`) and a close-ready `C` pill, and works today. X adds ceremony: a Decision Set opens on every fork or split.
+- **Scale (c5) is even.** Y collapses `⎇ N inactive (≤60s)` arms and adds an `answered` bucket, which matters because 47% of done delegates have no verdict (U §3.1). Y's Ask 4 adds wave summaries that survive pruning. X collapses dropped candidates by default, virtualises rosters and adds W1, an atomic batch registration of waves.
+STEAL:
+1. X §4 "Join Review": a dense N-row comparison table with separate available, `⇠ returned`, evidence and integration columns, and a footer that previews exactly what will be written.
+2. Y §2/§3 "Accept": the structured `mu task note --review` header (`KEPT:`/`DROPPED:`/`COMMIT:`/`RATIONALE:`) as the Slice-1 join record, later upgraded to X §7 D1-style validation (`kept ∪ dropped = candidates`, rationale required, `supersedes`).
+3. Y §7 Ask 1: a single pi `--fork <id> --at <entryId>` flag that writes `originEntryId`. It gives exact turn forks through the existing `mu agent spawn --command` with no `mu` change. Pair it with X §2 "Propose / Record / Finish integration" (merge task → `--review` note → close with `MERGED:<sha>` → `--if-ready` parent) so integration states stay separate.
+FATAL: none
