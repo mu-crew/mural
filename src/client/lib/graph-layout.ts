@@ -2,8 +2,8 @@ import dagre from "@dagrejs/dagre";
 import type { WorkEdge, WorkGraph, WorkNode } from "../../shared/types";
 import { fuzzyScore } from "./fuzzy";
 
-export const CARD_W = 260;
-export const CARD_H = 96;
+export const CARD_W = 272;
+export const CARD_H = 116;
 const DEFAULT_CARD_W = CARD_W;
 const DEFAULT_CARD_H = CARD_H;
 export const NODESEP = 40;

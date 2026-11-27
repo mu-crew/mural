@@ -128,7 +128,7 @@ export function WorkNodeCardBody({
       data-matched={matched}
       data-selected={selected ? "true" : undefined}
       style={{ width: CARD_W, height: CARD_H }}
-      className={`overflow-hidden ${node.kind === "delegate" ? "rounded-md" : "rounded-none"} border p-2 text-xs shadow-sm transition-colors ${cardSurface(
+      className={`flex flex-col overflow-hidden ${node.kind === "delegate" ? "rounded-md" : "rounded-none"} border px-3 py-2.5 text-xs shadow-sm transition-colors ${cardSurface(
         node,
         matched,
       )} ${selected ? "ring-2 ring-blue-400 border-blue-400 shadow-[0_0_0_2px_rgba(96,165,250,0.25)]" : ""} ${dimmed ? "opacity-25" : closed ? "opacity-75" : ""}`}
@@ -162,7 +162,7 @@ export function WorkNodeCardBody({
         {binding && <PlacementBadge placement={binding.placement} />}
         {runningTool && <RunningToolPill tool={runningTool} />}
       </div>
-      <div className="mt-1 flex items-center gap-2 text-[10px]">
+      <div className="mt-auto flex items-center gap-2 pt-1.5 text-[10px]">
         {node.unblocksCount > 0 && (
           <span data-field="unblocks" className="font-medium text-orange-300">
             unblocks {node.unblocksCount}
