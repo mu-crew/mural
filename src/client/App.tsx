@@ -791,6 +791,7 @@ export function App() {
             <TaskDetailView
               workstream={detail.workstream}
               id={detail.id}
+              refreshKey={snapshot?.generatedAt}
               {...(detail.bindings ? { bindings: detail.bindings } : {})}
               onOpenSession={openSession}
               onOpenGraph={onOpenGraph}

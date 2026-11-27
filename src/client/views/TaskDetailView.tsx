@@ -21,6 +21,8 @@ export interface TaskDetailViewProps {
   onOpenGraph?: (workstream: string) => void;
   /** Add a review comment to the global Review Outbox; absent hides the comment buttons. */
   onComment?: (item: OutboxItem) => void;
+  /** Bumped when snapshot/mu state updates so notes re-fetch live without flicker. */
+  refreshKey?: string | number | undefined;
 }
 
 export function TaskDetailView(props: TaskDetailViewProps) {
@@ -28,6 +30,7 @@ export function TaskDetailView(props: TaskDetailViewProps) {
     props.detail
       ? null
       : `/api/tasks/${encodeURIComponent(props.workstream)}/${encodeURIComponent(props.id)}`,
+    props.refreshKey,
   );
   if (props.detail) return <Body {...props} detail={props.detail} />;
   if (fetched.state === "loading")

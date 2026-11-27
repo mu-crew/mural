@@ -1,16 +1,25 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 export type Loaded<T> =
   | { state: "loading" }
   | { state: "error"; message: string }
   | { state: "ok"; data: T };
 
-export function useJson<T>(url: string | null): Loaded<T> {
+/**
+ * Fetch JSON from `url`. When `refreshKey` changes for the same `url`,
+ * re-fetches silently in the background without flashing back to `loading`.
+ */
+export function useJson<T>(url: string | null, refreshKey?: string | number): Loaded<T> {
   const [r, setR] = useState<Loaded<T>>({ state: "loading" });
+  const prevUrl = useRef<string | null>(null);
   useEffect(() => {
+    void refreshKey;
     if (!url) return;
     const ctl = new AbortController();
-    setR({ state: "loading" });
+    if (prevUrl.current !== url) {
+      prevUrl.current = url;
+      setR({ state: "loading" });
+    }
     fetch(url, { signal: ctl.signal })
       .then(async (res) => {
         if (!res.ok) throw new Error(`${res.status} ${res.statusText}`);
@@ -25,6 +34,6 @@ export function useJson<T>(url: string | null): Loaded<T> {
     return () => {
       ctl.abort();
     };
-  }, [url]);
+  }, [url, refreshKey]);
   return r;
 }
