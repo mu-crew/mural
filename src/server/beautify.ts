@@ -25,9 +25,11 @@ export function buildPrompt(d: TaskDetail): string {
   const notes = d.notes.map((n) => `--- note #${n.seq} (${n.kind}, ${n.author}) ---\n${n.text}`);
   return [
     "You are a read-only formatter. Do NOT run tools, read files, or modify anything.",
-    "Rewrite the task below as clean, concise Markdown: a one-line summary, then headings and",
-    "bullet lists for goal, files, steps, verification and outcome. Put file paths in backticks.",
-    "Never invent facts; preserve every path, command and number. Output Markdown only.",
+    "Rewrite the task and ALL of its notes/comments below as clean, concise Markdown:",
+    "a one-line summary, then headings and bullet lists for goal, files, steps, verification,",
+    "outcome, and a chronological Notes & Review Comments section preserving every note/comment.",
+    "Put file paths in backticks. Never invent or omit facts; preserve every path, command,",
+    "comment, and number. Output Markdown only.",
     "",
     `Task: ${d.key} — ${d.title} [${d.status}/${d.substate}]`,
     ...notes,

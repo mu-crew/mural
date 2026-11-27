@@ -319,12 +319,10 @@ function Body({
                     </span>
                   </div>
                   {box(n.seq, `Comment on note #${n.seq}`)}
-                  {beautify.mode === "beautified" && beautify.markdown !== null ? null : (
-                    <HumanizedNote
-                      text={n.text}
-                      mode={beautify.mode === "raw" ? "raw" : "formatted"}
-                    />
-                  )}
+                  <HumanizedNote
+                    text={n.text}
+                    mode={beautify.mode === "raw" ? "raw" : "formatted"}
+                  />
                 </li>
               );
             })}
