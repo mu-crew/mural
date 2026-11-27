@@ -142,21 +142,31 @@ function mapSuccess(
 const REX_APP_RE =
   /Rex\.app.*?(is not connected to this machine's Rex server|does not show that machine's Rex server)/i;
 
-function classifyMurmur(msg: string): ActionCode {
-  if (/not a valid jump target/i.test(msg)) return "bad_target";
-  if (/no longer here|is gone|no longer exists/i.test(msg)) return "pane_gone";
-  if (/not initiali[sz]ed|murmur init/i.test(msg)) return "not_initialised";
-  if (/not a terminal|switch-client failed|no current client|no client/i.test(msg))
-    return "no_client";
+const REX_NO_PEER_RE = /is a Rex pane on .*no peer reaches/i;
+
+function classifyMurmur(text: string): ActionCode {
+  if (/not a valid jump target/i.test(text)) return "bad_target";
+  if (/no longer here|is gone|no longer exists/i.test(text)) return "pane_gone";
+  if (/not initiali[sz]ed|murmur init/i.test(text)) return "not_initialised";
   // A Rex jump focused the block but Rex.app could not show it (session.select exit 3:
   // no app client on this server; exit 1 for a remote pane: the app is not on its host).
-  if (REX_APP_RE.test(msg)) return "no_client";
+  if (REX_APP_RE.test(text)) return "rex_app";
+  if (REX_NO_PEER_RE.test(text)) return "rex_no_peer";
+  if (/not a terminal|switch-client failed|no current client|no client/i.test(text))
+    return "no_client";
   if (
-    /No peer configured|no peer reaches|cannot reach .* over ssh|no tmux server running/i.test(msg)
+    /No peer configured|no peer reaches|cannot reach .* over ssh|no tmux server running/i.test(text)
   )
     return "remote_unsupported_v1";
   return "failed";
 }
+
+const HINTS: Partial<Record<ActionCode, string>> = {
+  no_client: "no terminal client attached; run `tmux attach` in a terminal",
+  rex_app:
+    "open Rex.app with Remote Control on (set $REX_CLIENT to name it); for a remote pane, connect its host in Rex.app and `murmur peer set <peer> --rex-host <label>`",
+  rex_no_peer: "add a peer for that host: `murmur peer add <target>`",
+};
 
 function mapMurmur(
   o: ExecOutcome,
@@ -185,10 +195,8 @@ function mapMurmur(
   const msg = messageOf(o, json);
   const code = classifyMurmur(`${o.stderr}\n${msg}`);
   const out = fail(code, msg);
-  if (code === "no_client")
-    out.hint = REX_APP_RE.test(msg)
-      ? "open Rex.app with Remote Control on (set $REX_CLIENT to name it); for a remote pane, connect its host in Rex.app and `murmur peer set <peer> --rex-host <label>`"
-      : "no terminal client attached; run `tmux attach` in a terminal";
+  const hint = HINTS[code];
+  if (hint) out.hint = hint;
   return out;
 }
 

@@ -29,6 +29,8 @@ export type ActionCode =
   | "timeout"
   | "binary_missing"
   | "no_client"
+  | "rex_app"
+  | "rex_no_peer"
   | "pane_gone"
   | "not_initialised"
   | "bad_target"

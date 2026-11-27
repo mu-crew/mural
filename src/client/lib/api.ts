@@ -39,6 +39,16 @@ export function describeResult(
         tone: "warning",
         text: `Remote agents cannot be jumped to in v1. ${r.hint ?? ""}`.trim(),
       };
+    case "rex_app":
+      return {
+        tone: "warning",
+        text: `Rex.app could not show the pane${msg}${r.hint ? ` — ${r.hint}` : ""}`,
+      };
+    case "rex_no_peer":
+      return {
+        tone: "warning",
+        text: `Remote Rex pane unreachable${msg}${r.hint ? ` — ${r.hint}` : ""}`,
+      };
     default:
       return {
         tone: r.ok ? "success" : "error",

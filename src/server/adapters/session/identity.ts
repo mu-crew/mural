@@ -39,7 +39,10 @@ export function parseSessionKey(key: string): ParsedSessionKey {
   if (key.startsWith("pane:")) {
     const rest = key.slice(5);
     const first = rest.indexOf(":");
-    const last = rest.lastIndexOf(":");
+    // A Rex pane id has a colon of its own (`block:<uuid>`), but its server is always the
+    // bare `rex`; any other server (`default`, `label:x`, `path:/p`) precedes a tmux `%N`.
+    const rex = first > 0 && rest.startsWith("rex:", first + 1);
+    const last = rex ? first + 4 : rest.lastIndexOf(":");
     if (first > 0 && last > first)
       return {
         kind: "pane",

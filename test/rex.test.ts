@@ -5,11 +5,16 @@ import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { asPaneId, type PaneView } from "@mu-crew/murmur";
 import { afterAll, describe, expect, it, vi } from "vitest";
+import { describeResult } from "../src/client/lib/api.js";
 import { createCliActions, type Exec, type ExecOutcome } from "../src/server/actions.js";
 import { createMurmurAdapter, type MurmurDeps } from "../src/server/adapters/murmur.js";
-import { uuidSessionKey } from "../src/server/adapters/session/identity.js";
+import {
+  paneSessionKey,
+  parseSessionKey,
+  uuidSessionKey,
+} from "../src/server/adapters/session/identity.js";
 import { parseResumeCommand } from "../src/server/adapters/session/resolve.js";
-import { createProjector, jumpTargetOf, jumpTargetServerKind } from "../src/server/projector.js";
+import { createProjector, jumpTargetOf } from "../src/server/projector.js";
 import { fakes, muOverview, OK, pane } from "./fakes.js";
 import { cleanupTmp, mkTmp } from "./tmp.js";
 
@@ -64,21 +69,20 @@ describe("Rex pane identity", () => {
     expect(jumpTargetOf({ ...p, jump_target: "bogus" })).toBe(live);
   });
 
-  it("reads the server kind out of a token; garbage is null", () => {
-    expect(jumpTargetServerKind(jumpTargetOf(localRex))).toBe("rex");
-    expect(jumpTargetServerKind(jumpTargetOf(remoteRex))).toBe("rex");
-    expect(jumpTargetServerKind(jumpTargetOf(pane()))).toBe("default");
-    expect(
-      jumpTargetServerKind(jumpTargetOf(pane({ server: { kind: "label", value: "x" } }))),
-    ).toBe("label");
-    for (const t of [
-      "",
-      "j1:",
-      "j1:abc",
-      "x1:abc",
-      `j1:${Buffer.from("[1]").toString("base64url")}`,
-    ])
-      expect(jumpTargetServerKind(t)).toBeNull();
+  it("a Rex pane session key round-trips its block id", () => {
+    for (const host of ["h1", "h2"])
+      expect(parseSessionKey(paneSessionKey(host, "rex", BLOCK))).toEqual({
+        kind: "pane",
+        hostId: host,
+        server: "rex",
+        paneId: BLOCK,
+      });
+    expect(parseSessionKey(paneSessionKey("h1", "label:rex", "%3"))).toEqual({
+      kind: "pane",
+      hostId: "h1",
+      server: "label:rex",
+      paneId: "%3",
+    });
   });
 
   it("keeps a local and a remote Rex block with the same id apart", async () => {
@@ -140,6 +144,16 @@ describe("Rex jump through the projector", () => {
     expect(await proj.jump(jt)).toMatchObject({ ok: true });
     expect(await proj.jump(jt, "tmux-c1")).toMatchObject({ ok: true });
     expect(f.calls).toEqual([`jump:${jt}:undefined`, `jump:${jt}:undefined`]);
+  });
+
+  it("knows a Rex pane by its server kind, not by decoding its opaque token", async () => {
+    const p = { ...localRex, jump_target: "j1:opaque-rex" };
+    const twin = { ...pane(), jump_target: "j1:opaque-tmux" };
+    const f = fakes({ panes: [p, twin] });
+    const proj = createProjector(mkOpts(f));
+    await proj.jump("j1:opaque-rex", "mine");
+    await proj.jump("j1:opaque-tmux");
+    expect(f.calls).toEqual(["jump:j1:opaque-rex:undefined", "jump:j1:opaque-tmux:tmux-c1"]);
   });
 
   it("a vtmux jump still picks the most active tmux client", async () => {
@@ -206,7 +220,7 @@ describe("Rex jump / prompt / stop through the murmur CLI", () => {
     expect((await a.abort({ kind: "murmur", jumpTarget: jt })).code).toBe("pane_gone");
   });
 
-  it("Rex.app not connected (session.select exit 3) is no_client with a Rex hint", async () => {
+  it("Rex.app not connected (session.select exit 3) is rex_app with a Rex hint", async () => {
     const { a } = cli(
       refused(
         "attach_failed",
@@ -214,12 +228,12 @@ describe("Rex jump / prompt / stop through the murmur CLI", () => {
       ),
     );
     const r = await a.jump(jumpTargetOf(localRex));
-    expect(r).toMatchObject({ ok: false, code: "no_client" });
+    expect(r).toMatchObject({ ok: false, code: "rex_app" });
     expect(r.hint).toMatch(/Rex\.app/);
     expect(r.hint).not.toMatch(/tmux attach/);
   });
 
-  it("a remote Rex host the app does not show is no_client with a rex-host hint", async () => {
+  it("a remote Rex host the app does not show is rex_app with a rex-host hint", async () => {
     const { a } = cli(
       refused(
         "attach_failed",
@@ -227,15 +241,47 @@ describe("Rex jump / prompt / stop through the murmur CLI", () => {
       ),
     );
     const r = await a.jump(jumpTargetOf(remoteRex));
-    expect(r).toMatchObject({ ok: false, code: "no_client" });
+    expect(r).toMatchObject({ ok: false, code: "rex_app" });
     expect(r.hint).toMatch(/--rex-host/);
   });
 
-  it("a remote Rex pane no peer reaches is remote_unsupported_v1", async () => {
+  it("a Rex.app failure only on stderr is still rex_app", async () => {
+    const { a } = cli(
+      out({
+        code: 1,
+        stderr: "focused shell on linuxpc, but Rex.app does not show that machine's Rex server.",
+        stdout: JSON.stringify({ ok: false, message: "jump failed" }),
+      }),
+    );
+    expect(await a.jump(jumpTargetOf(remoteRex))).toMatchObject({ ok: false, code: "rex_app" });
+  });
+
+  it("a remote Rex pane no peer reaches is rex_no_peer with a peer hint", async () => {
     const { a } = cli(
       refused("no_peer", "shell is a Rex pane on linuxpc, and no peer reaches that host."),
     );
-    expect((await a.jump(jumpTargetOf(remoteRex))).code).toBe("remote_unsupported_v1");
+    const r = await a.jump(jumpTargetOf(remoteRex));
+    expect(r).toMatchObject({ ok: false, code: "rex_no_peer" });
+    expect(r.hint).toMatch(/murmur peer add/);
+  });
+
+  it("the client shows Rex failures with murmur's message and hint, never tmux/v1 copy", async () => {
+    const app = await cli(
+      refused(
+        "attach_failed",
+        "focused shell, but Rex.app does not show that machine's Rex server.",
+      ),
+    ).a.jump(jumpTargetOf(remoteRex));
+    const peer = await cli(
+      refused("no_peer", "shell is a Rex pane on linuxpc, and no peer reaches that host."),
+    ).a.jump(jumpTargetOf(remoteRex));
+    for (const r of [app, peer]) {
+      const d = describeResult(r, { jumpTarget: "j1:x" });
+      expect(d.tone).toBe("warning");
+      expect(d.text).toContain(r.message as string);
+      expect(d.text).toContain(r.hint as string);
+      expect(d.text).not.toMatch(/tmux|in v1/);
+    }
   });
 
   it("a failed focus is plain failed; tmux no_client keeps its tmux hint", async () => {

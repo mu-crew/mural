@@ -188,21 +188,6 @@ export function jumpTargetOf(
   return `j1:${Buffer.from(body, "utf8").toString("base64url")}`;
 }
 
-/** The server kind a `j1:` token names (`default`, `label`, `path`, `rex`), or null. */
-export function jumpTargetServerKind(token: string): string | null {
-  if (!token.startsWith("j1:")) return null;
-  try {
-    const v: unknown = JSON.parse(Buffer.from(token.slice(3), "base64url").toString("utf8"));
-    if (!Array.isArray(v) || v.length !== 3) return null;
-    const s: unknown = v[1];
-    return s && typeof s === "object" && typeof (s as { kind?: unknown }).kind === "string"
-      ? (s as { kind: string }).kind
-      : null;
-  } catch {
-    return null;
-  }
-}
-
 /**
  * The `mux_server` part of a pane session key. Every Rex pane is `rex`: the wire has no
  * Rex server name, and the key's host id already tells a local Rex from a peer's.
@@ -462,6 +447,8 @@ interface Computed {
   sessionCwds: Map<string, string>;
   /** Pre-0.3 base64url key -> current key, for live panes. */
   legacyKeys: Map<string, string>;
+  /** Jump tokens of live Rex panes (from the structured `pane.server.kind`; tokens stay opaque). */
+  rexJumpTargets: Set<string>;
 }
 
 export function createProjector(o: ProjectorOptions): Projector {
@@ -809,6 +796,7 @@ export function createProjector(o: ProjectorOptions): Projector {
       cwds,
       sessionCwds,
       legacyKeys,
+      rexJumpTargets: new Set(panes.filter((p) => p.server?.kind === "rex").map(jumpTargetOf)),
     };
   }
 
@@ -1313,7 +1301,7 @@ export function createProjector(o: ProjectorOptions): Projector {
         // A Rex pane, local or remote, is jumped to through Rex.app (`session.select`
         // on $REX_CLIENT), never a tmux client: murmur ignores --client for it, so
         // none is picked or echoed.
-        if (jumpTargetServerKind(jumpTarget) === "rex") return o.actions.jump(jumpTarget);
+        if ((await ensure()).rexJumpTargets.has(jumpTarget)) return o.actions.jump(jumpTarget);
         if (client !== undefined) return o.actions.jump(jumpTarget, { client });
         // Launched inside Rex: no tmux client to move; let the CLI resolve the target.
         if (launch.rexSession) return o.actions.jump(jumpTarget);
