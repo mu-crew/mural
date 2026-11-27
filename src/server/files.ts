@@ -209,9 +209,11 @@ export function createFiles(opts: FilesOptions = {}): Files {
       if (!p || p.includes("\0")) return { ok: false, status: 404, message: "not found" };
       if (p === "~") p = home;
       else if (p.startsWith("~/")) p = join(home, p.slice(2));
-      // Doc-relative first (a link inside an artifact). The root check below still applies.
+      // Doc-relative first (a link inside an artifact), but only a candidate that passes the
+      // full root / deny-list / file check is taken. Anything else falls through to the cwd
+      // lookup exactly like a missing file, so `base` reveals nothing outside allowed roots.
       const fromBase = !isAbsolute(p) && docDir && isAbsolute(docDir) ? resolve(docDir, p) : null;
-      if (fromBase && real(fromBase)) p = fromBase;
+      if (fromBase && check(fromBase, rootsFor(cwd)).ok) p = fromBase;
       if (!isAbsolute(p)) {
         if (!cwd) return { ok: false, status: 404, message: "no session cwd for relative path" };
         const direct = resolve(cwd, p);

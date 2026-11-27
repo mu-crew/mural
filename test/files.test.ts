@@ -100,6 +100,12 @@ describe("GET /api/files doc-relative base", () => {
     const r = await withBase("../outside/secret.txt", cwd);
     expect(r.status).toBe(403);
   });
+  it("an outside base is no existence oracle: existing and missing look the same", async () => {
+    const hit = await withBase("secret.txt", outside); // exists, outside roots
+    const miss = await withBase("nope.txt", outside); // does not exist
+    expect([hit.status, miss.status]).toEqual([404, 404]);
+    expect(await hit.json()).toEqual(await miss.json());
+  });
 });
 
 describe("GET /api/files", () => {
