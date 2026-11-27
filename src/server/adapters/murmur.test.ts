@@ -1,9 +1,11 @@
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { COLLECT_FLOOR_MS, createMurmurAdapter } from "./murmur.js";
 import { stripAnsi } from "./session/glance.js";
 
 class TooNew extends Error {}
-const identity = { host_id: "h" } as never;
 const pane = { host_id: "h", server: { kind: "default" }, pane: "%1" } as never;
 const id = (pane: string, host_id = "h", kind = "default") =>
   ({ host_id, server: { kind }, pane }) as never;
@@ -12,7 +14,6 @@ const mk = (o: Record<string, unknown> = {}) => {
   let t = 1_000_000;
   const deps = {
     openStore: vi.fn(() => store),
-    loadIdentity: vi.fn(() => identity),
     runStatus: vi.fn(async () => ({ counts: {}, panes: [pane], peers: [] })),
     glance: vi.fn(() => "\u001b[1mhi\u001b[0m"),
     runCollect: vi.fn(async () => {}),
@@ -32,8 +33,14 @@ describe("murmur adapter", () => {
     expect(deps.openStore).toHaveBeenCalledTimes(1);
   });
 
-  it("null identity -> not_initialized", async () => {
-    const { a } = mk({ loadIdentity: () => null });
+  it("CLI says not initialised -> not_initialized (no in-process identity read)", async () => {
+    const { a } = mk({
+      runStatus: async () => {
+        throw Object.assign(new Error("murmur is not initialised"), {
+          code: "MURMUR_NOT_INITIALIZED",
+        });
+      },
+    });
     expect(await a.readStatus()).toMatchObject({
       health: { status: "not_initialized" },
       status: null,
@@ -125,5 +132,43 @@ describe("murmur adapter", () => {
     await a.readStatus();
     a.close();
     expect(store.close).toHaveBeenCalled();
+  });
+});
+
+describe("murmur adapter: production status runner (fake murmur on PATH)", () => {
+  const withFakeMurmur = async (script: string, fn: () => Promise<void>) => {
+    const dir = mkdtempSync(join(tmpdir(), "mural-fakemurmur-"));
+    writeFileSync(join(dir, "murmur"), `#!/bin/sh\n${script}\n`);
+    chmodSync(join(dir, "murmur"), 0o755);
+    const path = process.env.PATH;
+    process.env.PATH = `${dir}:${path}`;
+    try {
+      await fn();
+    } finally {
+      process.env.PATH = path;
+      rmSync(dir, { recursive: true, force: true });
+    }
+  };
+
+  it("polls `murmur status --json --cached` (never reaches peers) and parses it", async () => {
+    await withFakeMurmur(
+      `[ "$*" = "status --json --cached" ] || { echo "bad args: $*" >&2; exit 2; }\necho '{"counts":{},"panes":[{"pane":"%1"}],"peers":[]}'`,
+      async () => {
+        const a = createMurmurAdapter({ openStore: () => ({ close() {} }) as never });
+        const r = await a.readStatus();
+        expect(r.health.status).toBe("ok");
+        expect(r.status?.panes).toHaveLength(1);
+      },
+    );
+  });
+
+  it("maps the CLI's 'not initialised' to not_initialized", async () => {
+    await withFakeMurmur(
+      `echo "murmur is not initialised on this node; run: murmur init" >&2\nexit 1`,
+      async () => {
+        const a = createMurmurAdapter({ openStore: () => ({ close() {} }) as never });
+        expect((await a.readStatus()).health.status).toBe("not_initialized");
+      },
+    );
   });
 });

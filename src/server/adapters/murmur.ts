@@ -1,6 +1,9 @@
 // murmur-adapter: SDK reads through a read-only store (version check, glance); no raw SQL.
-// Anything that writes goes through the murmur CLI: `murmur status --json` (its local read
-// syncs pane bookkeeping into the store) and `murmur collect`. Never a writable SDK handle.
+// Anything that may write goes through the murmur CLI: `murmur status --json --cached` (its
+// local read syncs pane bookkeeping; --cached never reaches a peer) and `murmur collect`. No
+// writable SDK handle, and no in-process `loadIdentity` (it can migrate a legacy identity):
+// the CLI reports an uninitialised node itself. Interim until murmur ships a pure read
+// (docs/upstream-asks.md #5).
 import { execFile } from "node:child_process";
 import * as sdk from "@mu-crew/murmur";
 import type { AdapterHealth } from "../../shared/types.js";
@@ -12,7 +15,6 @@ type Store = ReturnType<typeof sdk.openStore>;
 
 export interface MurmurDeps {
   openStore: () => Store;
-  loadIdentity: typeof sdk.loadIdentity;
   /** One local status read out of process; default `murmur status --json`. */
   runStatus: () => Promise<sdk.Status>;
   glance: typeof sdk.glance;
@@ -39,15 +41,21 @@ export interface MurmurAdapter {
 
 const defaults: MurmurDeps = {
   openStore: () => sdk.openStore({ readonly: true }),
-  loadIdentity: sdk.loadIdentity,
   runStatus: () =>
     new Promise<sdk.Status>((resolve, reject) => {
       execFile(
         "murmur",
-        ["status", "--json"],
+        ["status", "--json", "--cached"],
         { timeout: 10_000, maxBuffer: 32 * 1024 * 1024, encoding: "utf8" },
-        (err, stdout) => {
-          if (err) return reject(err);
+        (err, stdout, stderr) => {
+          if (err) {
+            const out = `${stdout ?? ""}${stderr ?? ""}`;
+            return reject(
+              /not initiali[sz]ed/i.test(out)
+                ? Object.assign(new Error(out.trim()), { code: "MURMUR_NOT_INITIALIZED" })
+                : err,
+            );
+          }
           try {
             resolve(JSON.parse(stdout) as sdk.Status);
           } catch (e) {
@@ -102,15 +110,6 @@ export function createMurmurAdapter(overrides: Partial<MurmurDeps> = {}): Murmur
 
   async function readStatus(): Promise<{ health: AdapterHealth; status: sdk.Status | null }> {
     try {
-      const identity = d.loadIdentity();
-      if (!identity) {
-        lastHealth = {
-          status: "not_initialized",
-          message: "no murmur identity; run `murmur init`",
-        };
-        lastStatus = null;
-        return { health: lastHealth, status: null };
-      }
       const s = ensureStore();
       if (!s) {
         lastStatus = null;
@@ -121,7 +120,10 @@ export function createMurmurAdapter(overrides: Partial<MurmurDeps> = {}): Murmur
       lastHealth = { status: "ok" };
       return { health: lastHealth, status };
     } catch (e) {
-      lastHealth = fail(e);
+      lastHealth =
+        (e as { code?: string }).code === "MURMUR_NOT_INITIALIZED"
+          ? { status: "not_initialized", message: "murmur is not initialised; run `murmur init`" }
+          : fail(e);
       lastStatus = null;
       // Drop a possibly broken handle so the next tick reopens cleanly.
       const broken = store as (Store & { close?: () => void }) | null;
