@@ -3,6 +3,7 @@ import { execFile } from "node:child_process";
 import type { TaskDetail } from "../shared/types.js";
 
 export const BEAUTIFY_TIMEOUT_MS = 60_000;
+export const DEFAULT_BEAUTIFY_MODEL = "anthropic/claude-haiku-5-5:low";
 export type BeautifyRunner = (prompt: string) => Promise<string>;
 
 export type BeautifyResult =
@@ -35,13 +36,14 @@ export function buildPrompt(d: TaskDetail): string {
 
 export const piRunner: BeautifyRunner = (prompt) =>
   new Promise((resolve, reject) => {
+    const model = process.env.MURAL_BEAUTIFY_MODEL?.trim() || DEFAULT_BEAUTIFY_MODEL;
     const child = execFile(
       "pi",
-      ["--print", "--no-session", "--no-tools", prompt],
+      ["-p", "--no-session", "--no-tools", "--no-extensions", "--model", model, prompt],
       { timeout: BEAUTIFY_TIMEOUT_MS, maxBuffer: 1024 * 1024, encoding: "utf8" },
       (err, stdout) => (err ? reject(err) : resolve(stdout)),
     );
-    // `pi --print` waits for stdin EOF; nobody will write to it.
+    // `pi -p` waits for stdin EOF; nobody will write to it.
     child.stdin?.end();
   });
 
