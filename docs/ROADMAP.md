@@ -103,10 +103,24 @@ Shipped from dogfooding v0.4.0 on the `mural-demo` playground and live crews.
 - **Tests**: happy-dom click-through tests for the side-panel history and the Goal peek; fixed a
   stream race (a write landing before the first stat-poll baseline was missed).
 
+## Next: adopt the upstream asks (expected soon)
+
+Each interim workaround in mural is shaped to be deleted, not extended, when its upstream API
+lands (see [upstream-asks.md](upstream-asks.md)):
+
+| Ask | When it lands, mural… |
+|-----|-----------------------|
+| #5 murmur pure status read | drops the `murmur status --json --cached` subprocess poll; reads status in-process on the read-only store (`src/server/adapters/murmur.ts`) |
+| #3 recorded orchestrator role / #6 actor-intent query | drops `readOrchestrators` and `ORCHESTRATION_INTENTS` inference; roles become recorded (solid badges); the Goal orchestrator pill uses the recorded role |
+| #4 `workstreamName` | drops the key-prefix parsing in `readOrchestrators` |
+| #2 ctl model switch | flips `MID_STREAM_SWITCH_SUPPORTED` and wires `ModelSelector` to the new `mu agent` verb |
+| #7 confirmed `murmur stop` | maps `stopped: true` to Done, `false` to an error; removes the blanket "unconfirmed" |
+| #1 idle panes | removes the `pane_gone` dead end for idle standalone panes; nothing to delete in mural |
+
 ## Upstream asks
 
 Work that belongs in `mu` / `murmur` (never papered over in mural) is tracked in
-[upstream-asks.md](upstream-asks.md): idle-pane reporting and a non-writing status read
-(murmur); ctl model switching, a recorded orchestrator role, `LogRow.workstreamName`, and an
-actor/intent ops query (mu).
+[upstream-asks.md](upstream-asks.md): idle-pane reporting, a non-writing status read and a
+confirmed `stop` (murmur); ctl model switching, a recorded orchestrator role,
+`LogRow.workstreamName`, and an actor/intent ops query (mu).
 
