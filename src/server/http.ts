@@ -9,6 +9,7 @@ import type { ActionTarget, InlineComment } from "../shared/types.js";
 import type { PromoteSpec } from "./actions.js";
 import { type BeautifyRunner, beautifyTask } from "./beautify.js";
 import { createFiles, type Files } from "./files.js";
+import { defaultGit, type Git, goalLanding, isRef, isSha, verifyAttest } from "./landing.js";
 import { createModels, type Models } from "./models.js";
 import type { Outcome, Projector } from "./projector.js";
 import { createSessionStreams, type SessionStreams } from "./session-stream.js";
@@ -38,6 +39,8 @@ export interface AppOptions {
   heartbeatMs?: number;
   /** Test seam; defaults to a hub over `projector`. */
   sessionStreams?: SessionStreams;
+  /** Test seam for read-only git. */
+  git?: Git;
   /** Test seam for file roots. */
   files?: Files;
   /** Test seam for `pi --list-models`. */
@@ -206,6 +209,75 @@ export function createApp(opts: AppOptions): Hono {
   app.get("/api/goals/:ws/:id", async (c) =>
     out(c, await projector.goal(c.req.param("ws"), c.req.param("id"))),
   );
+  const git = opts.git ?? defaultGit;
+  const NAME = /^[a-z0-9_][a-z0-9_-]*$/;
+  const absPath = (v: string | undefined) => (v && v.startsWith("/") ? v : undefined);
+  app.get("/api/goals/:ws/:id/landing", async (c) => {
+    const g = await projector.goal(c.req.param("ws"), c.req.param("id"));
+    if (!g.ok) return c.json({ error: g.message }, g.status);
+    const repo = c.req.query("repo");
+    const target = c.req.query("target");
+    if ((repo && !absPath(repo)) || (target && !isRef(target)))
+      return c.json({ error: "repo must be an absolute path and target a plain ref" }, 400);
+    return c.json(await goalLanding(git, projector, g.data, { repo, target }));
+  });
+  app.post("/api/actions/attest-landed", async (c) => {
+    const b = await body(c);
+    if (
+      !b ||
+      !isString(b.workstream) ||
+      !isString(b.task) ||
+      !NAME.test(b.workstream) ||
+      !NAME.test(b.task) ||
+      !isString(b.repo) ||
+      !isString(b.target) ||
+      !isString(b.landed_sha) ||
+      !isString(b.source_sha)
+    )
+      return bad(c, "need { workstream, task, repo, target, landed_sha, source_sha }");
+    const v = await verifyAttest(git, { repo: b.repo, ref: b.target, landed: b.landed_sha });
+    if (!v.ok) return c.json({ ok: false, code: "refused", message: v.message });
+    if (!isSha(b.source_sha)) return bad(c, "source_sha must be a hex sha");
+    return c.json(
+      await projector.landed(b.workstream, b.task, {
+        unit: `${b.workstream}/${b.task}`,
+        sourceSha: b.source_sha,
+        repo: b.repo,
+        ref: b.target,
+        landed: b.landed_sha,
+        verified: "attested",
+      }),
+    );
+  });
+  app.post("/api/actions/close", async (c) => {
+    const b = await body(c);
+    if (!b || !isString(b.workstream) || !isString(b.task) || !NAME.test(b.workstream))
+      return bad(c, "need { workstream, task, evidence?, as?, why?, repo?, target? }");
+    const strOpt = (v: unknown) => (isString(v) && v.trim() !== "" ? v : undefined);
+    const g = await projector.goal(b.workstream, b.task);
+    if (g.ok) {
+      const gl = await goalLanding(git, projector, g.data, {
+        repo: absPath(strOpt(b.repo)),
+        target: strOpt(b.target),
+      });
+      if (!gl.guard.ok)
+        return c.json({
+          ok: false,
+          code: "refused",
+          message: `client-side guard: ${gl.guard.reasons.join("; ")}`,
+          data: { reasons: gl.guard.reasons },
+        });
+    }
+    return c.json(
+      await projector.closeTask({
+        workstream: b.workstream,
+        task: b.task,
+        ...(isString(b.as) ? { as: b.as } : {}),
+        ...(isString(b.evidence) ? { evidence: b.evidence } : {}),
+        ...(isString(b.why) ? { why: b.why } : {}),
+      }),
+    );
+  });
   app.get("/api/tasks/:ws/:id", async (c) =>
     out(c, await projector.task(c.req.param("ws"), c.req.param("id"))),
   );

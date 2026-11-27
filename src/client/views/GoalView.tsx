@@ -12,6 +12,7 @@ import type {
 import { ArtifactPreview } from "../components/ArtifactPreview";
 import { FocusBar, type GoalPick } from "../components/FocusBar";
 import { GutterSvg } from "../components/GutterSvg";
+import { LandingPanel } from "../components/LandingPanel";
 import { FileLinksContext } from "../components/Markdown";
 import { ProvenanceBands } from "../components/ProvenanceBands";
 import { ResizablePanel } from "../components/ResizablePanel";
@@ -631,6 +632,13 @@ export function GoalBody({
               </button>
             ))}
           </div>
+          <LandingPanel
+            workstream={workstream}
+            id={id}
+            brushed={brushed}
+            keysEnabled={keysEnabled}
+            refreshKey={data.nodes.map((n) => `${n.key}:${n.status}`).join(",")}
+          />
           {liveOwnerList.length + orchestrators.length > 0 && (
             <section
               aria-label="Active agents"

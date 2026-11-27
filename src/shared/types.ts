@@ -24,6 +24,7 @@ export type ActionCode =
   | "unsupported"
   | "not_found"
   | "conflict"
+  | "refused"
   | "substrate"
   | "failed"
   | "timeout"

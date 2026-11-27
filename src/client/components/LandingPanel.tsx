@@ -1,0 +1,388 @@
+// Landing evidence per code unit (spec §6): ladder badges, `L` attest dialog, `C` close
+// with the guard. Solid only for rungs 1-2; everything unverified is dashed.
+import { useEffect, useState } from "react";
+import type { ActionResult } from "../../shared/types";
+import { describeResult, postAction } from "../lib/api";
+import { modalOpen } from "../lib/keys";
+import { isTypingTarget } from "../lib/nav";
+import { escapeLayerOpen, useEscapeCapture } from "../lib/useEscapeCapture";
+import { useJson } from "../lib/useJson";
+
+type Rung = "landed" | "attested" | "patch-matched" | "unverified";
+export interface UnitLanding {
+  key: string;
+  title: string;
+  rung: Rung;
+  solid: boolean;
+  label: string;
+  tip?: string;
+  tipSource?: string;
+  target?: { repo: string; ref: string };
+  landedSha?: string;
+}
+export interface GoalLandingData {
+  units: UnitLanding[];
+  detached: string[];
+  guard: { ok: true } | { ok: false; reasons: string[] };
+}
+
+interface Props {
+  workstream: string;
+  id: string;
+  /** Currently brushed task key; `L` attests this unit. */
+  brushed: string;
+  keysEnabled?: boolean | undefined;
+  /** Changes whenever the goal data does, so the evidence re-reads. */
+  refreshKey?: string | number;
+  post?: (path: string, body: unknown) => Promise<ActionResult>;
+}
+
+const input = "w-full rounded border border-zinc-700 bg-zinc-950 px-2 py-1 font-mono text-xs";
+
+function loadTarget(k: string): { repo: string; target: string } {
+  try {
+    const v = JSON.parse(localStorage.getItem(k) ?? "{}") as { repo?: string; target?: string };
+    return { repo: v.repo ?? "", target: v.target ?? "" };
+  } catch {
+    return { repo: "", target: "" };
+  }
+}
+
+export function LandingPanel({
+  workstream,
+  id,
+  brushed,
+  keysEnabled = true,
+  refreshKey,
+  post = postAction,
+}: Props) {
+  const storeKey = `landing:${workstream}/${id}`;
+  const [explicit, setExplicit] = useState(() => loadTarget(storeKey));
+  const [dialog, setDialog] = useState<"attest" | "close" | null>(null);
+  const [bump, setBump] = useState(0);
+  const q = new URLSearchParams();
+  if (explicit.repo.startsWith("/")) q.set("repo", explicit.repo);
+  if (explicit.target) q.set("target", explicit.target);
+  const loaded = useJson<GoalLandingData>(
+    `/api/goals/${encodeURIComponent(workstream)}/${encodeURIComponent(id)}/landing?${q}`,
+    `${refreshKey ?? ""}:${bump}`,
+  );
+  const data = loaded.state === "ok" ? loaded.data : null;
+  const unit = data?.units.find((u) => u.key === brushed);
+
+  useEffect(() => {
+    if (!keysEnabled) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (isTypingTarget(e.target) || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (modalOpen() || escapeLayerOpen()) return;
+      if (e.key === "L" && unit) setDialog("attest");
+      else if (e.key === "C") setDialog("close");
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [keysEnabled, unit]);
+
+  const remember = (v: { repo: string; target: string }) => {
+    setExplicit(v);
+    try {
+      localStorage.setItem(storeKey, JSON.stringify(v));
+    } catch {}
+  };
+  const refused = data && !data.guard.ok ? data.guard.reasons : [];
+
+  return (
+    <section
+      data-landing
+      aria-label="Landing evidence"
+      className="space-y-1 border-b border-zinc-800 px-3 py-1.5 text-xs"
+    >
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="font-medium text-zinc-300">Landing</span>
+        <input
+          aria-label="Landing repo"
+          placeholder="/abs/path/to/repo"
+          className={`${input} w-56`}
+          value={explicit.repo}
+          onChange={(e) => remember({ ...explicit, repo: e.target.value })}
+        />
+        <input
+          aria-label="Landing target ref"
+          placeholder="target ref (e.g. main)"
+          className={`${input} w-40`}
+          value={explicit.target}
+          onChange={(e) => remember({ ...explicit, target: e.target.value })}
+        />
+        <button
+          type="button"
+          data-action="attest"
+          disabled={!unit}
+          onClick={() => setDialog("attest")}
+          title="Attest a landed sha for the selected task (L)"
+          className="rounded border border-zinc-700 px-2 py-0.5 text-zinc-300 hover:bg-zinc-800 disabled:opacity-40"
+        >
+          Attest landed… (L)
+        </button>
+        <button
+          type="button"
+          data-action="close-goal"
+          aria-disabled={refused.length > 0}
+          onClick={() => setDialog("close")}
+          title="Close this Goal (C); refusal is a client-side guard (upstream #10)"
+          className={`rounded border px-2 py-0.5 hover:bg-zinc-800 ${
+            refused.length ? "border-red-900 text-red-300" : "border-zinc-700 text-zinc-300"
+          }`}
+        >
+          Close… (C)
+        </button>
+      </div>
+      {refused.length > 0 && (
+        <p data-close-refused role="alert" className="text-red-300">
+          Close refused (client-side guard): {refused.join("; ")}
+        </p>
+      )}
+      {data && data.units.length > 0 && (
+        <ul className="flex flex-wrap gap-1.5">
+          {data.units.map((u) => (
+            <li
+              key={u.key}
+              data-landing-unit={u.key}
+              data-rung={u.rung}
+              title={u.tip ? `tip ${u.tip.slice(0, 12)} (${u.tipSource})` : "no tip resolved"}
+              className={`rounded border px-1.5 py-0.5 font-mono text-[10px] ${
+                u.solid
+                  ? "border-emerald-700 text-emerald-300"
+                  : "border-dashed border-zinc-600 text-zinc-400"
+              }`}
+            >
+              {u.key} · {u.label}
+            </li>
+          ))}
+        </ul>
+      )}
+      {dialog === "attest" && unit && (
+        <AttestDialog
+          workstream={workstream}
+          unit={unit}
+          explicit={explicit}
+          post={post}
+          onClose={(changed) => {
+            setDialog(null);
+            if (changed) setBump((n) => n + 1);
+          }}
+        />
+      )}
+      {dialog === "close" && (
+        <CloseDialog
+          workstream={workstream}
+          id={id}
+          explicit={explicit}
+          reasons={refused}
+          post={post}
+          onClose={(changed) => {
+            setDialog(null);
+            if (changed) setBump((n) => n + 1);
+          }}
+        />
+      )}
+    </section>
+  );
+}
+
+function Shell({
+  kind,
+  heading,
+  children,
+}: {
+  kind: string;
+  heading: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/50">
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label={heading}
+        data-write-modal={kind}
+        className="w-[30rem] max-w-[95vw] space-y-2 rounded-lg border border-zinc-600 bg-zinc-900 p-4 text-zinc-200 shadow-2xl"
+      >
+        <h2 className="text-sm font-semibold">{heading}</h2>
+        {children}
+      </div>
+    </div>
+  );
+}
+
+function Result({ r }: { r: ActionResult | null }) {
+  if (!r) return null;
+  const d = describeResult(r);
+  return (
+    <p role={r.ok ? "status" : "alert"} className={r.ok ? "text-emerald-300" : "text-red-300"}>
+      {r.code === "refused" ? (r.message ?? "refused") : d.text}
+    </p>
+  );
+}
+
+function AttestDialog({
+  workstream,
+  unit,
+  explicit,
+  post,
+  onClose,
+}: {
+  workstream: string;
+  unit: UnitLanding;
+  explicit: { repo: string; target: string };
+  post: NonNullable<Props["post"]>;
+  onClose: (changed: boolean) => void;
+}) {
+  useEscapeCapture(true, () => onClose(false));
+  const [repo, setRepo] = useState(explicit.repo || unit.target?.repo || "");
+  const [target, setTarget] = useState(explicit.target || unit.target?.ref || "");
+  const [landed, setLanded] = useState("");
+  const [source, setSource] = useState(unit.tip ?? "");
+  const [r, setR] = useState<ActionResult | null>(null);
+  const [busy, setBusy] = useState(false);
+  const ready = repo.startsWith("/") && target.trim() && landed.trim() && source.trim();
+  const submit = async () => {
+    setBusy(true);
+    const res = await post("attest-landed", {
+      workstream,
+      task: unit.key.slice(unit.key.indexOf("/") + 1),
+      repo: repo.trim(),
+      target: target.trim(),
+      landed_sha: landed.trim(),
+      source_sha: source.trim(),
+    });
+    setBusy(false);
+    setR(res);
+  };
+  return (
+    <Shell kind="attest" heading={`Attest landed: ${unit.key}`}>
+      <p className="text-[11px] text-zinc-500">
+        mural verifies the sha with <code>git merge-base --is-ancestor</code> before recording.
+      </p>
+      <input
+        aria-label="Repo"
+        placeholder="/abs/path/to/repo"
+        className={input}
+        value={repo}
+        onChange={(e) => setRepo(e.target.value)}
+      />
+      <input
+        aria-label="Target ref"
+        placeholder="target ref"
+        className={input}
+        value={target}
+        onChange={(e) => setTarget(e.target.value)}
+      />
+      <input
+        aria-label="Landed sha"
+        placeholder="landed_sha"
+        className={input}
+        value={landed}
+        onChange={(e) => setLanded(e.target.value)}
+      />
+      <input
+        aria-label="Source sha"
+        placeholder="source tip sha"
+        className={input}
+        value={source}
+        onChange={(e) => setSource(e.target.value)}
+      />
+      <Result r={r} />
+      <div className="flex justify-end gap-2">
+        <button
+          type="button"
+          onClick={() => onClose(r?.ok === true)}
+          className="rounded border border-zinc-700 px-2 py-0.5"
+        >
+          {r?.ok ? "Done" : "Cancel"}
+        </button>
+        {!r?.ok && (
+          <button
+            type="button"
+            data-submit
+            disabled={!ready || busy}
+            onClick={submit}
+            className="rounded border border-emerald-700 px-2 py-0.5 text-emerald-300 disabled:opacity-40"
+          >
+            Verify & record
+          </button>
+        )}
+      </div>
+    </Shell>
+  );
+}
+
+function CloseDialog({
+  workstream,
+  id,
+  explicit,
+  reasons,
+  post,
+  onClose,
+}: {
+  workstream: string;
+  id: string;
+  explicit: { repo: string; target: string };
+  reasons: string[];
+  post: NonNullable<Props["post"]>;
+  onClose: (changed: boolean) => void;
+}) {
+  useEscapeCapture(true, () => onClose(false));
+  const [evidence, setEvidence] = useState("");
+  const [r, setR] = useState<ActionResult | null>(null);
+  const [busy, setBusy] = useState(false);
+  const blocked = reasons.length > 0;
+  const submit = async () => {
+    setBusy(true);
+    const res = await post("close", {
+      workstream,
+      task: id,
+      evidence: evidence.trim(),
+      ...(explicit.repo.startsWith("/") ? { repo: explicit.repo } : {}),
+      ...(explicit.target ? { target: explicit.target } : {}),
+    });
+    setBusy(false);
+    setR(res);
+  };
+  return (
+    <Shell kind="close" heading={`Close ${workstream}/${id}`}>
+      {blocked ? (
+        <p data-close-refused role="alert" className="text-red-300">
+          Refused (client-side guard): {reasons.join("; ")}
+        </p>
+      ) : (
+        <input
+          aria-label="Evidence"
+          placeholder="what you observed, e.g. npm run check exit 0"
+          className={input}
+          value={evidence}
+          onChange={(e) => setEvidence(e.target.value)}
+        />
+      )}
+      <Result r={r} />
+      <div className="flex justify-end gap-2">
+        <button
+          type="button"
+          onClick={() => onClose(r?.ok === true)}
+          className="rounded border border-zinc-700 px-2 py-0.5"
+        >
+          {r?.ok ? "Done" : "Cancel"}
+        </button>
+        {!blocked && !r?.ok && (
+          <button
+            type="button"
+            data-submit
+            disabled={!evidence.trim() || busy}
+            onClick={submit}
+            className="rounded border border-emerald-700 px-2 py-0.5 text-emerald-300 disabled:opacity-40"
+          >
+            Close goal
+          </button>
+        )}
+      </div>
+    </Shell>
+  );
+}

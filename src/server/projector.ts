@@ -26,7 +26,7 @@ import type {
   TaskDetail,
   WorkGraph,
 } from "../shared/types.js";
-import type { AcceptSpec, CliActions, PromoteSpec, SplitSpec } from "./actions.js";
+import type { AcceptSpec, CliActions, CloseSpec, PromoteSpec, SplitSpec } from "./actions.js";
 import type { MuAdapter, MuOverview } from "./adapters/mu.js";
 import type { MurmurAdapter } from "./adapters/murmur.js";
 import {
@@ -48,6 +48,7 @@ import {
 } from "./adapters/session/resolve.js";
 import { denied, isTooBroadRoot } from "./files.js";
 import { buildGoal, type GoalCandidate, rankGoals } from "./goals.js";
+import type { Landed } from "./landing.js";
 import { classifyRole } from "./roles.js";
 
 // ---- Public types --------------------------------------------------------
@@ -139,6 +140,8 @@ export interface Projector {
   jump(jumpTarget: string, client?: string): Promise<ActionResult>;
   feedback(target: ActionTarget, comments: InlineComment[], note?: string): Promise<ActionResult>;
   taskNote(ws: string, id: string, text: string, review?: boolean): Promise<ActionResult>;
+  closeTask(spec: CloseSpec): Promise<ActionResult>;
+  landed(ws: string, id: string, landed: Landed): Promise<ActionResult>;
   model(target: ActionTarget, model: string, effort?: string): Promise<ActionResult>;
   promote(spec: PromoteSpec): Promise<ActionResult>;
   split(spec: SplitSpec): Promise<ActionResult>;
@@ -1300,6 +1303,9 @@ export function createProjector(o: ProjectorOptions): Projector {
       serial(targetKey(t), () => o.actions.feedback(t, comments, { note })),
     taskNote: (ws, id, text, review) =>
       serial(`task:${ws}/${id}`, () => o.actions.taskNote(ws, id, text, { review })),
+    closeTask: (spec) =>
+      serial(`task:${spec.workstream}/${spec.task}`, () => o.actions.close(spec)),
+    landed: (ws, id, l) => serial(`task:${ws}/${id}`, () => o.actions.landed(ws, id, l)),
     model: (t, model, effort) => serial(targetKey(t), () => o.actions.model(t, model, effort)),
     promote: (spec) =>
       serial(`task:${spec.workstream}/${spec.goal}`, () => o.actions.promote(spec)),

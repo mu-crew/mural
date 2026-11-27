@@ -3,6 +3,7 @@ import type { CliActions } from "../src/server/actions.js";
 import type { MuAdapter, MuOverview } from "../src/server/adapters/mu.js";
 import type { MurmurAdapter } from "../src/server/adapters/murmur.js";
 import type { SessionTreeReader } from "../src/server/adapters/session/index.js";
+import { formatLanded } from "../src/server/landing.js";
 import type { ActionResult, Provenance, WorkGraph } from "../src/shared/types.js";
 
 export const OK = { status: "ok" } as const;
@@ -166,6 +167,14 @@ export function fakes(init: { ov?: MuOverview | null; panes?: PaneView[] } = {})
     },
     taskNote: async (ws, id, text, o) => {
       calls.push(`taskNote:${ws}/${id}:${o?.review ? "review:" : ""}${text}`);
+      return res("ok");
+    },
+    close: async (p) => {
+      calls.push(`close:${JSON.stringify(p)}`);
+      return res("ok");
+    },
+    landed: async (ws, id, l) => {
+      calls.push(`landed:${ws}/${id}:${formatLanded(l)}`);
       return res("ok");
     },
     model: async (_t, model, effort) => {

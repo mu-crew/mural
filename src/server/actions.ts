@@ -4,6 +4,7 @@ import { execFile as nodeExecFile } from "node:child_process";
 import { renderFeedback } from "../shared/feedback.js";
 import type { ActionCode, ActionResult, ActionTarget, InlineComment } from "../shared/types.js";
 import { MURAL_AUTHOR } from "./identity.js";
+import { formatLanded, type Landed } from "./landing.js";
 
 export interface ExecOptions {
   timeout: number;
@@ -247,6 +248,15 @@ export interface AcceptSpec {
   decision: string;
 }
 
+export interface CloseSpec {
+  workstream: string;
+  task: string;
+  /** Closing substate; default done (needs `evidence`), every other needs `why`. */
+  as?: string;
+  evidence?: string;
+  why?: string;
+}
+
 export interface CliActionsOptions {
   exec?: Exec;
   env?: NodeJS.ProcessEnv;
@@ -270,6 +280,10 @@ export interface CliActions {
     text: string,
     opts?: { review?: boolean },
   ): Promise<ActionResult>;
+  /** `mu task close` with `--evidence=` / `--why=` argv values (never a bare `-`). */
+  close(spec: CloseSpec): Promise<ActionResult>;
+  /** Write a LANDED [v1] note (spec §4) as mural. */
+  landed(workstream: string, task: string, landed: Landed): Promise<ActionResult>;
   /** Switch a running mu pi agent's model (and thinking effort): `mu agent model` over ctl. */
   model(target: ActionTarget, model: string, effort?: string): Promise<ActionResult>;
   promote(spec: PromoteSpec): Promise<ActionResult>;
@@ -347,6 +361,25 @@ export function createCliActions(options: CliActionsOptions = {}): CliActions {
   return {
     send,
     taskNote,
+    async close(p) {
+      const bad = badName("workstream", p.workstream) ?? badName("task", p.task);
+      if (bad) return bad;
+      const as = p.as ?? "done";
+      if (!/^[a-z]+$/.test(as)) return fail("usage", "invalid closing substate");
+      const args = ["task", "close", p.task, "-w", p.workstream];
+      if (as === "done") {
+        if (blank(p.evidence) || /[\r\n]/.test(p.evidence ?? ""))
+          return fail("usage", "closing as done needs one-line evidence");
+        args.push(`--evidence=${(p.evidence as string).trim()}`);
+      } else {
+        if (blank(p.why) || /[\r\n]/.test(p.why ?? ""))
+          return fail("usage", `closing as ${as} needs a one-line reason`);
+        args.push("--as", as, `--why=${(p.why as string).trim()}`);
+      }
+      args.push("--json");
+      return mapMu(await run(mu, args, T_WRITE), "write");
+    },
+    landed: (ws, task, l) => taskNote(ws, task, formatLanded(l)),
     async model(target, model, effort) {
       if (target.kind !== "mu") return fail("unsupported", "model switch needs a mu agent");
       const bad = badMu(target);
