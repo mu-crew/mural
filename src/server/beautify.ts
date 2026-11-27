@@ -22,14 +22,18 @@ export const cacheKey = (d: Pick<TaskDetail, "key" | "notes">): string =>
   `${d.key}:${d.notes.reduce((n, x) => Math.max(n, x.seq), 0)}`;
 
 export function buildPrompt(d: TaskDetail): string {
-  const notes = d.notes.map((n) => `--- note #${n.seq} (${n.kind}, ${n.author}) ---\n${n.text}`);
+  const mainNotes = d.notes.filter((n) => n.kind !== "review");
+  const chosen = mainNotes.length > 0 ? mainNotes : d.notes;
+  const notes = chosen.map((n) => `--- note #${n.seq} (${n.kind}, ${n.author}) ---\n${n.text}`);
   return [
-    "You are a read-only formatter. Do NOT run tools, read files, or modify anything.",
-    "Rewrite the task and ALL of its notes/comments below as clean, concise Markdown:",
-    "a one-line summary, then headings and bullet lists for goal, files, steps, verification,",
-    "outcome, and a chronological Notes & Review Comments section preserving every note/comment.",
-    "Put file paths in backticks. Never invent or omit facts; preserve every path, command,",
-    "comment, and number. Output Markdown only.",
+    "You are a strict, read-only Markdown formatter. Do NOT run tools, read files, or modify anything.",
+    "Reformat the task notes below purely for visual readability in Markdown (headings, bullet lists,",
+    "backticks around file paths/commands/identifiers, clean line breaks).",
+    "Rules:",
+    "- Do NOT add, infer, derive, summarize, or editorialize any information.",
+    "- Do NOT inline or merge review comments into the main note.",
+    "- Preserve every fact, path, command, identifier, and number verbatim.",
+    "- Output Markdown only (no preamble or explanation).",
     "",
     `Task: ${d.key} — ${d.title} [${d.status}/${d.substate}]`,
     ...notes,
