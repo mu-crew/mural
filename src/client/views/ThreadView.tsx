@@ -175,15 +175,28 @@ function TurnHtml({ node, startComment }: { node: TurnNode; startComment: StartC
 }
 
 /** One tool-call diff; comment anchors always use the in-situ `{turnId, toolCallIndex}`. */
+function changedDiffLines(hunks: string): number {
+  let n = 0;
+  for (const l of hunks.split("\n")) {
+    if ((l.startsWith("+") && !l.startsWith("+++")) || (l.startsWith("-") && !l.startsWith("---")))
+      n++;
+  }
+  return n;
+}
+
 function ToolDiff({
   turnId,
   toolCallIndex,
   diff,
+  defaultCollapsed = false,
+  badge,
   startComment,
 }: {
   turnId: string;
   toolCallIndex: number;
   diff: ToolCallDiff;
+  defaultCollapsed?: boolean;
+  badge?: string | undefined;
   startComment: StartComment;
 }) {
   return (
@@ -191,6 +204,8 @@ function ToolDiff({
       path={diff.path}
       hunks={diff.hunks}
       language={diff.language}
+      defaultCollapsed={defaultCollapsed}
+      badge={badge}
       onComment={(r) =>
         startComment({
           anchor: {
@@ -867,7 +882,7 @@ function ThreadBody({
     />
   );
 
-  const renderRun = (run: WorkRun) => {
+  const renderRun = (run: WorkRun, isLatest: boolean) => {
     const expanded = isExpanded(run);
     const tail = run.live && toggled[run.id] === undefined && allRuns === null && !searching;
     const shown = tail ? run.turns.slice(-LIVE_TAIL_TURNS) : run.turns;
@@ -876,6 +891,15 @@ function ThreadBody({
       !expanded && pending && "turnId" in pending.anchor && runTurnIds.has(pending.anchor.turnId)
         ? pending
         : null;
+    // Deduplicate same-file edits inside one WorkRun: hoist only the latest diff per file.
+    const rawHoisted = hoistedDiffs(run);
+    const countsByPath = new Map<string, number>();
+    const latestByPath = new Map<string, (typeof rawHoisted)[number]>();
+    for (const h of rawHoisted) {
+      countsByPath.set(h.diff.path, (countsByPath.get(h.diff.path) ?? 0) + 1);
+      latestByPath.set(h.diff.path, h);
+    }
+    const dedupedHoisted = [...latestByPath.values()];
     const prominent = (
       <>
         {run.turns.map((t) => (
@@ -884,15 +908,21 @@ function ThreadBody({
             <TurnHtml node={t} startComment={setPending} />
           </div>
         ))}
-        {hoistedDiffs(run).map((h) => (
-          <ToolDiff
-            key={`${h.turnId}-${h.diff.path}`}
-            turnId={h.turnId}
-            toolCallIndex={h.toolCallIndex}
-            diff={h.diff}
-            startComment={setPending}
-          />
-        ))}
+        {dedupedHoisted.map((h) => {
+          const count = countsByPath.get(h.diff.path) ?? 1;
+          const lines = changedDiffLines(h.diff.hunks);
+          return (
+            <ToolDiff
+              key={`${h.turnId}-${h.diff.path}`}
+              turnId={h.turnId}
+              toolCallIndex={h.toolCallIndex}
+              diff={h.diff}
+              defaultCollapsed={!isLatest || lines > 15}
+              badge={count > 1 ? `${count - 1} earlier edit${count === 2 ? "" : "s"}` : undefined}
+              startComment={setPending}
+            />
+          );
+        })}
         {runPending && (
           <CommentBox
             label={runPending.label}
@@ -930,8 +960,8 @@ function ThreadBody({
     );
   };
 
-  const renderItem = (it: ThreadItem) => {
-    if (it.kind === "work_run") return renderRun(it);
+  const renderItem = (it: ThreadItem, isLatest: boolean) => {
+    if (it.kind === "work_run") return renderRun(it, isLatest);
     if (it.prominence === "meta" && !it.turn.text.trim() && it.turn.toolCalls.length === 0)
       return null;
     return turnCard(it.turn, it.anchor, it.prominence);
@@ -1105,9 +1135,9 @@ function ThreadBody({
                           {retractedCount === 1 ? "" : "s"}
                         </button>
                       )}
-                      {rendered.map((it) => (
+                      {rendered.map((it, idx) => (
                         <div key={it.id} data-item-id={it.id}>
-                          {renderItem(it)}
+                          {renderItem(it, idx === rendered.length - 1)}
                         </div>
                       ))}
                       {visible.length === 0 && (

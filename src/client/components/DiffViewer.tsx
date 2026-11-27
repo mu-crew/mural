@@ -30,6 +30,10 @@ interface Props {
   initialMode?: "unified" | "split";
   /** Start with every context fold expanded. */
   expanded?: boolean;
+  /** Start collapsed to a compact 1-line header bar (clickable to expand inline or ⤢ Split). */
+  defaultCollapsed?: boolean;
+  /** Optional subtitle badge (e.g. "3 earlier edits" when deduped in a WorkRun). */
+  badge?: string | undefined;
   onComment?: (req: DiffCommentRequest) => void;
 }
 
@@ -63,10 +67,13 @@ export function DiffViewer({
   language,
   initialMode = "unified",
   expanded = false,
+  defaultCollapsed = false,
+  badge,
   onComment,
 }: Props) {
   const [mode, setMode] = useState(initialMode);
   const [open, setOpen] = useState<Set<number>>(new Set());
+  const [collapsed, setCollapsed] = useState(defaultCollapsed);
   const [wide, setWide] = useState(false);
   useEscapeCapture(wide, () => setWide(false));
   const rows = useMemo(() => parseUnified(hunks), [hunks]);
@@ -200,45 +207,68 @@ export function DiffViewer({
       }`}
     >
       <div className="flex shrink-0 items-center gap-2 border-b border-zinc-700 bg-zinc-800 px-2 py-1">
-        <span className="min-w-0 truncate font-mono text-zinc-200" title={path}>
-          {path}
-        </span>
+        <button
+          type="button"
+          data-action="diff-toggle"
+          aria-expanded={wide || !collapsed}
+          onClick={() => setCollapsed((c) => !c)}
+          className="flex min-w-0 items-center gap-1.5 text-left hover:text-white"
+          title={collapsed ? "Expand diff inline" : "Collapse diff"}
+        >
+          <span aria-hidden className="shrink-0 text-zinc-400">
+            {wide || !collapsed ? "▾" : "▸"}
+          </span>
+          <span className="min-w-0 truncate font-mono text-zinc-200" title={path}>
+            {path}
+          </span>
+        </button>
         <span className="shrink-0 text-green-400">+{stats.add}</span>
         <span className="shrink-0 text-red-400">-{stats.del}</span>
         {lang && <span className="shrink-0 text-zinc-500">{lang}</span>}
+        {badge && (
+          <span className="shrink-0 rounded bg-zinc-700/70 px-1.5 py-0.5 text-[10px] text-zinc-300">
+            {badge}
+          </span>
+        )}
         <span className="ml-auto flex shrink-0 items-center gap-1">
           <CopyButton text={hunks} label="Copy diff" />
-          {(["unified", "split"] as const).map((m) => (
-            <button
-              type="button"
-              key={m}
-              aria-pressed={mode === m}
-              onClick={() => setMode(m)}
-              className={`rounded px-1.5 py-0.5 ${mode === m ? "bg-zinc-600 text-white" : "text-zinc-400"}`}
-            >
-              {m}
-            </button>
-          ))}
+          {(wide || !collapsed) &&
+            (["unified", "split"] as const).map((m) => (
+              <button
+                type="button"
+                key={m}
+                aria-pressed={mode === m}
+                onClick={() => setMode(m)}
+                className={`rounded px-1.5 py-0.5 ${mode === m ? "bg-zinc-600 text-white" : "text-zinc-400"}`}
+              >
+                {m}
+              </button>
+            ))}
           <button
             type="button"
             data-action="diff-expand"
             aria-pressed={wide}
-            title={wide ? "Restore inline (Esc)" : "Expand wide for side-by-side review"}
+            title={wide ? "Restore inline (Esc)" : "Open side-by-side Split modal"}
             onClick={() => {
-              if (!wide) setMode("split");
+              if (!wide) {
+                setMode("split");
+                setCollapsed(false);
+              }
               setWide((w) => !w);
             }}
             className="rounded border border-zinc-600 px-1.5 py-0.5 text-zinc-200 hover:bg-zinc-700"
           >
-            {wide ? "⤡ Close" : "⤢ Expand"}
+            {wide ? "⤡ Close" : "⤢ Split"}
           </button>
         </span>
       </div>
-      <div
-        className={`overflow-auto bg-zinc-900 font-mono leading-5 ${wide ? "min-h-0 flex-1" : ""}`}
-      >
-        {out}
-      </div>
+      {(wide || !collapsed) && (
+        <div
+          className={`overflow-auto bg-zinc-900 font-mono leading-5 ${wide ? "min-h-0 flex-1" : ""}`}
+        >
+          {out}
+        </div>
+      )}
     </div>
   );
 
