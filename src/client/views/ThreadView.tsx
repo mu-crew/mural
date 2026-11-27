@@ -11,6 +11,7 @@ import {
 } from "react";
 import type {
   ActionTarget,
+  AgentRoleInfo,
   AgentTelemetry,
   CommentAnchor,
   ConversationTree,
@@ -47,6 +48,7 @@ import {
   ThreadActionsMenu,
   ThreadDrawer,
 } from "../components/ThreadDrawer";
+import { RoleBadge } from "../components/Vocab";
 import { RunningToolPill, WorkRunCard } from "../components/WorkRunCard";
 import { useWorktreeSummary, WorktreeDiffPanel } from "../components/WorktreeDiffPanel";
 import { useLiveSession } from "../hooks/useLiveSession";
@@ -123,6 +125,8 @@ export interface ThreadViewProps {
   telemetry?: AgentTelemetry | undefined;
   /** Live agent state (`busy` / `working` / `running` / `starting`) for the thinking spinner. */
   agentState?: string | undefined;
+  /** Role of the agent behind this thread (orchestrator / worker / delegate). */
+  agentRole?: AgentRoleInfo | undefined;
 }
 
 type StartComment = (p: PendingComment) => void;
@@ -582,6 +586,7 @@ function ThreadBody({
   onOpenPreview,
   telemetry,
   agentState,
+  agentRole,
 }: ThreadViewProps & {
   tree: ConversationTree;
   runningTool?: RunningTool | undefined;
@@ -1141,6 +1146,7 @@ function ThreadBody({
             onOpenTask={onOpenTask}
             onOpenGraph={onOpenGraph}
           >
+            <RoleBadge role={agentRole} />
             {onBack && (
               <button
                 type="button"

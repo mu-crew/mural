@@ -809,6 +809,7 @@ export function App() {
               blocked={detail.blocked ?? false}
               telemetry={findAgent(detail.sessionKey)?.telemetry}
               agentState={findAgent(detail.sessionKey)?.state}
+              agentRole={findAgent(detail.sessionKey)?.role}
               crumbs={
                 detail.workstream && detail.current
                   ? {

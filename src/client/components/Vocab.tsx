@@ -1,4 +1,4 @@
-import type { ActorBadgeInfo, ActorKind } from "../../shared/types";
+import type { ActorBadgeInfo, ActorKind, AgentRole, AgentRoleInfo } from "../../shared/types";
 
 /** Canonical visual vocabulary (graph-spec Q5). Shape = type, colour = state, dashed = inferred only. */
 
@@ -302,7 +302,7 @@ export function GlyphLegend({
   return (
     <div
       data-glyph-legend
-      className="mb-2 grid gap-x-6 gap-y-2 rounded border border-zinc-700 bg-zinc-900/80 p-2 text-[11px] text-zinc-300 sm:grid-cols-2 lg:grid-cols-4"
+      className="mb-2 grid gap-x-6 gap-y-2 rounded border border-zinc-700 bg-zinc-900/80 p-2 text-[11px] text-zinc-300 sm:grid-cols-2 lg:grid-cols-5"
     >
       <section>
         <h4 className="mb-1 font-medium text-zinc-400">Shape = type</h4>
@@ -365,6 +365,103 @@ export function GlyphLegend({
           </li>
         </ul>
       </section>
+      <section>
+        <h4 className="mb-1 font-medium text-zinc-400">Agent role</h4>
+        <ul className="space-y-0.5">
+          {(Object.keys(ROLE_STYLE) as AgentRole[]).map((r) => (
+            <li key={r} className="flex items-center gap-2">
+              <span
+                className={`inline-flex w-24 shrink-0 items-center justify-center gap-1 rounded-full border px-1 text-[10px] font-semibold uppercase ${ROLE_STYLE[r].badge}`}
+              >
+                {ROLE_STYLE[r].glyph} {ROLE_STYLE[r].label}
+              </span>
+            </li>
+          ))}
+          <li className="text-zinc-500">dashed badge = role inferred from mu ops</li>
+        </ul>
+      </section>
     </div>
+  );
+}
+
+/**
+ * One colour scheme per agent role, used by every agent box (Agents list, Next, Goal strip,
+ * thread header). Hues avoid the state palette (sky / amber / emerald / red = state).
+ */
+export const ROLE_STYLE: Record<
+  AgentRole,
+  { label: string; glyph: string; card: string; badge: string; pill: string }
+> = {
+  orchestrator: {
+    label: "orchestrator",
+    glyph: "★",
+    card: "border-violet-500/60 bg-violet-950/40",
+    badge: "border-violet-400 bg-violet-500 text-white",
+    pill: "border-2 border-violet-400 bg-violet-600/40 text-white shadow-[0_0_12px_rgba(139,92,246,0.45)]",
+  },
+  delegate: {
+    label: "delegate",
+    glyph: "◇",
+    card: "border-fuchsia-700/50 bg-fuchsia-950/25",
+    badge: "border-fuchsia-500/70 bg-fuchsia-900/60 text-fuchsia-100",
+    pill: "border border-fuchsia-500/60 bg-fuchsia-950/50 text-fuchsia-100",
+  },
+  worker: {
+    label: "worker",
+    glyph: "▪",
+    card: "border-slate-700/70 bg-slate-900/50",
+    badge: "border-slate-500/70 bg-slate-700/60 text-slate-100",
+    pill: "border border-slate-500/60 bg-slate-800/60 text-slate-100",
+  },
+  standalone: {
+    label: "standalone",
+    glyph: "○",
+    card: "border-zinc-800 bg-[#14161b]",
+    badge: "border-zinc-600 bg-zinc-800 text-zinc-300",
+    pill: "border border-zinc-600 bg-zinc-900 text-zinc-200",
+  },
+};
+
+export const roleOf = (r: AgentRoleInfo | undefined): AgentRole => r?.role ?? "standalone";
+
+/** Sort rank: orchestrators first, workers last. */
+export const ROLE_RANK: Record<AgentRole, number> = {
+  orchestrator: 0,
+  standalone: 1,
+  delegate: 2,
+  worker: 3,
+};
+
+const ROLE_SOURCE: Record<AgentRoleInfo["source"], string> = {
+  "mu:agents": "recorded by mu (agent registry)",
+  "murmur:@mu_role": "recorded by mu at spawn (@mu_role)",
+  "mu:ops": "inferred from mu ops this session issued",
+  "delegate-sessions": "recorded: mu delegate session",
+  none: "no role recorded",
+};
+
+/** Role badge. Inferred roles get a dashed border (dashed = inferred, never recorded). */
+export function RoleBadge({
+  role,
+  hideStandalone = true,
+}: {
+  role: AgentRoleInfo | undefined;
+  hideStandalone?: boolean;
+}) {
+  const r = roleOf(role);
+  if (r === "standalone" && hideStandalone) return null;
+  const st = ROLE_STYLE[r];
+  const why = role ? ROLE_SOURCE[role.source] : ROLE_SOURCE.none;
+  const ws = role?.orchestrates?.length ? ` · ${role.orchestrates.join(", ")}` : "";
+  return (
+    <span
+      data-role={r}
+      data-role-inferred={role?.inferred ? "true" : undefined}
+      title={`${st.label}: ${why}${ws}`}
+      className={`inline-flex shrink-0 items-center gap-1 rounded-full border px-1.5 py-px text-[10px] font-semibold uppercase tracking-wide ${st.badge} ${role?.inferred ? "border-dashed" : ""}`}
+    >
+      <span aria-hidden="true">{st.glyph}</span>
+      {st.label}
+    </span>
   );
 }

@@ -1,7 +1,15 @@
 import { useEffect, useRef, useState } from "react";
 import type { ActionResult, NextItem, NextKind } from "../../shared/types";
 import { KindBadge, PlacementBadge, SourceBadge } from "../components/Badges";
-import { HarnessAvatar, harnessOfKey, TaskMark, ThreadMark } from "../components/Vocab";
+import {
+  HarnessAvatar,
+  harnessOfKey,
+  ROLE_STYLE,
+  RoleBadge,
+  roleOf,
+  TaskMark,
+  ThreadMark,
+} from "../components/Vocab";
 import { describeResult, type Tone } from "../lib/api";
 import { fuzzyFilter } from "../lib/fuzzy";
 import { isTypingTarget, navIndex } from "../lib/nav";
@@ -188,11 +196,14 @@ export function NextView({
               data-testid="next-item"
               aria-current={i === sel}
               data-shape={nextShape(item)}
-              className={`border bg-[#14161b] p-3 ${
+              data-role={item.role ? roleOf(item.role) : undefined}
+              className={`border p-3 ${
+                item.role ? ROLE_STYLE[roleOf(item.role)].card : "border-zinc-800 bg-[#14161b]"
+              } ${
                 nextShape(item) === "task"
                   ? "rounded-none border-l-4 border-l-zinc-400"
                   : "rounded-2xl rounded-bl-sm"
-              } ${i === sel ? "border-blue-400" : "border-zinc-800"}`}
+              } ${i === sel ? "ring-2 ring-blue-400" : ""}`}
             >
               <div className="flex flex-wrap items-center gap-2">
                 {nextShape(item) === "task" ? (
@@ -214,6 +225,7 @@ export function NextView({
                     <TaskMark /> {item.taskKey}
                   </span>
                 )}
+                <RoleBadge role={item.role} />
                 <KindBadge kind={item.kind} />
                 <SourceBadge source={item.source} />
                 <PlacementBadge placement={item.placement} />

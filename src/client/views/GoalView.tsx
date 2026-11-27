@@ -21,6 +21,9 @@ import {
   GLYPH,
   harnessMark,
   ReturnPortMark,
+  ROLE_STYLE,
+  RoleBadge,
+  roleOf,
   stateTone,
   TaskMark,
   WaveMark,
@@ -427,6 +430,15 @@ export function GoalBody({
     liveOwnerList.map((o) => o.liveAgent?.sessionKey ?? o.info.sessionKey).filter(Boolean),
   );
   const orchestrators = orchestratorsOf(data, agents, workerKeys);
+  for (const a of agents) {
+    if (
+      roleOf(a.role) === "orchestrator" &&
+      a.role?.orchestrates?.includes(workstream) &&
+      !workerKeys.has(a.sessionKey) &&
+      !orchestrators.some((o) => o.agent.id === a.id)
+    )
+      orchestrators.push({ agent: a, ops: 0, verbs: [] });
+  }
   const orchestratorKeys = new Set(orchestrators.map((o) => o.agent.sessionKey));
   const context = agents.filter(
     (a) =>
@@ -540,9 +552,13 @@ export function GoalBody({
                   key={`orch:${agent.sessionKey ?? agent.id}`}
                   type="button"
                   data-orchestrator={agent.sessionKey ?? agent.id}
-                  title={`orchestrator — ${ops} mu op${ops === 1 ? "" : "s"} on this goal (${verbs.join(", ")}) · mu:ops · durable`}
+                  title={
+                    ops > 0
+                      ? `orchestrator — ${ops} mu op${ops === 1 ? "" : "s"} on this goal (${verbs.join(", ")}) · mu:ops · durable`
+                      : `orchestrator of ${workstream} (${agent.role?.inferred ? "inferred from mu ops" : "recorded"})`
+                  }
                   onClick={() => openPeek({ sessionKey: agent.sessionKey ?? agent.id })}
-                  className="inline-flex items-center gap-2 rounded-full border-2 border-violet-400 bg-violet-600/40 py-1 pl-1 pr-3 text-xs font-semibold text-white shadow-[0_0_12px_rgba(139,92,246,0.45)] ring-1 ring-violet-300/40 hover:bg-violet-600/60"
+                  className={`inline-flex items-center gap-2 rounded-full py-1 pl-1 pr-3 text-xs font-semibold hover:brightness-125 ${ROLE_STYLE.orchestrator.pill}`}
                 >
                   <span className="rounded-full bg-violet-500 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-white">
                     ★ orchestrator
@@ -576,7 +592,8 @@ export function GoalBody({
                     if (info.sessionKey) openPeek({ sessionKey: info.sessionKey });
                     else openRow(taskKey);
                   }}
-                  className="inline-flex items-center gap-1.5 rounded-full border border-sky-500/60 bg-sky-950/60 px-2.5 py-1 text-xs font-medium text-sky-100 hover:bg-sky-900/70"
+                  data-role="worker"
+                  className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium hover:brightness-125 ${ROLE_STYLE.worker.pill}`}
                 >
                   <span
                     aria-hidden="true"
@@ -883,7 +900,8 @@ export function GoalBody({
                     className="hover:underline"
                   >
                     {GLYPH.thread} {harnessMark(a.harness)} {a.name} · {a.state}
-                  </button>
+                  </button>{" "}
+                  <RoleBadge role={a.role} />
                 </li>
               ))}
               {context.length === 0 && <li className="text-xs text-zinc-600">none</li>}
@@ -945,6 +963,7 @@ export function GoalBody({
                 {...(steerFor?.(peek.sessionKey) ?? {})}
                 telemetry={agents.find((a) => a.sessionKey === peek.sessionKey)?.telemetry}
                 agentState={agents.find((a) => a.sessionKey === peek.sessionKey)?.state}
+                agentRole={agents.find((a) => a.sessionKey === peek.sessionKey)?.role}
                 {...(peek.turn ? { turn: peek.turn } : {})}
                 onTurnChange={(t) => setPeek((p) => (p ? { ...p, turn: t } : p))}
                 onOpenPreview={(t) => openPeek({ ...peek, preview: t })}

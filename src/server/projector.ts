@@ -48,6 +48,7 @@ import {
 } from "./adapters/session/resolve.js";
 import { denied, isTooBroadRoot } from "./files.js";
 import { buildGoal, type GoalCandidate, rankGoals } from "./goals.js";
+import { classifyRole } from "./roles.js";
 
 // ---- Public types --------------------------------------------------------
 
@@ -465,6 +466,7 @@ export function createProjector(o: ProjectorOptions): Projector {
 
   async function compute(): Promise<Computed> {
     const muRes = await o.mu.readOverview();
+    const orchestrators = (await o.mu.readOrchestrators?.())?.data ?? {};
     const mm = await o.murmur.readStatus();
     const ov = muRes.data;
     const panes = mm.status?.panes ?? [];
@@ -477,6 +479,7 @@ export function createProjector(o: ProjectorOptions): Projector {
     const usedPanes = new Set<PaneView>();
     const agents: AgentSummary[] = [];
     const agentById = new Map<string, AgentSummary>();
+    const paneOfAgent = new Map<string, PaneView>();
     const next = new Map<string, NextItem>();
     const addNext = (n: NextItem) => {
       const prev = next.get(n.id);
@@ -583,6 +586,7 @@ export function createProjector(o: ProjectorOptions): Projector {
       };
       agents.push(merged);
       agentById.set(a.id, merged);
+      if (pane) paneOfAgent.set(a.id, pane);
       bind(a.id, pane, mp, a.harness, a.taskKey ?? null, "worker", a.state !== "dead");
       const sk = sessionOfAgent.get(a.id);
       if (sk) merged.sessionKey = sk;
@@ -611,9 +615,21 @@ export function createProjector(o: ProjectorOptions): Projector {
       };
       agents.push(a);
       agentById.set(a.id, a);
+      paneOfAgent.set(a.id, p);
       bind(a.id, p, undefined, harness, null, "standalone", p.activity === "running");
       const sk = sessionOfAgent.get(a.id);
       if (sk) a.sessionKey = sk;
+    }
+
+    // ---- Roles ----
+    for (const a of agents) {
+      const file = a.sessionKey ? sources.get(a.sessionKey)?.sessionFile : undefined;
+      a.role = classifyRole({
+        muAgent: a.source !== "murmur",
+        paneRole: paneOfAgent.get(a.id)?.role,
+        delegateTask: file ? delegateTaskOfFile(delegateRoot, file) : undefined,
+        orchestrates: a.sessionKey ? orchestrators[a.sessionKey] : undefined,
+      });
     }
 
     // ---- Next ----
@@ -729,6 +745,15 @@ export function createProjector(o: ProjectorOptions): Projector {
           updatedAt: iso(at.requested_at, stamp(`murmur:${jt}:${kind}`, generatedAt)),
         });
       }
+    }
+
+    // Next cards carry the agent's role so they share the Agents list colour scheme.
+    const roleBySession = new Map(
+      agents.flatMap((a) => (a.sessionKey && a.role ? [[a.sessionKey, a.role] as const] : [])),
+    );
+    for (const n of next.values()) {
+      const r = n.sessionKey ? roleBySession.get(n.sessionKey) : undefined;
+      if (r) n.role = r;
     }
 
     const snapshot: MuralSnapshot = {

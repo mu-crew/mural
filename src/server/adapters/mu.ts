@@ -73,6 +73,17 @@ const DELEGATE_STATUS: Record<string, string> = {
   cancelled: "CLOSED",
 };
 
+/** Ops that only an orchestrating session issues (workers note / claim / close their own task). */
+export const ORCHESTRATION_INTENTS = new Set([
+  "task.add",
+  "agent.spawn",
+  "agent.send",
+  "agent.close",
+  "workstream.init",
+  "task.reap",
+]);
+const ORCH_WINDOW = 20_000;
+
 export interface MuAdapterOptions {
   /** Defaults to mu's own resolution (MU_DB_PATH > state dir). */
   dbPath?: string;
@@ -86,6 +97,8 @@ export interface MuAdapter {
   readTaskDetail(ws: string, id: string): Promise<MuResult<TaskDetail>>;
   /** Ops of a workstream that carry an exact `actorSession` (oldest first). */
   readProvenance(ws: string): Promise<MuResult<Provenance[]>>;
+  /** Sessions that issued orchestration ops (task.add, agent.spawn, …) -> their workstreams. */
+  readOrchestrators?(): Promise<MuResult<Record<string, string[]>>>;
   close(): void;
 }
 
@@ -187,6 +200,7 @@ export function createMuAdapter(options: MuAdapterOptions = {}): MuAdapter {
     }
   }
 
+  const orch = { seq: 0, by: new Map<string, Set<string>>() };
   return {
     readOverview: () =>
       run(async (d): Promise<MuOverview> => {
@@ -377,6 +391,23 @@ export function createMuAdapter(options: MuAdapterOptions = {}): MuAdapter {
           })),
           hints: [],
         };
+      }),
+
+    readOrchestrators: () =>
+      run((d): Record<string, string[]> => {
+        // Incremental: the first read takes the most recent window, later reads only new ops.
+        const rows =
+          orch.seq === 0 ? listLogs(d, { limit: ORCH_WINDOW }) : listLogs(d, { since: orch.seq });
+        for (const r of rows) {
+          if (r.seq > orch.seq) orch.seq = r.seq;
+          if (!r.actorSession || !ORCHESTRATION_INTENTS.has(r.intent ?? "")) continue;
+          // `ops.key` is `ws`, `ws/task`, `ws/task#n` or `ws/a->ws/b`; '' = machine-wide.
+          const ws = r.key.split("/")[0]?.split("#")[0];
+          const set = orch.by.get(r.actorSession) ?? new Set<string>();
+          if (ws) set.add(ws);
+          orch.by.set(r.actorSession, set);
+        }
+        return Object.fromEntries([...orch.by].map(([k, v]) => [k, [...v].sort()]));
       }),
 
     readProvenance: (ws) =>

@@ -96,6 +96,8 @@ export interface NextItem {
   jumpTarget?: string;
   placement?: AgentPlacement;
   actions: ("reply" | "answer" | "abort" | "jump" | "open_task")[];
+  /** Role of the agent behind this item (same scheme as the Agents list). */
+  role?: AgentRoleInfo;
   updatedAt: string;
 }
 
@@ -120,6 +122,18 @@ export interface AgentTelemetry {
   costTotal?: number;
 }
 
+/** What kind of agent this is. Orchestrators first, workers last in agent lists. */
+export type AgentRole = "orchestrator" | "worker" | "delegate" | "standalone";
+
+export interface AgentRoleInfo {
+  role: AgentRole;
+  /** Where the role came from: recorded by mu / murmur, or inferred from mu ops provenance. */
+  source: "mu:agents" | "murmur:@mu_role" | "mu:ops" | "delegate-sessions" | "none";
+  inferred: boolean;
+  /** Orchestrator: workstreams it issued orchestration ops in (task.add, agent.spawn, …). */
+  orchestrates?: string[];
+}
+
 export interface AgentSummary {
   id: string;
   sessionKey?: string;
@@ -135,6 +149,8 @@ export interface AgentSummary {
   target?: ActionTarget;
   runningTool?: RunningTool;
   telemetry?: AgentTelemetry;
+  /** Role (orchestrator / worker / delegate / standalone) with its receipt. */
+  role?: AgentRoleInfo;
   updatedAt: string;
 }
 

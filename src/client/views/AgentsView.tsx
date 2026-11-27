@@ -1,7 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { AgentSummary } from "../../shared/types";
 import { PlacementBadge, SourceBadge } from "../components/Badges";
-import { HarnessAvatar, ThreadMark } from "../components/Vocab";
+import {
+  HarnessAvatar,
+  ROLE_RANK,
+  ROLE_STYLE,
+  RoleBadge,
+  roleOf,
+  ThreadMark,
+} from "../components/Vocab";
 import { fuzzyFilter } from "../lib/fuzzy";
 import { isTypingTarget, navIndex } from "../lib/nav";
 import { loadViewState, saveViewState } from "../lib/view-state";
@@ -28,8 +35,36 @@ interface Props {
   keysEnabled: boolean;
 }
 
+const HIDE_WORKERS_KEY = "mural.agents.hideWorkers";
+function loadHideWorkers(): boolean {
+  try {
+    return globalThis.localStorage?.getItem(HIDE_WORKERS_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+/** Orchestrators first, workers last; stable within a role. Optionally drop workers. */
+export function orderAgents(agents: AgentSummary[], hideWorkers: boolean): AgentSummary[] {
+  return agents
+    .map((a, i) => ({ a, i }))
+    .filter(({ a }) => !(hideWorkers && roleOf(a.role) === "worker"))
+    .sort((x, y) => ROLE_RANK[roleOf(x.a.role)] - ROLE_RANK[roleOf(y.a.role)] || x.i - y.i)
+    .map(({ a }) => a);
+}
+
 export function AgentsView({ agents, onOpen, keysEnabled }: Props) {
   const [query, setQuery] = useState("");
+  const [hideWorkers, setHideWorkersState] = useState(loadHideWorkers);
+  const setHideWorkers = (v: boolean) => {
+    setHideWorkersState(v);
+    try {
+      window.localStorage.setItem(HIDE_WORKERS_KEY, v ? "1" : "0");
+    } catch {
+      // storage unavailable
+    }
+  };
+  const workerCount = agents.filter((a) => roleOf(a.role) === "worker").length;
   const [index, setIndex] = useState(() => loadViewState("agents").index ?? 0);
   const search = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLUListElement>(null);
@@ -38,12 +73,12 @@ export function AgentsView({ agents, onOpen, keysEnabled }: Props) {
   const shown = useMemo(
     () =>
       fuzzyFilter(
-        agents,
+        orderAgents(agents, hideWorkers),
         query,
         (a) =>
           `${a.name} ${a.harness} ${a.state} ${a.host ?? ""} ${a.workstream ?? ""} ${a.taskKey ?? ""}`,
       ),
-    [agents, query],
+    [agents, query, hideWorkers],
   );
   const sel = shown.length ? Math.min(index, shown.length - 1) : -1;
 
@@ -114,6 +149,21 @@ export function AgentsView({ agents, onOpen, keysEnabled }: Props) {
           }}
           className="flex-1 rounded border border-zinc-700 bg-transparent px-2 py-1 text-sm outline-none"
         />
+        {workerCount > 0 && (
+          <button
+            type="button"
+            data-action="toggle-workers"
+            aria-pressed={hideWorkers}
+            onClick={() => {
+              setHideWorkers(!hideWorkers);
+              setIndex(0);
+            }}
+            title="Workers are sorted last; hide them entirely"
+            className={`rounded-full border px-2 py-0.5 text-xs ${hideWorkers ? "border-slate-400 text-slate-200" : "border-zinc-700 text-zinc-400"}`}
+          >
+            {hideWorkers ? `Show workers (${workerCount})` : `Hide workers (${workerCount})`}
+          </button>
+        )}
         <span className="text-xs text-zinc-500">
           {shown.length}/{agents.length}
         </span>
@@ -130,7 +180,8 @@ export function AgentsView({ agents, onOpen, keysEnabled }: Props) {
                 key={a.id}
                 data-testid="agent-item"
                 aria-current={i === sel}
-                className={`rounded-2xl rounded-bl-sm border bg-[#14161b] p-3 transition-colors ${i === sel ? "border-blue-400" : "border-zinc-800 hover:border-zinc-700"}`}
+                data-role={roleOf(a.role)}
+                className={`rounded-2xl rounded-bl-sm border p-3 transition-colors ${ROLE_STYLE[roleOf(a.role)].card} ${i === sel ? "ring-2 ring-blue-400" : ""}`}
               >
                 <div className="flex flex-wrap items-center gap-2">
                   <span
@@ -138,6 +189,7 @@ export function AgentsView({ agents, onOpen, keysEnabled }: Props) {
                   >
                     {a.state}
                   </span>
+                  <RoleBadge role={a.role} />
                   <ThreadMark />
                   <HarnessAvatar harness={a.harness} live={tone.includes("sky")} />
                   <span className="rounded bg-zinc-800 px-1.5 py-0.5 font-mono text-[10px] text-zinc-300">
