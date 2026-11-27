@@ -151,7 +151,9 @@ export function createSessionStreams(o: SessionStreamOptions): SessionStreams {
         const ts = sigOfTool(tool);
         const toolChanged = ts !== toolSig;
         toolSig = ts;
-        if ((statSig && sig !== statSig) || toolChanged) kick();
+        // First poll only sets the baseline; a write landing between the initial read and
+        // that async stat would be absorbed into it, so re-read once (deduped by sig).
+        if (!statSig || sig !== statSig || toolChanged) kick();
         statSig = sig;
       };
       void poll();
