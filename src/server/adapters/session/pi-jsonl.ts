@@ -59,12 +59,29 @@ export interface CallLink {
   /** Nearest conversation node at/above `returnEntryId` (what `?turn=` can address). */
   returnTurnId?: string;
   returnKind?: "delegate_settle" | "branch_summary";
+  /**
+   * First delivery entry that is NOT on the active branch (abandoned `/tree` arm). Never
+   * `⇠ returned`: shown as an off-branch delivery only.
+   */
+  offBranchEntryId?: string;
   verdict?: string;
   summary?: string;
 }
 
 export interface SessionLinks {
   calls: CallLink[];
+}
+
+const RETURN_MESSAGES = new Set(["mu-delegate", "mu-keep-driving", "mu-return"]);
+/** Delegate-related custom messages: addressable conversation nodes. */
+export const isReturnMessage = (e: Json): boolean =>
+  e.type === "custom_message" && RETURN_MESSAGES.has(e.customType);
+
+function textOfContent(c: unknown): string {
+  if (typeof c === "string") return c;
+  return Array.isArray(c)
+    ? c.map((b) => (typeof b?.text === "string" ? b.text : "")).join("\n")
+    : "";
 }
 
 const CALL_ID_RE = /pi:[0-9a-f]{8}-[0-9a-f-]{27}:[A-Za-z0-9]+-\d+/gi;
@@ -79,7 +96,18 @@ const VERDICT_RE = /\b(CONFIRMED|REFUTED|UNVERIFIED)\b/;
 export function extractCallLinks(entries: Json[]): SessionLinks {
   const parentOf = new Map<string, string | null>();
   const isNode = new Set<string>();
+  // Active branch = ancestor chain of the last entry in file order (pi's live leaf).
+  let leaf: string | null = null;
+  for (const e of entries) {
+    if (!e || typeof e !== "object" || e.type === "session" || typeof e.id !== "string") continue;
+    parentOf.set(e.id, e.parentId ?? null);
+    leaf = e.id;
+  }
+  const active = new Set<string>();
+  for (let cur = leaf; cur && !active.has(cur); cur = parentOf.get(cur) ?? null) active.add(cur);
+  parentOf.clear();
   const callOwner = new Map<string, { turn: string; args: Json }>(); // toolCall id
+  const codemodeOwner = new Map<string, string>(); // codemode toolCall id -> assistant turn
   const calls = new Map<string, CallLink>();
   const turnOf = (id: string | null | undefined): string | undefined => {
     let cur = id ?? null;
@@ -106,6 +134,10 @@ export function extractCallLinks(entries: Json[]): SessionLinks {
     text: string,
   ) => {
     const l = get(callId);
+    if (!active.has(e.id)) {
+      l.offBranchEntryId ??= e.id;
+      return;
+    }
     if (l.returnEntryId) return; // first delivery wins
     l.returnEntryId = e.id;
     const turn = turnOf(e.id);
@@ -120,15 +152,34 @@ export function extractCallLinks(entries: Json[]): SessionLinks {
   for (const e of entries) {
     if (!e || typeof e !== "object" || typeof e.id !== "string") continue;
     parentOf.set(e.id, e.parentId ?? null);
-    if (e.type === "compaction" || e.type === "branch_summary") isNode.add(e.id);
+    if (e.type === "compaction" || e.type === "branch_summary" || isReturnMessage(e))
+      isNode.add(e.id);
     if (e.type === "message" && e.message) {
       const m = e.message;
       if (m.role === "user") isNode.add(e.id);
       else if (m.role === "assistant") {
         isNode.add(e.id);
         for (const b of Array.isArray(m.content) ? m.content : [])
-          if (b?.type === "toolCall" && b.name === "mu_delegate" && typeof b.id === "string")
-            callOwner.set(b.id, { turn: e.id, args: b.arguments ?? {} });
+          if (b?.type === "toolCall" && typeof b.id === "string") {
+            if (b.name === "mu_delegate")
+              callOwner.set(b.id, { turn: e.id, args: b.arguments ?? {} });
+            // Calls issued from codemode JS (`tools.mu_delegate(...)`): their ids are in the output.
+            else if (
+              b.name === "codemode" &&
+              JSON.stringify(b.arguments ?? {}).includes("mu_delegate")
+            )
+              codemodeOwner.set(b.id, e.id);
+          }
+      } else if (m.role === "toolResult" && m.toolName === "codemode") {
+        const turn = codemodeOwner.get(m.toolCallId);
+        if (!turn) continue;
+        const ids = new Set<string>(
+          `${textOfContent(m.content)}\n${JSON.stringify(m.details ?? "")}`.match(CALL_ID_RE) ?? [],
+        );
+        for (const id of ids) {
+          const l = get(id);
+          l.callerTurnId ??= turn;
+        }
       } else if (m.role === "toolResult" && m.toolName === "mu_delegate") {
         const callId = m.details?.call_id;
         if (typeof callId !== "string") continue;
@@ -161,9 +212,17 @@ export function extractCallLinks(entries: Json[]): SessionLinks {
       }
     } else if (e.type === "custom_message" && e.customType === "mu-delegate") {
       const content = typeof e.content === "string" ? e.content : "";
-      const shown = Array.isArray(e.details?.calls) ? (e.details.calls as unknown[]) : [];
+      // A wake (`details.wake`) only POINTS at recorded answers; the settle carries them.
+      const shown =
+        typeof e.details?.wake !== "number" && Array.isArray(e.details?.calls)
+          ? (e.details.calls as unknown[])
+          : [];
       for (const id of shown)
         if (typeof id === "string") deliver(id, e, "delegate_settle", content);
+    } else if (e.type === "custom_message" && e.customType === "mu-return") {
+      const content = typeof e.content === "string" ? e.content : "";
+      for (const id of new Set<string>(content.match(CALL_ID_RE) ?? []))
+        deliver(id, e, "delegate_settle", content);
     } else if (e.type === "custom_message" && e.customType === "mu-keep-driving") {
       // Settle deliveries ride the keep-driving nudge: only lines that report an answer
       // (`Delegate answer: call <id>` or a `done` call) count; running/pending lines do not.
@@ -334,6 +393,12 @@ export function buildTree(
         role: "summary",
         kind: e.type,
         text: typeof e.summary === "string" ? e.summary : "",
+      });
+    } else if (isReturnMessage(e)) {
+      make({
+        role: "system",
+        kind: e.customType,
+        text: typeof e.content === "string" ? e.content : textOf(e.content),
       });
     } else if (e.type === "message" && e.message) {
       const m = e.message;

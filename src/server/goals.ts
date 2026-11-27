@@ -42,6 +42,8 @@ export interface GoalInputs {
   forkOf(sessionKey: string): GoalFork | undefined;
   /** Session key of a delegate task (`ws/task`), when its transcript is on disk. */
   delegateSessionKey?(taskKey: string): string | undefined;
+  /** Length of the `report` note of delegate tasks (`ws/task` keys), when readable. */
+  reportLengthOf?(taskKey: string): number | undefined;
   /** mu ops with exact session provenance for this workstream. */
   provenance?: readonly Provenance[];
 }
@@ -189,12 +191,15 @@ export function buildGoal(i: GoalInputs): GoalData | null {
     const w = wave(c.caller, c.workstream, c.wave ?? "");
     const taskKey = `${c.workstream}/${c.task}`;
     const sessionKey = i.delegateSessionKey?.(taskKey);
+    const reportLength = c.state === "done" ? i.reportLengthOf?.(taskKey) : undefined;
     w.calls.push({
       callId: c.callId,
       taskKey,
       ...(c.record ? { targetTaskKey: `${c.record.workstream}/${c.record.task}` } : {}),
       state: c.state,
       ...(c.verdict ? { verdict: c.verdict } : {}),
+      ...(c.request.label ? { label: c.request.label } : {}),
+      ...(reportLength !== undefined ? { reportLength } : {}),
       ...(sessionKey ? { sessionKey } : {}),
       ...(c.request.model ? { model: c.request.model } : {}),
     });
@@ -228,6 +233,7 @@ export function buildGoal(i: GoalInputs): GoalData | null {
     for (const call of w.calls) {
       const l = links?.get(call.callId);
       if (!l) continue;
+      if (l.offBranchEntryId && !l.returnEntryId) call.offBranchDelivery = true;
       if (l.callerTurnId && !w.callerTurnId) {
         w.callerTurnId = l.callerTurnId;
         w.receipt = {

@@ -92,6 +92,8 @@ export interface MuAdapter {
   /** Ops of a workstream that carry an exact `actorSession` (oldest first). */
   readProvenance(ws: string): Promise<MuResult<Provenance[]>>;
   /** Sessions that issued orchestration ops (task.add, agent.spawn, …) -> their workstreams. */
+  /** Length of the latest `report` note per delegate task key (`ws/task`); absent when none. */
+  readReportLengths?(taskKeys: readonly string[]): Promise<MuResult<Record<string, number>>>;
   readOrchestrators?(): Promise<MuResult<Record<string, string[]>>>;
   close(): void;
 }
@@ -422,6 +424,19 @@ export function createMuAdapter(options: MuAdapterOptions = {}): MuAdapter {
               durability: "durable",
             },
           });
+        }
+        return out;
+      }),
+
+    readReportLengths: (taskKeys) =>
+      run((d): Record<string, number> => {
+        const out: Record<string, number> = {};
+        for (const k of taskKeys) {
+          const i = k.indexOf("/");
+          const report = listNotes(d, k.slice(i + 1), k.slice(0, i))
+            .filter((n) => n.kind === "report")
+            .at(-1);
+          if (report) out[k] = report.content.length;
         }
         return out;
       }),

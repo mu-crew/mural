@@ -1031,8 +1031,17 @@ export function createProjector(o: ProjectorOptions): Projector {
       const c = await ensure();
       const ov = (await o.mu.readOverview()).data;
       const provenance = (await o.mu.readProvenance(ws)).data ?? [];
+      const reports =
+        (
+          await o.mu.readReportLengths?.(
+            (ov?.delegates ?? [])
+              .filter((c) => c.state === "done" && c.record?.workstream === ws)
+              .map((c) => `${c.workstream}/${c.task}`),
+          )
+        )?.data ?? {};
       const data = buildGoal({
         provenance,
+        reportLengthOf: (k) => reports[k],
         graph: gr.data,
         id,
         delegates: ov?.delegates ?? [],

@@ -94,7 +94,7 @@ describe("extractCallLinks", () => {
         id: "s1",
         parentId: "r1",
         content: `1 delegate answer is recorded:\n- scratch/delegate-rev (done, REFUTED, recorded on w/t1; call ${CALL}): mu task notes x.`,
-        details: { wake: 1, calls: [CALL] },
+        details: { calls: [CALL] },
       },
     ]);
     expect(links.calls).toEqual([
@@ -106,11 +106,96 @@ describe("extractCallLinks", () => {
         record: { workstream: "w", task: "t1" },
         delegateTask: "scratch/delegate_rev_1",
         returnEntryId: "s1",
-        returnTurnId: "a1",
+        returnTurnId: "s1",
         returnKind: "delegate_settle",
         verdict: "REFUTED",
       }),
     ]);
+  });
+
+  it("a wake pointer alone is not a return", () => {
+    const [l] = extractCallLinks([
+      msg("a1", null, { role: "assistant", content: [call("tc1")] }),
+      msg("r1", "a1", result("tc1", CALL)),
+      {
+        type: "custom_message",
+        customType: "mu-delegate",
+        id: "w1",
+        parentId: "r1",
+        content: `A delegate answer is recorded; the settle shows it:\n- x (call ${CALL})`,
+        details: { wake: 1, calls: [CALL] },
+      },
+    ]).calls;
+    expect(l?.callerTurnId).toBe("a1");
+    expect(l?.returnEntryId).toBeUndefined();
+    expect(l?.offBranchEntryId).toBeUndefined();
+  });
+
+  it("an answer on a non-active branch is not returned (labelled off-branch)", () => {
+    const [l] = extractCallLinks([
+      msg("a1", null, { role: "assistant", content: [call("tc1")] }),
+      msg("r1", "a1", result("tc1", CALL)),
+      {
+        type: "custom_message",
+        customType: "mu-keep-driving",
+        id: "k1", // abandoned arm
+        parentId: "r1",
+        content: `Delegate answer: call ${CALL} REFUTED`,
+      },
+      msg("u2", "r1", { role: "user", content: "other way" }), // active leaf, sibling of k1
+    ]).calls;
+    expect(l?.returnEntryId).toBeUndefined();
+    expect(l?.offBranchEntryId).toBe("k1");
+    // the same entry as the active leaf's ancestor does count
+    const [m] = extractCallLinks([
+      msg("a1", null, { role: "assistant", content: [call("tc1")] }),
+      msg("r1", "a1", result("tc1", CALL)),
+      {
+        type: "custom_message",
+        customType: "mu-keep-driving",
+        id: "k1",
+        parentId: "r1",
+        content: `Delegate answer: call ${CALL} REFUTED`,
+      },
+    ]).calls;
+    expect(m).toMatchObject({ returnEntryId: "k1", returnTurnId: "k1" });
+  });
+
+  it("attributes call ids issued from codemode to the issuing turn", () => {
+    const [l] = extractCallLinks([
+      msg("u1", null, { role: "user", content: "go" }),
+      msg("a1", "u1", {
+        role: "assistant",
+        content: [
+          {
+            type: "toolCall",
+            id: "cm1",
+            name: "codemode",
+            arguments: { code: "await tools.mu_delegate({label:'x'})" },
+          },
+          {
+            type: "toolCall",
+            id: "cm2",
+            name: "codemode",
+            arguments: { code: "await tools.read({path:'a'})" },
+          },
+        ],
+      }),
+      msg("r1", "a1", {
+        role: "toolResult",
+        toolCallId: "cm1",
+        toolName: "codemode",
+        content: [{ type: "text", text: `Delegated: ${CALL}` }],
+      }),
+      msg("r2", "r1", {
+        role: "toolResult",
+        toolCallId: "cm2",
+        toolName: "codemode",
+        content: [{ type: "text", text: `unrelated ${CALL}9` }],
+      }),
+    ]).calls;
+    expect(l).toMatchObject({ callId: CALL, callerTurnId: "a1" });
+    expect(extractCallLinks([]).calls).toEqual([]);
   });
 
   it("recognises mu-keep-driving settle deliveries (done lines), not running ones", () => {

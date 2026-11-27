@@ -288,9 +288,29 @@ describe("roster buckets: finished but unjudged", () => {
   });
   it("never shows UNVERIFIED or verdict-less done as Pending", () => {
     expect(rosterBucket(call({ verdict: "UNVERIFIED" }))).toBe("unverified");
-    expect(rosterBucket(call({}))).toBe("unverified");
+    expect(rosterBucket(call({}))).toBe("answered");
     expect(rosterBucket(call({ state: "running" }))).toBe("pending");
     expect(rosterBucket(call({ verdict: "CONFIRMED" }))).toBe("confirmed");
+  });
+  it("renders an answered-without-verdict delegate as ● answered, with label and report length", () => {
+    const wave = {
+      id: "w",
+      workstream: "ws",
+      wave: "1",
+      calls: [
+        call({ callId: "a", label: "rev-a", reportLength: 1234 }),
+        call({ callId: "b", verdict: "UNVERIFIED" }),
+      ],
+    } as unknown as GoalWave;
+    const d = goalData("ws", "g", [task("ws", "g")], [], { waves: [wave] });
+    const html = renderToStaticMarkup(<GoalBody workstream="ws" id="g" data={d} agents={[]} />);
+    const row = (id: string) => html.split(`data-roster-row="${id}"`)[1]?.split("</li>")[0] ?? "";
+    expect(row("a")).toContain('data-bucket="answered"');
+    expect(row("a")).toContain("● answered");
+    expect(row("a")).not.toMatch(/unverified/i);
+    expect(row("a")).toContain("rev-a");
+    expect(row("a")).toContain("1234 chars");
+    expect(row("b")).toContain('data-bucket="unverified"');
   });
   it("is its own filterable bucket", () => {
     const wave = {

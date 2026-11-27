@@ -251,7 +251,13 @@ export interface TurnNode {
   id: string;
   parentId: string | null;
   role: "user" | "assistant" | "system" | "summary";
-  kind?: "compaction" | "branch_summary" | "retracted";
+  kind?:
+    | "compaction"
+    | "branch_summary"
+    | "retracted"
+    | "mu-delegate"
+    | "mu-keep-driving"
+    | "mu-return";
   retracted?: boolean;
   text: string;
   images?: { src?: string; blobId?: string; bytes?: number; mimeType?: string; alt?: string }[];
@@ -432,6 +438,12 @@ export interface GoalWave {
     targetTaskKey?: string;
     state: string;
     verdict?: string;
+    /** Delegate label (`request.label`). */
+    label?: string;
+    /** Length of the delegate's `report` note, when one exists. */
+    reportLength?: number;
+    /** A delivery of this answer sits on an abandoned branch only (never `⇠ returned`). */
+    offBranchDelivery?: boolean;
     sessionKey?: string;
     model?: string;
     pruned?: boolean;

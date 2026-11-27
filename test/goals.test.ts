@@ -221,6 +221,22 @@ describe("buildGoal", () => {
     ]);
   });
 
+  it("labels the delegate and its report length; an off-branch delivery is not a return port", () => {
+    const g = buildGoal({
+      graph,
+      id: "root",
+      delegates: [row(CALL(1), "d1")],
+      agents: [],
+      reportLengthOf: (k) => (k === "scratch/d1" ? 42 : undefined),
+      linksOf: () => ({
+        calls: [{ callId: CALL(1), callerTurnId: "a1", offBranchEntryId: "k9" }],
+      }),
+      forkOf: () => undefined,
+    });
+    expect(g?.returns).toEqual([]);
+    expect(g?.waves[0]?.calls[0]).toMatchObject({ reportLength: 42, offBranchDelivery: true });
+  });
+
   it("exposes exact return ports, forks and live-only owners", () => {
     expect(goal?.returns).toEqual([
       expect.objectContaining({

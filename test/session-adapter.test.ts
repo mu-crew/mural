@@ -254,6 +254,28 @@ describe("PiJsonlReader", () => {
   });
 });
 
+describe("delegate custom messages", () => {
+  it("are addressable nodes; other custom messages are still skipped", () => {
+    write(
+      header,
+      user("u1", null, "q"),
+      {
+        type: "custom_message",
+        id: "k1",
+        parentId: "u1",
+        customType: "mu-keep-driving",
+        content: "Delegate answer: call x",
+      },
+      { type: "custom_message", id: "o1", parentId: "k1", customType: "other", content: "no" },
+      asst("a1", "o1", [{ type: "text", text: "a" }]),
+    );
+    const t = read();
+    expect(Object.keys(t.nodes)).toEqual(["u1", "k1", "a1"]);
+    expect(t.nodes.k1).toMatchObject({ role: "system", kind: "mu-keep-driving", parentId: "u1" });
+    expect(t.nodes.a1?.parentId).toBe("k1");
+  });
+});
+
 describe("GlanceFallbackReader via adapter", () => {
   it("returns pane_only preserving SGR color codes (stripping non-SGR) for non-pi harnesses", () => {
     const t = createSessionAdapter().readSession({

@@ -435,6 +435,7 @@ export type RosterBucket =
   | "failed"
   | "pending"
   | "unverified"
+  | "answered"
   | "pruned"
   | "confirmed";
 export const BUCKET_LABEL: Record<RosterBucket, string> = {
@@ -443,6 +444,7 @@ export const BUCKET_LABEL: Record<RosterBucket, string> = {
   failed: "Failed",
   pending: "Pending",
   unverified: "Unverified",
+  answered: "● answered",
   pruned: "Pruned",
   confirmed: "Confirmed",
 };
@@ -453,6 +455,7 @@ const BUCKET_ORDER: RosterBucket[] = [
   "failed",
   "pending",
   "unverified",
+  "answered",
   "pruned",
   "confirmed",
 ];
@@ -463,8 +466,9 @@ export function rosterBucket(c: GoalWave["calls"][number]): RosterBucket {
   if (c.state === "failed" || c.state === "cancelled") return "failed";
   if (c.state === "done" && c.verdict === "REFUTED") return "refuted";
   if (c.state === "done" && c.verdict === "CONFIRMED") return "confirmed";
-  // Finished without a CONFIRMED/REFUTED verdict (UNVERIFIED, or none): never "Pending".
-  if (c.state === "done") return "unverified";
+  // Finished without a CONFIRMED/REFUTED verdict: never "Pending". No verdict at all is an
+  // answer that exists (●), not UNVERIFIED.
+  if (c.state === "done") return c.verdict ? "unverified" : "answered";
   return "pending";
 }
 

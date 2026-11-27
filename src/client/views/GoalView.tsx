@@ -101,6 +101,7 @@ const CHECK_OF: Record<RosterBucket, CheckVerdict | null> = {
   failed: "refused",
   pending: "pending",
   unverified: null,
+  answered: null,
   confirmed: "confirmed",
   pruned: null,
 };
@@ -552,6 +553,12 @@ export function GoalBody({
           </span>
         )}
         <span className="font-mono text-zinc-300">{r.target}</span>
+        {r.call.label && <span className="text-zinc-400">{r.call.label}</span>}
+        {r.call.reportLength !== undefined && (
+          <span data-report-length className="text-zinc-500">
+            {r.call.reportLength} chars
+          </span>
+        )}
         {r.call.model && <span className="text-zinc-500">{r.call.model}</span>}
         <span className="ml-auto flex items-center gap-2">
           {r.returned ? (
@@ -570,7 +577,9 @@ export function GoalBody({
               <ReceiptBadge r={r.returned.receipt} />
             </>
           ) : (
-            <span className="text-zinc-600">return not recorded</span>
+            <span className="text-zinc-600">
+              {r.call.offBranchDelivery ? "delivered on another branch" : "return not recorded"}
+            </span>
           )}
           {r.call.sessionKey && (
             <button
