@@ -510,24 +510,29 @@ export function GoalBody({
                   data-orchestrator={agent.sessionKey ?? agent.id}
                   title={`orchestrator — ${ops} mu op${ops === 1 ? "" : "s"} on this goal (${verbs.join(", ")}) · mu:ops · durable`}
                   onClick={() => setPeek({ sessionKey: agent.sessionKey ?? agent.id })}
-                  className="inline-flex items-center gap-1.5 rounded-full border border-violet-500/60 bg-violet-950/50 px-2.5 py-1 text-xs font-medium text-violet-100 hover:bg-violet-900/60"
+                  className="inline-flex items-center gap-2 rounded-full border-2 border-violet-400 bg-violet-600/40 py-1 pl-1 pr-3 text-xs font-semibold text-white shadow-[0_0_12px_rgba(139,92,246,0.45)] ring-1 ring-violet-300/40 hover:bg-violet-600/60"
                 >
+                  <span className="rounded-full bg-violet-500 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-white">
+                    ★ orchestrator
+                  </span>
                   <span
                     aria-hidden="true"
-                    className="h-2 w-2 shrink-0 animate-pulse rounded-full bg-violet-400"
+                    className="h-2 w-2 shrink-0 animate-pulse rounded-full bg-violet-200"
                   />
                   <span className="font-mono">
                     {GLYPH.thread}
                     {harnessMark(agent.harness)} {agent.name}
                   </span>
-                  <span className="text-violet-300/80">orchestrator</span>
                   {agent.state && (
-                    <span className="rounded bg-violet-500/20 px-1 text-[10px] uppercase text-violet-200">
+                    <span className="rounded bg-white/15 px-1 text-[10px] uppercase text-violet-100">
                       {agent.state}
                     </span>
                   )}
                 </button>
               ))}
+              {orchestrators.length > 0 && liveOwnerList.length > 0 && (
+                <span aria-hidden="true" className="mx-1 h-5 w-px bg-zinc-700" />
+              )}
               {liveOwnerList.map(({ taskKey, taskId, info, liveAgent }) => (
                 <button
                   key={`${taskKey}:${info.agent}`}
