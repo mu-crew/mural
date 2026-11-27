@@ -79,6 +79,7 @@ export function NextView({
   const [index, setIndex] = useState(() => loadViewState("next").index ?? 0);
   const search = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLUListElement>(null);
+  const sectionRef = useRef<HTMLElement>(null);
   const mounted = useRef(false);
   /** Item whose Abort awaits an explicit inline confirmation. */
   const [confirmAbort, setConfirmAbort] = useState<string | null>(null);
@@ -89,16 +90,15 @@ export function NextView({
 
   // Restore saved scroll position on mount and persist it as the user scrolls.
   useEffect(() => {
-    const scroller = listRef.current?.closest("main");
+    // The always-mounted <section> (the list may be empty on first load); <main> is shared
+    // with other tabs, so an unvisited view starts at the top instead of inheriting scroll.
+    const scroller = sectionRef.current?.closest("main");
     if (!scroller) return;
-    const saved = loadViewState("next").scrollTop;
-    let raf = 0;
-    if (typeof saved === "number") {
+    const saved = loadViewState("next").scrollTop ?? 0;
+    scroller.scrollTop = saved;
+    const raf = requestAnimationFrame(() => {
       scroller.scrollTop = saved;
-      raf = requestAnimationFrame(() => {
-        scroller.scrollTop = saved;
-      });
-    }
+    });
     const onScroll = () => saveViewState("next", { scrollTop: scroller.scrollTop });
     scroller.addEventListener("scroll", onScroll, { passive: true });
     return () => {
@@ -165,7 +165,7 @@ export function NextView({
     `rounded-full border px-2 py-0.5 text-xs ${active ? "border-blue-400 text-blue-300" : "border-zinc-700 text-zinc-400"}`;
 
   return (
-    <section aria-label="Next" className="mx-auto max-w-3xl p-4">
+    <section ref={sectionRef} aria-label="Next" className="mx-auto max-w-3xl p-4">
       <div className="mb-3 flex items-center gap-2">
         <input
           ref={search}

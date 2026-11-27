@@ -595,7 +595,8 @@ function ThreadBody({
   // `picked` is an explicit branch choice; otherwise the view follows the live head.
   const [picked, setPicked] = useState<string | null>(initialLeafId ?? null);
   const [query, setQuery] = useState(initialQuery);
-  const threadStateKey = `thread:${sessionKey}`;
+  // An embedded thread (Goal peek) keeps its own view state, apart from the full page.
+  const threadStateKey = `${onOpenPreview ? "peek-thread" : "thread"}:${sessionKey}`;
   const [pending, setPending] = useState<PendingComment | null>(null);
   const [sendNotice, setSendNotice] = useState<{ ok: boolean; text: string } | null>(null);
   useEffect(() => {
@@ -603,8 +604,10 @@ function ThreadBody({
     const t = setTimeout(() => setSendNotice(null), 3500);
     return () => clearTimeout(t);
   }, [sendNotice]);
-  const [activeItemIdx, setActiveItemIdx] = useState<number>(
-    () => loadViewState(threadStateKey).index ?? -1,
+  // Active item tracked by id: `rendered` is a sliding window, so an index would drift as
+  // live turns arrive and break after paging. Restored from view state on Back.
+  const [activeId, setActiveId] = useState<string | null>(
+    () => loadViewState(threadStateKey).activeKey ?? null,
   );
   const [showRetracted, setShowRetracted] = useState(false);
   const [visibleCount, setVisibleCount] = useState(DEFAULT_VISIBLE_ITEMS);
@@ -645,14 +648,18 @@ function ThreadBody({
   };
   const search = useRef<HTMLInputElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
-  const savedScroll = loadViewState(threadStateKey).scrollTop;
+  // Read once per thread: re-reading on render would snap back to an older position.
+  const [savedScroll] = useState(() => loadViewState(threadStateKey).scrollTop);
+  // On mount with a saved position, the land-at-latest effect must not override it once.
+  const restoring = useRef(savedScroll !== undefined);
   const stuck = useRef(savedScroll === undefined);
   const prevCount = useRef(0);
 
   useEffect(() => {
-    saveViewState(threadStateKey, { index: activeItemIdx });
-  }, [activeItemIdx, threadStateKey]);
+    saveViewState(threadStateKey, { activeKey: activeId ?? undefined });
+  }, [activeId, threadStateKey]);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: restore once per thread
   useEffect(() => {
     const el = scroller.current;
     if (!el) return;
@@ -671,7 +678,7 @@ function ThreadBody({
       cancelAnimationFrame(raf);
       el.removeEventListener("scroll", onScroll);
     };
-  }, [threadStateKey, savedScroll]);
+  }, [threadStateKey]);
 
   const viewLeaf = picked ?? defaultLeaf(tree);
   const { comments, add, remove, markSent } = useComments(sessionKey, viewLeaf ?? undefined);
@@ -762,6 +769,8 @@ function ThreadBody({
   const outline = useMemo(() => buildOutline(items), [items]);
   const hiddenCount = searching ? 0 : Math.max(0, items.length - visibleCount);
   const rendered = hiddenCount > 0 ? items.slice(-visibleCount) : items;
+  const activeItemIdx = activeId ? rendered.findIndex((i) => i.id === activeId) : -1;
+  const setActiveItemIdx = (n: number) => setActiveId(n < 0 ? null : (rendered[n]?.id ?? null));
   const retractedCount = path.filter((n) => n.retracted).length;
 
   const isExpanded = (run: WorkRun) => toggled[run.id] ?? allRuns ?? (searching || run.live);
@@ -781,6 +790,10 @@ function ThreadBody({
   useEffect(() => {
     const el = scroller.current;
     if (!el) return;
+    if (restoring.current) {
+      restoring.current = false;
+      return;
+    }
     el.scrollTop = el.scrollHeight;
     stuck.current = true;
     setAtBottom(true);
@@ -1264,6 +1277,7 @@ function ThreadBody({
               <div className="relative min-h-0 flex-1">
                 <div
                   ref={scroller}
+                  data-thread-scroller
                   onScroll={(e) => {
                     const el = e.currentTarget;
                     const near = el.scrollHeight - el.scrollTop - el.clientHeight < STICK_PX;

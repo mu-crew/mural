@@ -277,10 +277,17 @@ export function GoalBody({
       .querySelector<HTMLElement>('[data-goal-view] [aria-current="true"]')
       ?.scrollIntoView({ block: "nearest", behavior: "smooth" });
   }, [brushed, goalStateKey]);
-  // History (Alt+[ / Alt+]) can change `selected` while mounted: follow it.
+  // History (Alt+[ / Alt+]) can change `selected` while mounted: follow it. Skip the mount
+  // run, or it would clobber the selection just restored from view state.
+  const syncedSelected = useRef(true);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: follow `selected` changes only
   useEffect(() => {
+    if (syncedSelected.current) {
+      syncedSelected.current = false;
+      return;
+    }
     setBrushed(selected ?? goalKey);
-  }, [selected, goalKey]);
+  }, [selected]);
   const [peek, setPeek] = useState<Peek | null>(null);
   // Peek history: switching to another thread from inside the peek can go ← back.
   const [peekStack, setPeekStack] = useState<Peek[]>([]);

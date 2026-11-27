@@ -69,6 +69,7 @@ export function AgentsView({ agents, onOpen, keysEnabled }: Props) {
   const [index, setIndex] = useState(() => loadViewState("agents").index ?? 0);
   const search = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLUListElement>(null);
+  const sectionRef = useRef<HTMLElement>(null);
   const mounted = useRef(false);
 
   const shown = useMemo(
@@ -84,16 +85,15 @@ export function AgentsView({ agents, onOpen, keysEnabled }: Props) {
   const sel = shown.length ? Math.min(index, shown.length - 1) : -1;
 
   useEffect(() => {
-    const scroller = listRef.current?.closest("main");
+    // The always-mounted <section> (the list may be empty on first load); <main> is shared
+    // with other tabs, so an unvisited view starts at the top instead of inheriting scroll.
+    const scroller = sectionRef.current?.closest("main");
     if (!scroller) return;
-    const saved = loadViewState("agents").scrollTop;
-    let raf = 0;
-    if (typeof saved === "number") {
+    const saved = loadViewState("agents").scrollTop ?? 0;
+    scroller.scrollTop = saved;
+    const raf = requestAnimationFrame(() => {
       scroller.scrollTop = saved;
-      raf = requestAnimationFrame(() => {
-        scroller.scrollTop = saved;
-      });
-    }
+    });
     const onScroll = () => saveViewState("agents", { scrollTop: scroller.scrollTop });
     scroller.addEventListener("scroll", onScroll, { passive: true });
     return () => {
@@ -139,7 +139,7 @@ export function AgentsView({ agents, onOpen, keysEnabled }: Props) {
   }, [keysEnabled, sel, shown, onOpen]);
 
   return (
-    <section aria-label="Agents" className="mx-auto max-w-3xl p-4">
+    <section ref={sectionRef} aria-label="Agents" className="mx-auto max-w-3xl p-4">
       <div className="mb-3 flex items-center gap-2">
         <input
           ref={search}

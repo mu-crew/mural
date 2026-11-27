@@ -5,7 +5,9 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { clearViewState, loadViewState, saveViewState } from "../src/client/lib/view-state";
 import { GoalBody } from "../src/client/views/GoalView";
+import { NextView } from "../src/client/views/NextView";
 import { TaskDetailView } from "../src/client/views/TaskDetailView";
 import { ThreadView } from "../src/client/views/ThreadView";
 import type {
@@ -338,5 +340,106 @@ describe("keyboard ownership", () => {
       btn.dispatchEvent(ev);
     });
     expect(ev.defaultPrevented).toBe(false);
+  });
+});
+
+const longTree = (sessionKey: string, turns: number): ConversationTree => {
+  const nodes: Record<string, TurnNode> = {};
+  let parent: string | null = null;
+  for (let i = 0; i < turns; i++) {
+    const id = `t${i}`;
+    nodes[id] = node(id, parent, { role: i % 2 ? "assistant" : "user", text: `turn ${i}` });
+    parent = id;
+  }
+  return {
+    sessionKey,
+    harness: "pi",
+    capability: "tree",
+    resolution: "ctl",
+    rootIds: ["t0"],
+    activeLeafId: parent ?? "t0",
+    nodes,
+    branchPoints: [],
+  };
+};
+
+describe("Back restores where you were", () => {
+  beforeEach(() => clearViewState());
+
+  it("thread: the highlighted turn is restored by id, and a saved scroll beats land-at-latest", async () => {
+    await act(async () => root.render(<ThreadView sessionKey="pi:r1" tree={treeFor("pi:r1")} />));
+    await settle();
+    await key("j");
+    const id = $("[data-item-id][data-active]")?.getAttribute("data-item-id");
+    expect(id).toBeTruthy();
+    await act(async () => root.render(<div />));
+    saveViewState("thread:pi:r1", { scrollTop: 123 });
+    await act(async () => root.render(<ThreadView sessionKey="pi:r1" tree={treeFor("pi:r1")} />));
+    await settle();
+    expect($("[data-item-id][data-active]")?.getAttribute("data-item-id")).toBe(id);
+    // land-at-latest (scrollTop = scrollHeight) must not override the restored position.
+    expect(($("[data-thread-scroller]") as HTMLElement).scrollTop).toBe(123);
+  });
+
+  it("thread: the highlight follows its turn even after live turns slide the window", async () => {
+    await act(async () =>
+      root.render(<ThreadView sessionKey="pi:r2" tree={longTree("pi:r2", 30)} />),
+    );
+    await settle();
+    await key("k"); // highlight the latest item
+    const id = $("[data-item-id][data-active]")?.getAttribute("data-item-id");
+    await act(async () => root.render(<div />));
+    // A new turn arrived while away: the 12-item window shifted by one.
+    await act(async () =>
+      root.render(<ThreadView sessionKey="pi:r2" tree={longTree("pi:r2", 31)} />),
+    );
+    await settle();
+    expect($("[data-item-id][data-active]")?.getAttribute("data-item-id")).toBe(id);
+  });
+
+  it("Goal board: the brushed row survives a remount", async () => {
+    const board = () => <GoalBody workstream="ws" id="g" data={goal} agents={[]} />;
+    await act(async () => root.render(board()));
+    await settle();
+    await key("k");
+    await key("j");
+    const row = $('[data-outline-row][aria-current="true"]')?.getAttribute("data-outline-row");
+    await act(async () => root.render(<div />));
+    await act(async () => root.render(board()));
+    await settle();
+    expect($('[data-outline-row][aria-current="true"]')?.getAttribute("data-outline-row")).toBe(
+      row,
+    );
+  });
+
+  it("Next: scroll is saved even when the list was empty on first mount", async () => {
+    const page = (items: Parameters<typeof NextView>[0]["items"]) => (
+      <main style={{ overflow: "auto", height: "100px" }}>
+        <NextView items={items} onOpen={() => {}} keysEnabled={false} />
+      </main>
+    );
+    await act(async () => root.render(page([])));
+    await act(async () =>
+      root.render(
+        page([
+          {
+            id: "n1",
+            source: "mu",
+            kind: "human_needed",
+            urgency: 80,
+            title: "Decide",
+            summary: "s",
+            actions: [],
+            updatedAt: "2026-01-01T00:00:00Z",
+          },
+        ]),
+      ),
+    );
+    const main = container.querySelector("main") as HTMLElement;
+    main.scrollTop = 40;
+    await act(async () => {
+      main.dispatchEvent(new Event("scroll"));
+    });
+    expect(loadViewState("next").scrollTop).toBe(40);
   });
 });
