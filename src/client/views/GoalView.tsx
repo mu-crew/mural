@@ -1,5 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { AgentSummary, GoalData, ReturnPort, WorkNode } from "../../shared/types";
+import type {
+  ActionTarget,
+  AgentSummary,
+  GoalData,
+  ReturnPort,
+  SessionBinding,
+  WorkNode,
+} from "../../shared/types";
 import { FocusBar, type GoalPick } from "../components/FocusBar";
 import { GutterSvg } from "../components/GutterSvg";
 import { ProvenanceBands } from "../components/ProvenanceBands";
@@ -60,6 +67,13 @@ export interface GoalViewProps {
   onAllGoals?: () => void;
   onOpenTask?: (taskKey: string) => void;
   onOpenSession?: (sessionKey: string, turn?: string) => void;
+  /** Steering for the peek thread (target / jump / binding), so live agents stay steerable. */
+  steerFor?: (sessionKey: string) => {
+    binding?: SessionBinding;
+    target?: ActionTarget;
+    jumpTarget?: string;
+    blocked: boolean;
+  };
 }
 
 /** Thread to peek at for a task: active binding first, then any binding, then a live owner. */
@@ -189,6 +203,7 @@ export function GoalBody({
   onAllGoals,
   onOpenTask,
   onOpenSession,
+  steerFor,
 }: GoalViewProps & { data: GoalData }) {
   const goalKey = data.goalKey;
   const goalStateKey = `goal:${goalKey}`;
@@ -814,6 +829,7 @@ export function GoalBody({
               <ThreadView
                 key={peek.sessionKey}
                 sessionKey={peek.sessionKey}
+                {...(steerFor?.(peek.sessionKey) ?? {})}
                 telemetry={agents.find((a) => a.sessionKey === peek.sessionKey)?.telemetry}
                 agentState={agents.find((a) => a.sessionKey === peek.sessionKey)?.state}
                 {...(peek.turn ? { turn: peek.turn } : {})}

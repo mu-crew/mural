@@ -89,6 +89,13 @@ function actionTargetForAgent(agent: AgentSummary): ActionTarget | undefined {
   return undefined;
 }
 
+export interface ThreadSteer {
+  binding?: SessionBinding;
+  target?: ActionTarget;
+  jumpTarget?: string;
+  blocked: boolean;
+}
+
 export function lookupAgent(agents: AgentSummary[], key?: string): AgentSummary | undefined {
   return key ? agents.find((a) => a.sessionKey === key || a.id === key) : undefined;
 }
@@ -437,24 +444,35 @@ export function App() {
 
   const findAgent = useCallback((idOrKey?: string) => lookupAgent(allAgents, idOrKey), [allAgents]);
 
+  /** Steering props for a thread (full view or Goal peek): target, jump, binding, blocked. */
+  const steerFor = useCallback(
+    (sessionKey: string, given?: SessionBinding): ThreadSteer => {
+      const agent = findAgent(sessionKey);
+      const target = agent ? actionTargetForAgent(agent) : undefined;
+      const binding = given ?? (agent ? bindingFromAgent(agent, sessionKey) : undefined);
+      return {
+        ...(binding ? { binding } : {}),
+        ...(target ? { target } : {}),
+        ...(agent?.jumpTarget ? { jumpTarget: agent.jumpTarget } : {}),
+        blocked:
+          agent?.state === "blocked" || agent?.state === "permission" || agent?.state === "input",
+      };
+    },
+    [findAgent],
+  );
+
   const openSession = useCallback(
     (
       sessionKey: string,
       given?: SessionBinding,
       extra?: { workstream?: string; current?: string; turn?: string; branch?: string },
     ) => {
-      const agent = findAgent(sessionKey);
-      const target = agent ? actionTargetForAgent(agent) : undefined;
-      const binding = given ?? (agent ? bindingFromAgent(agent, sessionKey) : undefined);
-      const parsed = splitTaskKey(binding?.taskKey ?? undefined);
+      const steer = steerFor(sessionKey, given);
+      const parsed = splitTaskKey(steer.binding?.taskKey ?? undefined);
       setDetail({
         kind: "thread",
         sessionKey,
-        ...(binding ? { binding } : {}),
-        ...(target ? { target } : {}),
-        ...(agent?.jumpTarget ? { jumpTarget: agent.jumpTarget } : {}),
-        blocked:
-          agent?.state === "blocked" || agent?.state === "permission" || agent?.state === "input",
+        ...steer,
         ...(extra?.workstream || parsed
           ? { workstream: extra?.workstream ?? (parsed?.workstream as string) }
           : {}),
@@ -463,7 +481,7 @@ export function App() {
         ...(extra?.branch ? { branch: extra.branch } : {}),
       });
     },
-    [findAgent],
+    [steerFor],
   );
 
   // Browser Back/Forward (also what Alt+[ / Alt+] trigger): restore state from the hash.
@@ -826,6 +844,7 @@ export function App() {
                 id={goal.id}
                 selected={goal.selected}
                 agents={allAgents}
+                steerFor={steerFor}
                 keysEnabled={keysEnabled}
                 onSelect={(selected) => setGoal((g) => (g ? { ...g, selected } : g))}
                 onAllGoals={showAllGoals}
