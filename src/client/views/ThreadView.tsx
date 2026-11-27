@@ -1170,7 +1170,7 @@ function ThreadBody({
                       />
                     ) : (
                       <span data-thinking-spinner className="font-medium text-sky-200">
-                        Thinking…
+                        Working…
                       </span>
                     )}
                   </div>
