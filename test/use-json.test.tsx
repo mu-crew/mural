@@ -53,6 +53,26 @@ describe("useJson", () => {
     await act(async () => root.unmount());
   });
 
+  it("re-picking the SAME url after null never replays its old error (goal pin case)", async () => {
+    const status: Record<string, number> = { "/a": 404 };
+    vi.stubGlobal(
+      "fetch",
+      async (u: string) => new Response(JSON.stringify({ v: u }), { status: status[u] ?? 500 }),
+    );
+    const root = createRoot(document.createElement("div"));
+    await act(async () => root.render(<Probe url="/a" />));
+    await settle();
+    expect(seen.at(-1)).toMatchObject({ state: "error", status: 404 });
+    await act(async () => root.render(<Probe url={null} />));
+    status["/a"] = 200;
+    seen = [];
+    await act(async () => root.render(<Probe url="/a" />));
+    expect(seen[0]).toEqual({ state: "loading" });
+    await settle();
+    expect(seen.at(-1)).toEqual({ state: "ok", data: { v: "/a" } });
+    await act(async () => root.unmount());
+  });
+
   it("keeps the last good data when a background refresh fails", async () => {
     let fail = false;
     vi.stubGlobal("fetch", async () =>

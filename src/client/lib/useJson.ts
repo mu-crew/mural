@@ -15,7 +15,11 @@ export function useJson<T>(url: string | null, refreshKey?: string | number): Lo
   const [r, setR] = useState<{ url: string; loaded: Loaded<T> } | null>(null);
   useEffect(() => {
     void refreshKey;
-    if (!url) return;
+    if (!url) {
+      // Forget the last result: re-picking the same URL later must load, not replay it.
+      setR(null);
+      return;
+    }
     const ctl = new AbortController();
     fetch(url, { signal: ctl.signal })
       .then(async (res) => {
