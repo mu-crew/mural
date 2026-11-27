@@ -117,6 +117,8 @@ export interface ThreadViewProps {
   /** `?turn=` — prompt/turn to scroll to (restored from history, Prompt Rail, Goal links). */
   turn?: string | undefined;
   onTurnChange?: (turnId: string) => void;
+  /** Embedded (e.g. Goal peek): open artifacts in the parent's panel instead of a nested one. */
+  onOpenPreview?: ((t: PreviewTarget) => void) | undefined;
   /** Live agent telemetry (model/context/cache/cost); `tree.cwd` fills the cwd. */
   telemetry?: AgentTelemetry | undefined;
   /** Live agent state (`busy` / `working` / `running` / `starting`) for the thinking spinner. */
@@ -577,6 +579,7 @@ function ThreadBody({
   initialBranchOpen,
   turn,
   onTurnChange,
+  onOpenPreview,
   telemetry,
   agentState,
 }: ThreadViewProps & {
@@ -612,10 +615,11 @@ function ThreadBody({
   }, []);
   const openPreview = useCallback(
     (t: PreviewTarget) => {
+      if (onOpenPreview) return onOpenPreview(t);
       pushSide();
       setPreview(t);
     },
-    [pushSide],
+    [pushSide, onOpenPreview],
   );
   const sideBack = () => {
     const prev = sideStack[sideStack.length - 1];

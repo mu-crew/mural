@@ -7,8 +7,10 @@ import type {
   SessionBinding,
   WorkNode,
 } from "../../shared/types";
+import { ArtifactPreview } from "../components/ArtifactPreview";
 import { FocusBar, type GoalPick } from "../components/FocusBar";
 import { GutterSvg } from "../components/GutterSvg";
+import { FileLinksContext } from "../components/Markdown";
 import { ProvenanceBands } from "../components/ProvenanceBands";
 import { ResizablePanel } from "../components/ResizablePanel";
 import { TopologyStrip } from "../components/TopologyStrip";
@@ -24,6 +26,7 @@ import {
   WaveMark,
 } from "../components/Vocab";
 import { WRITE_LABEL, type WriteKind, WriteModal } from "../components/WriteModals";
+import type { PreviewTarget } from "../lib/artifacts";
 import {
   BUCKET_LABEL,
   buildOutline,
@@ -52,6 +55,8 @@ const BUCKETS = Object.keys(BUCKET_LABEL) as RosterBucket[];
 export interface Peek {
   sessionKey: string;
   turn?: string | undefined;
+  /** An artifact opened from the peeked thread: shown in the peek slot, ← back to the thread. */
+  preview?: PreviewTarget | undefined;
 }
 
 export interface GoalViewProps {
@@ -256,7 +261,8 @@ export function GoalBody({
   stackRef.current = peekStack;
   const openPeek = useCallback((p: Peek) => {
     const cur = peekRef.current;
-    if (cur && cur.sessionKey !== p.sessionKey) setPeekStack((st) => [...st.slice(-19), cur]);
+    if (cur && (cur.sessionKey !== p.sessionKey || cur.preview !== p.preview))
+      setPeekStack((st) => [...st.slice(-19), cur]);
     setPeek(p);
   }, []);
   const closePeek = useCallback(() => {
@@ -896,7 +902,25 @@ export function GoalBody({
             }}
           />
         )}
-        {peek && (
+        {peek?.preview && (
+          <div data-peek data-peek-preview className="contents">
+            <FileLinksContext.Provider
+              value={{
+                openFile: (r) => openPeek({ ...peek, preview: { type: "file", ...r } }),
+                openHtml: (html, title) =>
+                  openPeek({ ...peek, preview: { type: "html", html, title } }),
+              }}
+            >
+              <ArtifactPreview
+                target={peek.preview}
+                sessionKey={peek.sessionKey}
+                onClose={closePeek}
+                onBack={peekBack}
+              />
+            </FileLinksContext.Provider>
+          </div>
+        )}
+        {peek && !peek.preview && (
           <div data-peek className="contents">
             <ResizablePanel
               label="Thread peek"
@@ -923,6 +947,7 @@ export function GoalBody({
                 agentState={agents.find((a) => a.sessionKey === peek.sessionKey)?.state}
                 {...(peek.turn ? { turn: peek.turn } : {})}
                 onTurnChange={(t) => setPeek((p) => (p ? { ...p, turn: t } : p))}
+                onOpenPreview={(t) => openPeek({ ...peek, preview: t })}
               />
             </ResizablePanel>
           </div>
