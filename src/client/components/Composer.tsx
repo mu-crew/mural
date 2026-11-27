@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type {
   ActionResult,
   ActionTarget,
@@ -35,10 +35,10 @@ export function composerMode(
 }
 
 const TONE: Record<Tone, string> = {
-  success: "text-green-400",
-  warning: "text-yellow-400",
-  error: "text-red-400",
-  note: "text-zinc-400",
+  success: "border-emerald-500/50 bg-zinc-950/95 text-emerald-300",
+  warning: "border-amber-500/60 bg-zinc-950/95 text-amber-200",
+  error: "border-red-500/60 bg-zinc-950/95 text-red-300",
+  note: "border-zinc-700 bg-zinc-950/95 text-zinc-300",
 };
 
 const KINDS: NonNullable<InlineComment["kind"]>[] = ["issue", "suggestion", "question", "nit"];
@@ -248,9 +248,16 @@ export function Composer({
   const sendReview = () =>
     run("feedback", { target, comments: drafts }, () => onMarkSent?.(drafts.map((c) => c.id)));
 
+  // Auto-dismiss non-error status toasts after 3.5s (errors & client-pickers stay until dismissed).
+  useEffect(() => {
+    if (!status || status.tone === "error" || status.clients?.length) return;
+    const t = setTimeout(() => setStatus(null), 3500);
+    return () => clearTimeout(t);
+  }, [status]);
+
   const btn = "rounded px-3 py-1 text-sm disabled:opacity-40";
   return (
-    <div data-composer className="border-t border-zinc-700 bg-zinc-900 p-2">
+    <div data-composer className="relative border-t border-zinc-700 bg-zinc-900 p-2">
       <div className="mx-auto w-full max-w-[46rem]">
         {historical && (
           <div
@@ -473,19 +480,27 @@ export function Composer({
           <div
             role="status"
             data-status={status.tone}
-            className={`mt-2 text-xs ${TONE[status.tone]}`}
+            className={`pointer-events-auto absolute right-3 -top-9 z-20 flex max-w-[90vw] items-center gap-2 rounded-md border px-2.5 py-1 text-xs shadow-lg ${TONE[status.tone]}`}
           >
-            {status.text}
+            <span className="truncate">{status.text}</span>
             {status.clients?.map((c) => (
               <button
                 type="button"
                 key={c}
                 onClick={() => jump(c)}
-                className="ml-2 rounded border border-zinc-600 px-1 text-zinc-300"
+                className="shrink-0 rounded border border-zinc-600 px-1.5 py-0.5 text-zinc-200 hover:bg-zinc-800"
               >
                 {c}
               </button>
             ))}
+            <button
+              type="button"
+              aria-label="Dismiss status"
+              onClick={() => setStatus(null)}
+              className="shrink-0 text-zinc-500 hover:text-zinc-200"
+            >
+              ×
+            </button>
           </div>
         )}
       </div>
