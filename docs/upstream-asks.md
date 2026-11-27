@@ -22,6 +22,8 @@ Recorded 2026-11-27, against `mu` 5.7.0 and `murmur` 3.0 in `/Users/mtrojer/hack
 | 12 | pi | `pi --fork <src> --at-entry / --before-entry <id> --session-id <uuid>`, `originEntryId` in the header, prompt-1 flush (fsj U5) | Missing feature | Forwarded to pi as an external ask, with the requirement that a fork emits its own OSC 7577 resume record (Rex / vtmux restore) |
 | 13 | mu | Typed action context `{initiator, onBehalfOf, origin, actionId}` on register / spawn / note (fsj U6) | Missing provenance | Needs a design first (sync v3, shared with #14) |
 | 14 | mu | Typed `DecisionSet` + per-unit landing receipt, sync v3 (fsj U7) | Missing record | Needs a design first (sync v3, shared with #13) |
+| 15 | mu | Keep-driving settle entries carry the structured list of shown answers (`details.shown`) | Missing record: returns from settles are corroborated from text | Open |
+| 16 | pi | Code mode records each nested tool's result id (e.g. `mu_delegate`'s `call_id`) in `details.calls[]` | Missing record: code-mode-issued calls have no caller turn | Open |
 
 Status updated 2026-11-27 against mu main `a3003d25` and murmur main `61d4824`, neither
 published to npm yet. mural uses the SDKs through `file:` links to the sibling repos and the
@@ -239,4 +241,24 @@ Recorded from the approved [fork / split / join spec](design/fork-split-join-spe
 - **#12 (U5) pi entry-level fork.** Stock RPC `fork` only cuts before a user message, in its own process, and writes no file for prompt-1 forks. Ask: `pi --fork <src> [--at-entry <id> | --before-entry <id>] --session-id <uuid>`, with `originEntryId` + position in the child header and prompt-1 forks flushed. mural today: whole-session fork only; historical branches read-only.
 - **#13 (U6) mu typed action context.** mural can only pass `--caller mural:<id>` and `--author mural`. Ask: `{initiator, onBehalfOf, origin, actionId}` on register / spawn / note, exposed on the receipt read surface.
 - **#14 (U7) mu typed DecisionSet.** Ask: a validated decision record (`kept ∪ dropped ∪ deferred = candidates`, `supersedes`, per-unit `source_sha → landed_sha`), synced in segment v3. mural today: dashed `JOIN [v1]` / `LANDED [v1]` notes, migrated when it lands.
+
+## 15. mu: keep-driving settles carry no structured `shown` list
+
+**What breaks.** `settleBody` (`extension/settle-events.ts`) returns `{head, blocks, shown}`, but `nudge.ts` `entry()` writes the `mu-keep-driving` custom message with `content` only. `shown` goes only to the in-memory `delivered()` callback. A reader of the transcript can't tell which answers a settle delivered, except by matching answer headers in text. A report that quotes another call's header then looks like a second delivery.
+
+**mural today** (`src/server/adapters/session/pi-jsonl.ts`, `841dca0`). It uses `details.shown` / `details.calls` when present. Otherwise, a header counts only if it starts a block, names the call's own task, and the settle's own head names the call as consumed. This under-reports (shown as unknown, never claimed) in "Another event came before…" blocks and in follow-up wave settles whose head names no ids.
+
+**Ask.** Write `details: { shown: body.shown }` on the `mu-keep-driving` entry.
+
+**Verify.** A settle that shows answer A, where A's report quotes B's header, records `shown = [A]`.
+
+## 16. pi: code mode records no per-call result mapping
+
+**What breaks.** A code-mode tool result's `details` is `{calls: [{id, name, args, status, durationMs, error?}], fullOutputPath}`: one row per nested tool invocation, without the nested tool's result. So a `mu_delegate` issued from code mode leaves no record of which call id it created. mu's call row doesn't store the pi `toolCallId` either (`extension/delegate.ts`). A count of invocations isn't a mapping, and ids printed in the output can be echoes.
+
+**mural today** (`841dca0`). Code-mode-issued calls get no caller turn, so their `LAUNCH` slots stay unverified.
+
+**Ask.** Record each nested tool's structured result details (at least `mu_delegate`'s `call_id`) in `details.calls[]`. Or mu could store the caller's tool call id on the call row.
+
+**Verify.** A code-mode script that issues two `mu_delegate` calls leaves both call ids in its tool result details.
 
