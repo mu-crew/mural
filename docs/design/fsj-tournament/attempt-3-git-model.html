@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Attempt 3 · Git model · mockup</title>
+<style>
+  :root { --bg:#09090b; --panel:#18181b; --line:#27272a; --fg:#e4e4e7; --mute:#71717a;
+          --sky:#38bdf8; --amber:#f59e0b; --em:#34d399; --red:#f87171; --vio:#a78bfa; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--fg); font:13px/1.45 ui-sans-serif,system-ui,sans-serif; }
+  .mono { font-family:ui-monospace,SFMono-Regular,Menlo,monospace; }
+  header { display:flex; gap:12px; align-items:center; padding:8px 14px; border-bottom:1px solid var(--line); background:#111113; }
+  header b { font-family:ui-monospace,Menlo,monospace; }
+  .pill { border:1px solid var(--line); border-radius:999px; padding:0 8px; color:var(--mute); font-size:12px; }
+  main { display:grid; grid-template-columns: 1fr 1.25fr; min-height:calc(100vh - 74px); }
+  section { padding:10px 14px; border-right:1px solid var(--line); }
+  h2 { font-size:12px; text-transform:uppercase; letter-spacing:.06em; color:var(--mute); margin:4px 0 10px; }
+  .row { display:flex; gap:8px; align-items:baseline; padding:3px 6px; border-radius:4px; white-space:nowrap; }
+  .row.sel { background:#1e293b; outline:1px solid #334155; }
+  .gut { color:#52525b; width:48px; display:inline-block; }
+  .task { border-left:3px solid var(--sky); padding-left:6px; }
+  .ok { color:var(--em); } .bad { color:var(--red); } .warn { color:var(--amber); } .run { color:var(--sky); } .m { color:var(--mute); }
+  .dropped { color:var(--mute); text-decoration:line-through; }
+  .dashed { border-bottom:1px dashed var(--amber); }
+  .rcpt { font-size:11px; color:var(--mute); border:1px solid var(--line); border-radius:3px; padding:0 4px; }
+  .cols { display:grid; grid-template-columns:repeat(3,1fr); gap:8px; }
+  .card { background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:8px; }
+  .card.kept { border-color:var(--em); box-shadow:0 0 0 1px var(--em) inset; }
+  .card.drop { opacity:.55; }
+  .card.cur { outline:2px solid var(--sky); }
+  .card h3 { margin:0 0 4px; font-size:13px; }
+  .art { background:#0f0f12; border:1px solid var(--line); border-radius:4px; padding:6px; margin:6px 0; font-size:12px; white-space:pre-wrap; }
+  .states { display:grid; grid-template-columns:auto 1fr; gap:1px 8px; font-size:12px; }
+  footer { border-top:1px solid var(--line); padding:6px 14px; color:var(--mute); font-size:12px; }
+  kbd { font-family:ui-monospace,Menlo,monospace; border:1px solid #3f3f46; border-bottom-width:2px; border-radius:3px; padding:0 4px; color:var(--fg); }
+  textarea { width:100%; background:#0f0f12; color:var(--fg); border:1px solid var(--line); border-radius:4px; font:12px ui-monospace,Menlo,monospace; }
+  pre.rec { background:#0f0f12; border:1px solid var(--line); border-radius:6px; padding:8px; font-size:11.5px; overflow:auto; }
+</style>
+</head>
+<body>
+<header>
+  <span class="m">Goal</span><b>▭ crew-rex/fix-pane-leak</b>
+  <span class="pill">open · 0/3 blockers closed</span>
+  <span class="pill">⑂ ×3 group g-01JDX8</span>
+  <span class="pill warn">≠ 1 conflict</span>
+  <span style="margin-left:auto" class="m">mockup · attempt 3 (git model) · no network</span>
+</header>
+<main>
+  <section>
+    <h2>Goal outline · git-log lanes</h2>
+    <div class="row task"><span class="gut mono"></span><span class="mono">▭ crew-rex/fix-pane-leak</span><span class="m">open</span></div>
+    <div class="row sel"><span class="gut mono">├─</span><span>⑂ ×3 <span class="mono">g-01JDX8</span> from π <span class="mono">019f…@9c0d11</span> · <span class="mono">4c1e9a0</span></span>
+      <span class="ok">2 available</span><span class="m">· 1 open</span><span class="warn">≠1</span><kbd>m</kbd></div>
+    <div class="row"><span class="gut mono">│ ├─</span><span>b1 ⑂ π fork-a</span><span class="m mono">+4 turns +2 commits</span><span class="ok">available</span><span class="rcpt">entry · durable</span></div>
+    <div class="row"><span class="gut mono">│ ├─</span><span>b2 ⑂ π fork-b</span><span class="m mono">+6 turns +1 commit</span><span class="ok">available</span><span class="warn">≠ b1 (user)</span></div>
+    <div class="row"><span class="gut mono">│ ╰─</span><span>b3 ⑂ π fork-c</span><span class="m mono">+1 turn · aborted</span><span class="m">inactive · no artifact</span></div>
+    <div class="row"><span class="gut mono">├─</span><span>◇ ❐ ×8 <span class="mono">wave fsj-q</span></span><span class="ok">6✓</span><span class="bad">1✗</span><span class="m">1… · returned 5/8</span></div>
+    <div class="row"><span class="gut mono">├─</span><span>▭ ×4 split <span class="mono">f1..f4</span> base <span class="mono">a1b2c3d</span></span><span class="run">2 running</span><span class="dashed warn">≠ f2/f3 same file (inferred)</span></div>
+    <div class="row"><span class="gut mono">╰─</span><span>⊕ <span class="mono">m-01JDW0</span> pick f1</span><span class="ok">accepted</span><span class="ok">landed 9e8d7c6</span><span class="rcpt">git:cherry · entity · durable</span></div>
+
+    <h2 style="margin-top:18px">Next (pinned goal first)</h2>
+    <div class="row"><span>⊕ merge ready <span class="mono">g-01JDX8</span> (2/3 available)</span><kbd>m</kbd></div>
+    <div class="row"><span class="warn">≠ conflict in g-01JDX8: b1 vs b2 root cause</span></div>
+    <div class="row"><span class="m">⑂ b2 behind base by 3 turns</span></div>
+    <div class="row"><span>landed m-01JDW0 → close goal?</span><kbd>C</kbd></div>
+
+    <h2 style="margin-top:18px">State receipts (kept separate)</h2>
+    <div class="states">
+      <span class="ok">available</span><span>head has an artifact (entry / result note / commits)</span>
+      <span class="run">returned ⇠</span><span>delivered into the base chat (settle, or <span class="mono">[mural merge m-…]</span> tag)</span>
+      <span class="ok">accepted ⊕</span><span>MERGE record on the Goal (kept, dropped + why, conflicts, result)</span>
+      <span class="ok">landed</span><span>code only: patch-equivalent on target, or merger CLOSE sha</span>
+      <span class="m">dropped</span><span>close --as rejected --why, or a MERGE <span class="mono">dropped:</span> line</span>
+      <span class="m">inactive</span><span>no recorded fate (never shown as “abandoned”)</span>
+    </div>
+  </section>
+
+  <section>
+    <h2>Merge review · <span class="mono">#/merge/crew-rex/fix-pane-leak/g-01JDX8</span> · strategy <b id="strat">pick</b></h2>
+    <div class="cols" id="cols">
+      <div class="card" data-i="0">
+        <h3>b1 ⑂ π fork-a <span class="ok">available</span></h3>
+        <div class="m mono">base 9c0d11 · 4c1e9a0 → +2 commits</div>
+        <div class="art">Root cause: reaper never releases the lease when the pane closes before claim. Repro + fix in 3f2a1bc.</div>
+        <div class="mono m">3f2a1bc fix: release lease on pane close<br>8d01e2a test: repro pane-close race<br>src/reaper.ts +18 −3 · test/reaper.test.ts +41</div>
+        <div class="warn">≠ b2 root cause (user)</div>
+      </div>
+      <div class="card" data-i="1">
+        <h3>b2 ⑂ π fork-b <span class="ok">available</span></h3>
+        <div class="m mono">base 9c0d11 · 4c1e9a0 → +1 commit · base moved +3 turns</div>
+        <div class="art">The leak only reproduces under --mule; add a retry on claim.</div>
+        <div class="mono m">c41d9f0 retry claim on mule<br>src/agents/claim.ts +9 −1</div>
+        <div class="warn">≠ b1 root cause (user)</div>
+      </div>
+      <div class="card" data-i="2">
+        <h3>b3 ⑂ π fork-c <span class="m">inactive</span></h3>
+        <div class="m mono">base 9c0d11 · +1 turn (aborted)</div>
+        <div class="art m">no artifact</div>
+      </div>
+    </div>
+    <div style="margin-top:10px" class="m">Kept <b id="nk">0</b> · dropped <b id="nd">0</b> · each drop needs a reason · <kbd>w</kbd> refuses an unresolved ≠ on a kept branch</div>
+    <label class="m" for="why">why</label>
+    <textarea id="why" rows="2">b1 has a deterministic repro; b2 masks the race.</textarea>
+    <pre class="rec mono" id="rec"></pre>
+  </section>
+</main>
+<footer>
+  <kbd>j</kbd>/<kbd>k</kbd> branch · <kbd>Space</kbd> keep · <kbd>1</kbd>–<kbd>9</kbd> pick only · <kbd>x</kbd> drop (reason) · <kbd>X</kbd> drop all without artifact ·
+  <kbd>!</kbd> conflict · <kbd>d</kbd> diff · <kbd>a</kbd> artifact entry · <kbd>w</kbd> write merge · <kbd>r</kbd> return to base chat · <kbd>Esc</kbd> back
+</footer>
+<script>
+  const names = ["b1 session:pi:7a10…@e91f0a commit:3f2a1bc", "b2 session:pi:7a11…@4410ee commit:c41d9f0", "b3 session:pi:7a12…"];
+  const st = ["", "", ""]; const why = ["", "", ""]; let cur = 0;
+  const cards = [...document.querySelectorAll(".card")];
+  function render() {
+    cards.forEach((c, i) => { c.classList.toggle("cur", i === cur); c.classList.toggle("kept", st[i] === "k"); c.classList.toggle("drop", st[i] === "d"); });
+    const kept = st.filter((s) => s === "k").length, drop = st.filter((s) => s === "d").length;
+    document.getElementById("nk").textContent = kept; document.getElementById("nd").textContent = drop;
+    const strat = kept === 0 ? "none" : kept === 1 ? "pick" : "combine";
+    document.getElementById("strat").textContent = strat;
+    let out = "MERGE m-01JDY2 into crew-rex/fix-pane-leak strategy:" + strat + " group:g-01JDX8\n";
+    st.forEach((s, i) => { if (s === "k") out += "kept: " + names[i] + "\n"; });
+    st.forEach((s, i) => { if (s === "d") out += "dropped: " + names[i].split(" ")[0] + " — " + why[i] + "\n"; });
+    if (st[0] === "k" && st[1] === "d") out += "conflict: b1≠b2 root cause (user) — resolved: b1\n";
+    out += "why:\n" + document.getElementById("why").value;
+    document.getElementById("rec").textContent = out;
+  }
+  addEventListener("keydown", (e) => {
+    if (e.target.tagName === "TEXTAREA") return;
+    if (e.key === "j" || e.key === "ArrowRight") cur = Math.min(2, cur + 1);
+    else if (e.key === "k" || e.key === "ArrowLeft") cur = Math.max(0, cur - 1);
+    else if (e.key === " ") { st[cur] = st[cur] === "k" ? "" : "k"; e.preventDefault(); }
+    else if (/^[1-3]$/.test(e.key)) { const p = +e.key - 1; st.forEach((_, i) => { if (i === p) st[i] = "k"; else if (st[i] === "k") st[i] = ""; }); cur = p; }
+    else if (e.key === "x") { const r = prompt("Drop reason (required)", cur === 1 ? "fixes symptom only" : ""); if (r) { st[cur] = "d"; why[cur] = r; } }
+    else if (e.key === "X") { st[2] = "d"; why[2] = "no artifact (aborted after 1 turn)"; }
+    else return;
+    render();
+  });
+  document.getElementById("why").addEventListener("input", render);
+  render();
+</script>
+</body>
+</html>
