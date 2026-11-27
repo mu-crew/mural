@@ -12,6 +12,7 @@ import type {
 import { ArtifactPreview } from "../components/ArtifactPreview";
 import { FocusBar, type GoalPick } from "../components/FocusBar";
 import { GutterSvg } from "../components/GutterSvg";
+import { JoinReview } from "../components/JoinReview";
 import { LandingPanel } from "../components/LandingPanel";
 import { FileLinksContext } from "../components/Markdown";
 import { ProvenanceBands } from "../components/ProvenanceBands";
@@ -377,6 +378,11 @@ export function GoalBody({
   const bands = useMemo(() => buildBands(data.provenance), [data.provenance]);
   const taskBands = useMemo(() => bandsByTask(bands), [bands]);
   const [write, setWrite] = useState<WriteKind | null>(null);
+  const sets = data.sets ?? [];
+  const [reviewId, setReviewId] = useState<string | null>(null);
+  const reviewSet = sets.find((s) => s.id === reviewId);
+  const setsRef = useRef(sets);
+  setsRef.current = sets;
   const nodeByKey = useMemo(() => new Map(data.nodes.map((n) => [n.key, n])), [data.nodes]);
   const waveCount = useMemo(() => {
     const m = new Map<string, number>();
@@ -476,7 +482,10 @@ export function GoalBody({
         openRow(brushed);
       } else if (e.key === "z") setExpanded((x) => !x);
       else if (e.key === "u") toGoal();
-      else if (e.key === "/") {
+      else if ((e.key === "v" || e.key === "J") && setsRef.current.length > 0) {
+        e.preventDefault();
+        setReviewId((setsRef.current.find((s) => !s.decision) ?? setsRef.current[0])?.id ?? null);
+      } else if (e.key === "/") {
         e.preventDefault();
         filterInput.current?.focus();
       } else if (e.key === "Escape") {
@@ -639,6 +648,82 @@ export function GoalBody({
             keysEnabled={keysEnabled}
             refreshKey={data.nodes.map((n) => `${n.key}:${n.status}`).join(",")}
           />
+          {sets.length > 0 && (
+            <section
+              aria-label="Candidate sets"
+              data-sets
+              className="border-b border-zinc-800 px-3 py-1.5 text-xs"
+            >
+              {sets.map((s) => {
+                const seen = s.slots.filter((x) => x.observed).length;
+                return (
+                  <div
+                    key={s.id}
+                    data-set={s.id}
+                    className="flex flex-wrap items-center gap-2 py-0.5"
+                  >
+                    <span className="text-zinc-400">
+                      {s.kind === "fork"
+                        ? GLYPH.fork
+                        : s.kind === "wave"
+                          ? `❐ ×${s.slots.length}`
+                          : "▭"}
+                    </span>
+                    <span className="font-mono text-zinc-200">{s.id}</span>
+                    <span data-set-tally className="text-zinc-500">
+                      {seen} observed
+                      {seen < s.slots.length ? (
+                        <span
+                          data-launch-requested
+                          className="ml-1 rounded border border-dashed border-zinc-600 px-1"
+                        >
+                          {s.slots.length - seen} launch requested
+                        </span>
+                      ) : null}
+                    </span>
+                    {s.decision ? (
+                      <span
+                        data-set-decision
+                        title={s.decision.receipt}
+                        className="rounded border border-dashed border-zinc-600 px-1 text-zinc-300"
+                      >
+                        decided · recorded by mural (note, unvalidated)
+                      </span>
+                    ) : (
+                      <span className="text-zinc-500">undecided</span>
+                    )}
+                    <button
+                      type="button"
+                      data-open-review={s.id}
+                      onClick={() => setReviewId(s.id)}
+                      className="rounded border border-zinc-700 px-1 text-zinc-300 hover:bg-zinc-800"
+                    >
+                      Join review (v)
+                    </button>
+                  </div>
+                );
+              })}
+            </section>
+          )}
+          {(data.acceptances ?? []).map((a) => (
+            <p
+              key={a.seq}
+              data-untyped-acceptance
+              title={`note #${a.seq} by ${a.author}`}
+              className="border-b border-dashed border-zinc-800 px-3 py-0.5 text-xs text-zinc-500"
+            >
+              untyped acceptance · {a.text.slice(0, 120)}
+            </p>
+          ))}
+          {reviewSet && (
+            <JoinReview
+              key={reviewSet.id}
+              workstream={workstream}
+              goal={id}
+              set={reviewSet}
+              onClose={() => setReviewId(null)}
+            />
+          )}
           {liveOwnerList.length + orchestrators.length > 0 && (
             <section
               aria-label="Active agents"

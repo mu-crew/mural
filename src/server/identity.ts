@@ -5,7 +5,9 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 
-export const MURAL_AUTHOR = "mural";
+import { MURAL_AUTHOR } from "../shared/conventions.js";
+
+export { MURAL_AUTHOR };
 
 export function installationIdPath(env: NodeJS.ProcessEnv = process.env): string {
   const home = env.HOME || homedir();

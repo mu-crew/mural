@@ -48,6 +48,7 @@ import {
 } from "./adapters/session/resolve.js";
 import { denied, isTooBroadRoot } from "./files.js";
 import { buildGoal, type GoalCandidate, rankGoals } from "./goals.js";
+import { MURAL_AUTHOR } from "./identity.js";
 import type { Landed } from "./landing.js";
 import { classifyRole } from "./roles.js";
 
@@ -141,6 +142,8 @@ export interface Projector {
   feedback(target: ActionTarget, comments: InlineComment[], note?: string): Promise<ActionResult>;
   taskNote(ws: string, id: string, text: string, review?: boolean): Promise<ActionResult>;
   closeTask(spec: CloseSpec): Promise<ActionResult>;
+  /** Write a JOIN [v1] note as mural; a byte-identical earlier note makes a retry a no-op. */
+  join(ws: string, id: string, text: string): Promise<ActionResult>;
   landed(ws: string, id: string, landed: Landed): Promise<ActionResult>;
   model(target: ActionTarget, model: string, effort?: string): Promise<ActionResult>;
   promote(spec: PromoteSpec): Promise<ActionResult>;
@@ -1042,8 +1045,10 @@ export function createProjector(o: ProjectorOptions): Projector {
               .map((c) => `${c.workstream}/${c.task}`),
           )
         )?.data ?? {};
+      const notes = (await o.mu.readTaskDetail(ws, id)).data?.notes;
       const data = buildGoal({
         provenance,
+        ...(notes ? { notes } : {}),
         reportLengthOf: (k) => reports[k],
         graph: gr.data,
         id,
@@ -1305,6 +1310,13 @@ export function createProjector(o: ProjectorOptions): Projector {
       serial(`task:${ws}/${id}`, () => o.actions.taskNote(ws, id, text, { review })),
     closeTask: (spec) =>
       serial(`task:${spec.workstream}/${spec.task}`, () => o.actions.close(spec)),
+    join: (ws, id, text) =>
+      serial(`task:${ws}/${id}`, async () => {
+        const nd = (await o.mu.readTaskDetail(ws, id)).data;
+        if (nd?.notes.some((n) => n.author === MURAL_AUTHOR && n.text === text))
+          return { ok: true, code: "ok", message: "already recorded" };
+        return o.actions.taskNote(ws, id, text, { review: true });
+      }),
     landed: (ws, id, l) => serial(`task:${ws}/${id}`, () => o.actions.landed(ws, id, l)),
     model: (t, model, effort) => serial(targetKey(t), () => o.actions.model(t, model, effort)),
     promote: (spec) =>

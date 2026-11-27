@@ -1,0 +1,383 @@
+// Join Review (spec §5): a keyboard-first, paged roster that resolves a candidate set into
+// one recorded decision. Every candidate is decided explicitly (y keep / n drop / d defer);
+// `a` stays disabled until kept ∪ dropped ∪ deferred = candidates, so an unread, hidden or
+// untouched item is never an implicit drop (refutation r10). At most two full previews.
+import { useEffect, useMemo, useRef, useState } from "react";
+import { formatJoin, type Verdict } from "../../shared/conventions";
+import type { ActionResult, GoalSet, SetSlot, TaskDetail } from "../../shared/types";
+import { describeResult, postAction } from "../lib/api";
+import { BUCKET_LABEL, pageRows, rosterBucket } from "../lib/goal-layout";
+import { navIndex } from "../lib/nav";
+import { useEscapeCapture } from "../lib/useEscapeCapture";
+import { useJson } from "../lib/useJson";
+
+export const JOIN_PAGE = 10;
+export const MAX_PREVIEWS = 2;
+const RECORDED_LABEL = "recorded by mural (note, unvalidated)";
+
+const KEY_VERDICT: Record<string, Verdict> = { y: "keep", n: "drop", d: "defer" };
+const TONE: Record<Verdict, string> = {
+  keep: "border-emerald-500/60 text-emerald-300",
+  drop: "border-red-500/60 text-red-300",
+  defer: "border-amber-500/60 text-amber-300",
+};
+
+/** Roster state label: delegate results use the roster buckets, `●` for answered. */
+export function slotState(s: SetSlot): string {
+  if (!s.observed) return "launch requested";
+  if (s.via === "delegate")
+    return BUCKET_LABEL[
+      rosterBucket({
+        callId: s.callId ?? "",
+        taskKey: s.taskKey ?? "",
+        state: s.state ?? "",
+        ...(s.verdict ? { verdict: s.verdict } : {}),
+      })
+    ].toLowerCase();
+  return s.state ?? "observed";
+}
+
+const textOf = (s: SetSlot) => `${s.ref} ${s.label ?? ""} ${slotState(s)}`.toLowerCase();
+
+function Preview({ slot, onUnpin }: { slot: SetSlot; onUnpin: () => void }) {
+  const [ws, id] = (slot.taskKey ?? "").split("/");
+  const task = useJson<TaskDetail>(
+    slot.taskKey && ws && id
+      ? `/api/tasks/${encodeURIComponent(ws)}/${encodeURIComponent(id)}`
+      : null,
+  );
+  const report =
+    task.state === "ok"
+      ? [...task.data.notes].reverse().find((n) => n.kind === "report")
+      : undefined;
+  return (
+    <article
+      data-join-preview={slot.ref}
+      className="flex min-h-0 min-w-0 flex-1 flex-col rounded border border-zinc-700 p-2 text-xs"
+    >
+      <header className="flex items-center gap-2">
+        <span className="font-mono text-zinc-200">{slot.ref}</span>
+        <span className="text-zinc-400">{slotState(slot)}</span>
+        <button
+          type="button"
+          onClick={onUnpin}
+          className="ml-auto text-zinc-500 hover:text-zinc-200"
+        >
+          unpin
+        </button>
+      </header>
+      {report ? (
+        <pre
+          data-preview-body
+          className="mt-1 max-h-72 overflow-auto whitespace-pre-wrap text-zinc-300"
+        >
+          {report.text}
+        </pre>
+      ) : (
+        <p data-preview-missing className="mt-1 text-zinc-500">
+          {!slot.observed
+            ? "launch requested, not observed: no source yet"
+            : !slot.taskKey
+              ? `${slot.via ?? "slot"}: no report note to show`
+              : task.state === "loading"
+                ? "loading…"
+                : "source missing: no report note readable"}
+        </p>
+      )}
+    </article>
+  );
+}
+
+export function JoinReview({
+  workstream,
+  goal,
+  set,
+  onClose,
+  onRecorded,
+  post = postAction,
+}: {
+  workstream: string;
+  goal: string;
+  set: GoalSet;
+  onClose: () => void;
+  onRecorded?: () => void;
+  post?: (path: string, body: unknown) => Promise<ActionResult>;
+}) {
+  const [cursor, setCursor] = useState(0);
+  const [filter, setFilter] = useState("");
+  const [decisions, setDecisions] = useState<ReadonlyMap<string, Verdict>>(new Map());
+  const [pins, setPins] = useState<string[]>([]);
+  const [rationale, setRationale] = useState("");
+  const [result, setResult] = useState<{ ok: boolean; text: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const root = useRef<HTMLElement>(null);
+  const filterInput = useRef<HTMLInputElement>(null);
+  const rationaleInput = useRef<HTMLInputElement>(null);
+
+  const shown = useMemo(() => {
+    const q = filter.trim().toLowerCase();
+    return q ? set.slots.filter((s) => textOf(s).includes(q)) : set.slots;
+  }, [set.slots, filter]);
+  const at = shown.length ? Math.min(cursor, shown.length - 1) : -1;
+  const pages = Math.max(1, Math.ceil(shown.length / JOIN_PAGE));
+  const page = at < 0 ? 0 : Math.floor(at / JOIN_PAGE);
+  const pageSlots = pageRows(shown, page, JOIN_PAGE);
+  const undecided = set.slots.filter((s) => !decisions.has(s.ref));
+  const complete = undecided.length === 0;
+  const prior = new Map(set.decision?.entries.map((e) => [e.ref, e.verdict]));
+  const repo = useMemo(() => {
+    try {
+      const v = JSON.parse(localStorage.getItem(`landing:${workstream}/${goal}`) ?? "{}") as {
+        repo?: string;
+      };
+      return v.repo?.startsWith("/") ? v.repo : "";
+    } catch {
+      return "";
+    }
+  }, [workstream, goal]);
+
+  useEscapeCapture(true, () => {
+    const a = document.activeElement;
+    if (a instanceof HTMLElement && root.current?.contains(a) && a.tagName === "INPUT") a.blur();
+    else onClose();
+  });
+
+  const decide = (v: Verdict) => {
+    const s = shown[at];
+    if (!s) return;
+    const n = new Map(decisions);
+    if (n.get(s.ref) === v) n.delete(s.ref);
+    else n.set(s.ref, v);
+    setDecisions(n);
+    setResult(null);
+  };
+  const pin = () => {
+    const s = shown[at];
+    if (!s) return;
+    setPins((p) =>
+      p.includes(s.ref) ? p.filter((x) => x !== s.ref) : [...p, s.ref].slice(-MAX_PREVIEWS),
+    );
+  };
+  const record = async () => {
+    if (!complete || busy) return;
+    setBusy(true);
+    const text = formatJoin({
+      set: set.id,
+      ...(set.decision ? { supersedes: set.decision.seq } : {}),
+      entries: set.slots.map((s) => ({
+        verdict: decisions.get(s.ref) as Verdict,
+        ref: s.ref,
+        reason: rationale,
+      })),
+      evidence: [],
+      rationale,
+    });
+    const r = await post("join", { workstream, task: goal, text, ...(repo ? { repo } : {}) });
+    setBusy(false);
+    const d = describeResult(r);
+    setResult({
+      ok: r.ok,
+      text: r.ok ? `${RECORDED_LABEL}${r.message ? ` · ${r.message}` : ""}` : d.text,
+    });
+    if (r.ok) onRecorded?.();
+  };
+
+  const act = useRef({ decide, pin, record });
+  act.current = { decide, pin, record };
+  const nav = useRef({ at, shown: shown.length, pages });
+  nav.current = { at, shown: shown.length, pages };
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement | null;
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (t && (["INPUT", "TEXTAREA", "SELECT"].includes(t.tagName) || t.isContentEditable)) return;
+      const n = navIndex(e.key, Math.max(nav.current.at, 0), nav.current.shown);
+      if (n !== null) setCursor(n);
+      else if (e.key in KEY_VERDICT) act.current.decide(KEY_VERDICT[e.key] as Verdict);
+      else if (e.key === "p") act.current.pin();
+      else if (e.key === "]" || e.key === "[") {
+        const d = e.key === "]" ? JOIN_PAGE : -JOIN_PAGE;
+        setCursor(Math.max(0, Math.min(nav.current.shown - 1, Math.max(nav.current.at, 0) + d)));
+      } else if (e.key === "/") filterInput.current?.focus();
+      else if (e.key === "r") rationaleInput.current?.focus();
+      else if (e.key === "a") void act.current.record();
+      else return;
+      e.preventDefault();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: re-run when the cursor moves
+  useEffect(() => {
+    root.current
+      ?.querySelector<HTMLElement>('[aria-current="true"]')
+      ?.scrollIntoView?.({ block: "nearest" });
+  }, [at]);
+
+  const pinned = pins
+    .map((r) => set.slots.find((s) => s.ref === r))
+    .filter((s): s is SetSlot => !!s);
+
+  return (
+    <section
+      ref={root}
+      data-join-review={set.id}
+      aria-label={`Join review ${set.id}`}
+      className="flex flex-col gap-2 border-b border-zinc-700 bg-zinc-950 p-3 text-xs text-zinc-300"
+    >
+      <header className="flex flex-wrap items-center gap-2">
+        <span className="font-medium text-zinc-100">
+          Join review · {set.kind} set {set.id}
+        </span>
+        <span data-join-progress className="text-zinc-400">
+          {set.slots.length - undecided.length}/{set.slots.length} decided
+          {filter && undecided.length > 0 ? ` · ${undecided.length} undecided overall` : ""}
+        </span>
+        {set.decision && (
+          <span
+            data-join-prior
+            title={set.decision.receipt}
+            className="rounded border border-dashed border-zinc-600 px-1 text-zinc-400"
+          >
+            earlier decision · {RECORDED_LABEL}
+          </span>
+        )}
+        <input
+          ref={filterInput}
+          type="search"
+          aria-label="Filter candidates"
+          placeholder="/ filter"
+          value={filter}
+          onChange={(e) => {
+            setFilter(e.target.value);
+            setCursor(0);
+          }}
+          className="w-32 rounded border border-zinc-700 bg-zinc-950 px-1"
+        />
+        <button
+          type="button"
+          onClick={onClose}
+          className="ml-auto text-zinc-500 hover:text-zinc-200"
+        >
+          Esc close
+        </button>
+      </header>
+      <ul data-join-roster aria-label="Candidates" className="flex flex-col">
+        {pageSlots.map((s) => {
+          const v = decisions.get(s.ref);
+          const cur = shown[at]?.ref === s.ref;
+          return (
+            <li
+              key={s.ref}
+              data-join-row={s.ref}
+              data-decision={v}
+              data-pinned={pins.includes(s.ref) ? "true" : undefined}
+              aria-current={cur ? "true" : undefined}
+              className={`flex items-center gap-2 border px-2 py-0.5 ${
+                cur ? "border-sky-500/70 bg-sky-500/10" : "border-transparent"
+              } ${s.observed ? "" : "border-dashed text-zinc-500"}`}
+            >
+              <span className="w-24 shrink-0 font-mono text-zinc-200">
+                {v ? (
+                  <span data-verdict={v} className={`mr-1 rounded border px-1 ${TONE[v]}`}>
+                    {v}
+                  </span>
+                ) : null}
+              </span>
+              <span className="font-mono">{s.ref}</span>
+              <span className="min-w-0 flex-1 truncate">{s.label ?? ""}</span>
+              <span
+                data-state
+                className={`rounded border px-1 ${s.observed ? "border-zinc-600" : "border-dashed border-zinc-600"}`}
+              >
+                {slotState(s)}
+              </span>
+              {s.verdict && <span data-verdict-label>{s.verdict}</span>}
+              {s.via === "delegate" && s.state === "done" && (
+                <span data-report-length className="text-zinc-500">
+                  {s.reportLength !== undefined ? `${s.reportLength} chars` : "report missing"}
+                </span>
+              )}
+              <span data-receipts className="text-zinc-500">
+                {s.observed ? `seen via ${s.via}` : "not observed"}
+                {s.returned ? " · ⇠ returned" : ""}
+                {prior.get(s.ref) ? ` · earlier: ${prior.get(s.ref)}` : ""}
+              </span>
+            </li>
+          );
+        })}
+        {shown.length === 0 && <li className="text-zinc-500">No candidates match.</li>}
+      </ul>
+      <nav className="flex items-center gap-2 text-zinc-400" aria-label="Roster pages">
+        <button
+          type="button"
+          disabled={page === 0}
+          onClick={() => setCursor((page - 1) * JOIN_PAGE)}
+          className="rounded border border-zinc-700 px-1 disabled:opacity-40"
+        >
+          Prev
+        </button>
+        <span data-join-page>
+          {page + 1}/{pages}
+        </span>
+        <button
+          type="button"
+          disabled={page >= pages - 1}
+          onClick={() => setCursor((page + 1) * JOIN_PAGE)}
+          className="rounded border border-zinc-700 px-1 disabled:opacity-40"
+        >
+          Next
+        </button>
+        <span className="text-zinc-600">
+          j/k move · y keep · n drop · d defer · p pin ({pins.length}/{MAX_PREVIEWS}) · [ ] page · a
+          record
+        </span>
+      </nav>
+      {pinned.length > 0 && (
+        <div data-join-previews className="flex gap-2">
+          {pinned.map((s) => (
+            <Preview
+              key={s.ref}
+              slot={s}
+              onUnpin={() => setPins((p) => p.filter((x) => x !== s.ref))}
+            />
+          ))}
+        </div>
+      )}
+      <div className="flex flex-wrap items-center gap-2">
+        <input
+          ref={rationaleInput}
+          aria-label="Rationale"
+          placeholder="r rationale"
+          value={rationale}
+          onChange={(e) => setRationale(e.target.value)}
+          className="min-w-64 flex-1 rounded border border-zinc-700 bg-zinc-950 px-1 py-0.5"
+        />
+        <button
+          type="button"
+          data-join-record
+          disabled={!complete || busy}
+          onClick={() => void record()}
+          title={
+            complete ? "Record decision (a)" : `${undecided.length} candidates still undecided`
+          }
+          className="rounded border border-sky-500/60 px-2 py-0.5 text-sky-300 disabled:opacity-40"
+        >
+          a · Record decision
+        </button>
+        <span className="text-zinc-500">
+          {repo ? `dirty check: ${repo}` : "worktree not checked (set a repo in Landing)"}
+        </span>
+      </div>
+      {result && (
+        <p
+          role={result.ok ? "status" : "alert"}
+          data-join-result
+          className={`${result.ok ? "rounded border border-dashed border-zinc-600 px-1 text-zinc-300" : "text-red-400"}`}
+        >
+          {result.text}
+        </p>
+      )}
+    </section>
+  );
+}

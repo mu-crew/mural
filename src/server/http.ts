@@ -5,6 +5,7 @@ import { extname, join, normalize, resolve, sep } from "node:path";
 import { serve } from "@hono/node-server";
 import { Hono } from "hono";
 import { streamSSE } from "hono/streaming";
+import { MURAL_AUTHOR, parseJoin } from "../shared/conventions.js";
 import type { ActionTarget, InlineComment } from "../shared/types.js";
 import type { PromoteSpec } from "./actions.js";
 import { type BeautifyRunner, beautifyTask } from "./beautify.js";
@@ -248,6 +249,41 @@ export function createApp(opts: AppOptions): Hono {
         verified: "attested",
       }),
     );
+  });
+  app.post("/api/actions/join", async (c) => {
+    const b = await body(c);
+    if (
+      !b ||
+      !isString(b.workstream) ||
+      !isString(b.task) ||
+      !NAME.test(b.workstream) ||
+      !NAME.test(b.task) ||
+      !isString(b.text)
+    )
+      return bad(c, "need { workstream, task, text, repo? }");
+    const g = await projector.goal(b.workstream, b.task);
+    if (!g.ok) return c.json({ error: g.message }, g.status);
+    // Server-side completeness: kept ∪ dropped ∪ deferred must equal the set's candidates.
+    const set = g.data.sets?.find(
+      (s) => s.id === /^JOIN \[v1\] set=(\S+)/.exec(b.text as string)?.[1],
+    );
+    const refs = new Set(set?.slots.map((s) => s.ref));
+    const j = parseJoin({ author: MURAL_AUTHOR, text: b.text }, (r) => refs.has(r));
+    if (!set || !j || j.entries.length !== refs.size)
+      return c.json({
+        ok: false,
+        code: "refused",
+        message: "not a complete JOIN [v1] for a set on this goal",
+      });
+    const repo = absPath(isString(b.repo) && b.repo !== "" ? b.repo : undefined);
+    if (repo) {
+      const st = await git(repo, ["status", "--porcelain"]);
+      if (st.code !== 0)
+        return c.json({ ok: false, code: "refused", message: `git status failed in ${repo}` });
+      if (st.stdout.trim() !== "")
+        return c.json({ ok: false, code: "refused", message: `dirty worktree: ${repo}` });
+    }
+    return c.json(await projector.join(b.workstream, b.task, b.text));
   });
   app.post("/api/actions/close", async (c) => {
     const b = await body(c);

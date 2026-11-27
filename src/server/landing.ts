@@ -1,6 +1,7 @@
 // Landing evidence (spec docs/design/fork-split-join-spec.md §4/§6). Read-only git via
 // execFile argv arrays (never a shell, never a mutating verb) and the pure close guard.
 import { execFile } from "node:child_process";
+import { type Landed, parseLanded } from "../shared/conventions.js";
 import type { GoalData } from "../shared/types.js";
 
 export interface GitRun {
@@ -96,38 +97,8 @@ export async function resolveTip(git: Git, i: TipInputs): Promise<Tip | null> {
   return null;
 }
 
-// ---- LANDED [v1] record (spec §4) ------------------------------------------
-
-export interface Landed {
-  unit: string;
-  sourceSha: string;
-  repo: string;
-  ref: string;
-  landed: string;
-  verified: "ancestor" | "attested";
-}
-
-export function formatLanded(l: Landed): string {
-  return `LANDED [v1] unit=${l.unit}@${l.sourceSha} target=${l.repo}:${l.ref} landed=${l.landed} verified=${l.verified}`;
-}
-
-const LANDED_RE =
-  /^LANDED \[v1\] unit=(\S+)@([0-9a-f]{7,40}) target=(\S+):(\S+) landed=([0-9a-f]{7,40}) verified=(ancestor|attested)$/;
-
-/** Parsed only when line 1 is the exact sentinel form and the author is `mural`. */
-export function parseLanded(n: { author: string; text: string }): Landed | null {
-  if (n.author !== "mural") return null;
-  const m = LANDED_RE.exec(n.text.split("\n")[0] ?? "");
-  if (!m) return null;
-  return {
-    unit: m[1] as string,
-    sourceSha: m[2] as string,
-    repo: m[3] as string,
-    ref: m[4] as string,
-    landed: m[5] as string,
-    verified: m[6] as Landed["verified"],
-  };
-}
+// LANDED [v1] lives in ../shared/conventions.ts with LAUNCH/JOIN.
+export { formatLanded, type Landed, parseLanded } from "../shared/conventions.js";
 
 // ---- Ladder ----------------------------------------------------------------
 

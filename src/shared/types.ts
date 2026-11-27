@@ -467,6 +467,47 @@ export interface GoalFork {
   receipt: Receipt;
 }
 
+/** How a launch slot was observed (spec §2 item 3): never inferred from the LAUNCH note alone. */
+export type SlotVia = "parentSession" | "spawn" | "delegate" | "task";
+
+export interface SetSlot {
+  /** Typed ref as written in the LAUNCH note (the candidate id in a JOIN). */
+  ref: string;
+  /** False until observed: drawn dashed as "launch requested". */
+  observed: boolean;
+  via?: SlotVia;
+  label?: string;
+  /** Delegate call state / task status, when observed. */
+  state?: string;
+  verdict?: string;
+  reportLength?: number;
+  callId?: string;
+  taskKey?: string;
+  sessionKey?: string;
+  returned?: boolean;
+  offBranchDelivery?: boolean;
+}
+
+export interface GoalDecision {
+  /** Seq of the JOIN note (latest valid one wins). */
+  seq: number;
+  entries: { verdict: "keep" | "drop" | "defer"; ref: string; reason: string }[];
+  rationale: string;
+  /** `mural-convention:review-note`: dashed until mu ships typed decisions. */
+  receipt: "mural-convention:review-note";
+}
+
+/** A candidate set read from a strict `LAUNCH [v1]` note on the Goal. */
+export interface GoalSet {
+  id: string;
+  kind: "fork" | "wave" | "subtasks";
+  source: string;
+  noteSeq: number;
+  receipt: "mural-convention:launch-note";
+  slots: SetSlot[];
+  decision?: GoalDecision;
+}
+
 /** One mu op attributed to an exact harness session (and turn) by upstream provenance. */
 export interface Provenance {
   sessionKey: string;
@@ -506,6 +547,10 @@ export interface GoalData {
   waves: GoalWave[];
   returns: ReturnPort[];
   forks: GoalFork[];
+  /** Candidate sets from `LAUNCH [v1]` notes (spec §4). */
+  sets?: GoalSet[];
+  /** Prose `ACCEPT:` notes: shown as "untyped acceptance", never upgraded. */
+  acceptances?: { seq: number; author: string; text: string }[];
   /** Exact session/turn attribution of mu ops on the cone's tasks, oldest first. */
   provenance: Provenance[];
   /** Live-only owner bindings (explicitly marked durability: "live_only"). */
