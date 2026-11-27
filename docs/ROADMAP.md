@@ -106,6 +106,7 @@ Shipped from dogfooding v0.4.0 on the `mural-demo` playground and live crews.
 ## Upstream asks
 
 Work that belongs in `mu` / `murmur` (never papered over in mural) is tracked in
-[upstream-asks.md](upstream-asks.md): idle-pane reporting (murmur), ctl model switching,
-a recorded orchestrator role, and `LogRow.workstreamName` (mu).
+[upstream-asks.md](upstream-asks.md): idle-pane reporting and a non-writing status read
+(murmur); ctl model switching, a recorded orchestrator role, `LogRow.workstreamName`, and an
+actor/intent ops query (mu).
 

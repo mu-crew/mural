@@ -12,6 +12,8 @@ Recorded 2026-11-27, against `mu` 5.7.0 and `murmur` 3.0 in `/Users/mtrojer/hack
 | 2 | mu | A ctl command to switch model / effort on a running pi agent | Missing feature |
 | 3 | mu | Record an orchestrator role for interactive sessions, not just `--orchestrator` spawns | Missing provenance |
 | 4 | mu | `LogRow.workstreamName` returns the raw op key, not the workstream | Bug: contract mismatch |
+| 5 | murmur | A status read that does not write (`localStatus` syncs the store) | Missing read API |
+| 6 | mu | Query ops by actor session / intent / workstream | Missing read API |
 
 ---
 
@@ -111,3 +113,40 @@ the key in one place in mu), or fix the doc comment if `key` is the intended con
 
 **Verify.** `listLogs(db, { limit: 5 })` rows have `workstreamName === "crew-rex"` for keys
 under `crew-rex/…`; mural can drop the prefix parsing.
+
+## 5. murmur: no status read that doesn't write
+
+**Seen.** The SDK's `localStatus(store, …)` calls `readLocal`, which runs `store.syncLocal`, an
+immediate write transaction (`murmur/src/local.ts:422`, `murmur/src/store.ts:838`). It needs a
+writable store, and opening one writable can migrate or reset the store. That breaks mural's
+rule: read through the SDK, write only through the CLI.
+
+**mural today.** It polls `murmur status --json` via `execFile` (80–110 ms per call), so murmur's
+own CLI does its bookkeeping write. The SDK store is opened `{ readonly: true }`, only for the
+version check and `glance` (`src/server/adapters/murmur.ts`).
+
+**Ask.** A pure read, e.g. `readStatus(store, identity, now)` on a read-only store, using the
+recorded `since` values without syncing (or `syncLocal` behind an explicit opt-in). Live tmux
+panes not yet recorded can carry `since = now` and a `recorded: false` flag.
+
+**Verify.** `openStore({ readonly: true })` + the new read returns the same panes as
+`murmur status --json`, and the store file's mtime / WAL stay unchanged.
+
+## 6. mu: no query for ops by actor session, intent and workstream
+
+**Seen.** To attribute orchestrator roles, mural needs "which sessions issued `task.add` /
+`agent.spawn` / … and in which workstream". The SDK only offers `listLogs` (whole rows, with
+payloads), so mural reads a 20,000-row window and then follows new rows (`readOrchestrators`
+in `src/server/adapters/mu.ts`). The reviewer measured ~18 MiB of transient heap for 71
+matching rows on a copy of the local DB. Evidence older than the window is lost when mural restarts.
+
+**mural today.** It reads that window incrementally, filters to `ORCHESTRATION_INTENTS`
+(`src/shared/orchestration.ts`), and derives the workstream from the key prefix (see #4).
+
+**Ask.** A narrow read, e.g. `listActorOps(db, { intents, since })`, returning
+`{ seq, actorSession, intent, workstream }` with no payloads. Or, better still, #3 (a recorded
+role), which makes this query unnecessary for roles.
+
+**Verify.** One call returns every orchestration op by session without loading payloads; mural
+drops the window and the key parsing.
+
