@@ -30,6 +30,18 @@ node dist/cli.js [--port <port>] [--no-open]
 
 Start the server (`node dist/cli.js --no-open`), then `npm run dev` for Vite with HMR. Vite proxies `/api` and `/artifact` to `http://127.0.0.1:4317`.
 
+## Using mural
+
+- **Tabs**: `g n` Next · `g a` Agents · `g g` Graph · `g o` Goal. `?` lists every shortcut,
+  `Cmd+K` opens the palette, `A−`/`A+` zooms the UI.
+- **Lists**: `j`/`k` move the active box, `0`/`G` top / bottom, `Enter` opens, Back restores
+  where you were. Graph uses `h`/`j`/`k`/`l`.
+- **Comments**: `r` / `c` open a comment box; `⌘↵` sends now, `+ Outbox` batches for review.
+- **Side panel**: `←` / `Backspace` steps back through artifacts and drawer tabs.
+- **Agent roles**: ★ orchestrator (violet), ◇ delegate (fuchsia), ▪ worker (slate), ○ standalone;
+  a dashed badge means the role was inferred from mu ops rather than recorded.
+- `MURAL_BEAUTIFY_MODEL` overrides the Beautify model (default `anthropic/claude-haiku-5-5:low`).
+
 ## Docs
 
 - [Roadmap](docs/ROADMAP.md)

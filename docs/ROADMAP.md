@@ -67,6 +67,42 @@ In `Next` (and anywhere both appear: Agents, Cmd+K, Graph side panels), task ite
   - A smooth **drag-to-resize left handle** (width persisted in `localStorage`, clamped to sensible min/max).
   - An **Expand / Restore** button (and hotkey) toggling between saved width and full/wide reading mode for wide diffs and HTML reports, plus clean **Collapse** (`✕` / `Esc`).
 
+## v0.4.5 (dogfood release)
+
+Shipped from dogfooding v0.4.0 on the `mural-demo` playground and live crews.
+
+- **One keyboard model everywhere**: `j`/`k` (and arrows) move an active box with a blue ring
+  in Next, Agents, Goal list, Goal board, Task notes and Thread turns; the page scrolls to follow.
+  `0`/`Home` and `G`/`End` jump to top / bottom, `Enter` opens (Thread: expands a work run),
+  `r` replies to the active note / turn, `c` comments on the task / turn. Graph: `h`/`j`/`k`/`l`
+  spatial navigation with a camera that follows and a visible selection ring.
+- **Back remembers where you were**: the active box and scroll position are restored per view.
+- **Side-panel history**: `←` / `Backspace` in the right panel (artifact → linked artifact, drawer
+  tab → artifact) and in the Goal peek (thread → thread, thread → artifact).
+- **Artifacts**: relative links and images inside an artifact resolve against the artifact's own
+  directory first (then the session cwd; allowed roots still enforced). File-backed HTML loads
+  from its sandboxed `/artifact/…` URL so relative CSS / images / links work.
+- **Agent roles**: orchestrator / worker / delegate / standalone on every agent, with a receipt
+  (recorded by mu / murmur, or inferred from mu ops; inferred = dashed badge). One colour scheme
+  for agent boxes across Agents, Next, Goal and thread headers; workers sort last and can be
+  hidden. The Goal board shows the orchestrator next to its workers.
+- **Goal**: `← All goals` back to a keyboard-driven goal list (replaces the dropdown); stale or
+  out-of-filter pins fall back to the list; the peek is steerable, artifacts take over the peek
+  panel, and you can comment from it; a `? Legend` in the topology strip explains glyphs,
+  colours, lines and roles.
+- **Comments**: `⌘↵` posts / sends immediately and only lands in the Outbox on failure; `+ Outbox`
+  batches. Task review notes are filed as concise Markdown (no thread boilerplate). `c` / `r`
+  open an auto-focused comment box; task notes live-refresh without a reload.
+- **Thread**: diffs collapse smartly (latest run's small diffs open, older / large collapsed;
+  repeated edits to one file deduped), the working spinner and status toasts no longer take
+  layout space, popups dismiss on outside click, and a clearer "no steerable agent" banner.
+- **Beautify**: fast default model (`anthropic/claude-haiku-5-5:low`, override with
+  `MURAL_BEAUTIFY_MODEL`), formatting-only prompt, review comments kept out of the main note.
+- **Fonts**: Nerd Font / Apple Symbols fallbacks so TUI glyphs never render as tofu.
+- **Perf**: the Graph tab (React Flow + d3) is lazy-loaded; main bundle 870 kB → 671 kB.
+- **Tests**: happy-dom click-through tests for the side-panel history and the Goal peek; fixed a
+  stream race (a write landing before the first stat-poll baseline was missed).
+
 ## Upstream asks
 
 Work that belongs in `mu` / `murmur` (never papered over in mural) is tracked in
