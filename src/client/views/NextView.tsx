@@ -78,16 +78,22 @@ export function NextView({
   const shown = filterNext(items, filter);
   const sel = Math.min(index, Math.max(shown.length - 1, 0));
 
-  // Restore saved scroll position on mount and persist it as the user scrolls / leaves.
+  // Restore saved scroll position on mount and persist it as the user scrolls.
   useEffect(() => {
     const scroller = listRef.current?.closest("main");
     if (!scroller) return;
     const saved = loadViewState("next").scrollTop;
-    if (typeof saved === "number") scroller.scrollTop = saved;
+    let raf = 0;
+    if (typeof saved === "number") {
+      scroller.scrollTop = saved;
+      raf = requestAnimationFrame(() => {
+        scroller.scrollTop = saved;
+      });
+    }
     const onScroll = () => saveViewState("next", { scrollTop: scroller.scrollTop });
     scroller.addEventListener("scroll", onScroll, { passive: true });
     return () => {
-      saveViewState("next", { scrollTop: scroller.scrollTop });
+      cancelAnimationFrame(raf);
       scroller.removeEventListener("scroll", onScroll);
     };
   }, []);

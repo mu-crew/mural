@@ -71,11 +71,17 @@ function Body({
     const scroller = sectionRef.current;
     if (!scroller) return;
     const saved = loadViewState(viewKey).scrollTop;
-    if (typeof saved === "number") scroller.scrollTop = saved;
+    let raf = 0;
+    if (typeof saved === "number") {
+      scroller.scrollTop = saved;
+      raf = requestAnimationFrame(() => {
+        scroller.scrollTop = saved;
+      });
+    }
     const onScroll = () => saveViewState(viewKey, { scrollTop: scroller.scrollTop });
     scroller.addEventListener("scroll", onScroll, { passive: true });
     return () => {
-      saveViewState(viewKey, { scrollTop: scroller.scrollTop });
+      cancelAnimationFrame(raf);
       scroller.removeEventListener("scroll", onScroll);
     };
   }, [viewKey]);

@@ -51,11 +51,17 @@ export function AgentsView({ agents, onOpen, keysEnabled }: Props) {
     const scroller = listRef.current?.closest("main");
     if (!scroller) return;
     const saved = loadViewState("agents").scrollTop;
-    if (typeof saved === "number") scroller.scrollTop = saved;
+    let raf = 0;
+    if (typeof saved === "number") {
+      scroller.scrollTop = saved;
+      raf = requestAnimationFrame(() => {
+        scroller.scrollTop = saved;
+      });
+    }
     const onScroll = () => saveViewState("agents", { scrollTop: scroller.scrollTop });
     scroller.addEventListener("scroll", onScroll, { passive: true });
     return () => {
-      saveViewState("agents", { scrollTop: scroller.scrollTop });
+      cancelAnimationFrame(raf);
       scroller.removeEventListener("scroll", onScroll);
     };
   }, []);

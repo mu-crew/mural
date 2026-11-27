@@ -606,15 +606,19 @@ function ThreadBody({
   useEffect(() => {
     const el = scroller.current;
     if (!el) return;
+    let raf = 0;
     if (typeof savedScroll === "number") {
       el.scrollTop = savedScroll;
-      stuck.current = el.scrollHeight - el.scrollTop - el.clientHeight < 48;
-      setAtBottom(stuck.current);
+      raf = requestAnimationFrame(() => {
+        el.scrollTop = savedScroll;
+        stuck.current = el.scrollHeight - el.scrollTop - el.clientHeight < 48;
+        setAtBottom(stuck.current);
+      });
     }
     const onScroll = () => saveViewState(threadStateKey, { scrollTop: el.scrollTop });
     el.addEventListener("scroll", onScroll, { passive: true });
     return () => {
-      saveViewState(threadStateKey, { scrollTop: el.scrollTop });
+      cancelAnimationFrame(raf);
       el.removeEventListener("scroll", onScroll);
     };
   }, [threadStateKey, savedScroll]);
