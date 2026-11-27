@@ -30,6 +30,7 @@ import {
 } from "../components/Vocab";
 import { WRITE_LABEL, type WriteKind, WriteModal } from "../components/WriteModals";
 import type { PreviewTarget } from "../lib/artifacts";
+import { useComments } from "../lib/comments";
 import {
   BUCKET_LABEL,
   buildOutline,
@@ -110,6 +111,30 @@ function ReceiptBadge({ r }: { r: ReturnPort["receipt"] }) {
     >
       {r.precision} · {r.durability}
     </span>
+  );
+}
+
+/** Artifact opened from a peeked thread: comments land in that thread's review outbox. */
+function PeekArtifact({
+  target,
+  sessionKey,
+  onClose,
+  onBack,
+}: {
+  target: PreviewTarget;
+  sessionKey: string;
+  onClose: () => void;
+  onBack: () => void;
+}) {
+  const { add } = useComments(sessionKey);
+  return (
+    <ArtifactPreview
+      target={target}
+      sessionKey={sessionKey}
+      onClose={onClose}
+      onBack={onBack}
+      onAddComment={add}
+    />
   );
 }
 
@@ -929,7 +954,7 @@ export function GoalBody({
                   openPeek({ ...peek, preview: { type: "html", html, title } }),
               }}
             >
-              <ArtifactPreview
+              <PeekArtifact
                 target={peek.preview}
                 sessionKey={peek.sessionKey}
                 onClose={closePeek}
