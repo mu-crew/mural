@@ -86,8 +86,10 @@ interface Props {
 export function BranchSwitcher({ tree, viewLeafId, onSelect, defaultOpen = false }: Props) {
   const [open, setOpen] = useState(defaultOpen);
   const root = useRef<HTMLDivElement>(null);
-  useDismiss(open, root, () => setOpen(false));
   const opts = branchOptions(tree, viewLeafId);
+  // Only a renderable menu is an Esc layer: if branches vanish on a live refresh while it is
+  // open, a still-registered layer would silently freeze every view key.
+  useDismiss(open && opts.length >= 2, root, () => setOpen(false));
   if (opts.length < 2) return null;
   return (
     <div ref={root} className="relative" data-branch-switcher>

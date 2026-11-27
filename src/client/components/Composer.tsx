@@ -9,6 +9,7 @@ import type {
 } from "../../shared/types";
 import { describeResult, postAction, type Tone } from "../lib/api";
 import type { PastedImage } from "../lib/clipboard";
+import { sendStoredToAgent } from "../lib/outbox";
 import { useEscapeCapture } from "../lib/useEscapeCapture";
 import { ModelSelector } from "./ModelSelector";
 import { PastedImagePills, usePastedImages, withImageRefs } from "./PastedImages";
@@ -50,6 +51,7 @@ export function CommentBox({
   onSave,
   onSendNow,
   sendLabel = "Send now",
+  busy = false,
   onCancel,
 }: {
   label: string;
@@ -57,6 +59,8 @@ export function CommentBox({
   /** Immediate send/post bypass (⌘↵); falls back to Outbox only on failure. */
   onSendNow?: ((body: string, kind: InlineComment["kind"]) => void) | undefined;
   sendLabel?: string | undefined;
+  /** A send-now is in flight: no second send and no +Outbox copy of the same text. */
+  busy?: boolean | undefined;
   onCancel: () => void;
 }) {
   const [body, setBody] = useState("");
@@ -84,7 +88,7 @@ export function CommentBox({
         onPaste={paste.onPaste}
         onKeyDown={(e) => {
           if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
-            if (body.trim() || paste.images.length > 0) {
+            if (!busy && (body.trim() || paste.images.length > 0)) {
               e.preventDefault();
               const text = withImageRefs(body.trim(), paste.images);
               (onSendNow ?? onSave)(text, kind);
@@ -112,7 +116,7 @@ export function CommentBox({
             <button
               type="button"
               data-action="add-outbox"
-              disabled={!body.trim() && paste.images.length === 0}
+              disabled={busy || (!body.trim() && paste.images.length === 0)}
               onClick={() => onSave(withImageRefs(body.trim(), paste.images), kind)}
               className="ml-auto rounded border border-zinc-600 px-2 py-0.5 text-zinc-200 hover:bg-zinc-800 disabled:opacity-40"
             >
@@ -121,7 +125,7 @@ export function CommentBox({
             <button
               type="button"
               data-action="send-now"
-              disabled={!body.trim() && paste.images.length === 0}
+              disabled={busy || (!body.trim() && paste.images.length === 0)}
               onClick={() => onSendNow(withImageRefs(body.trim(), paste.images), kind)}
               className="rounded bg-blue-600 px-2 py-0.5 text-white hover:bg-blue-500 disabled:opacity-40"
             >
@@ -164,7 +168,6 @@ interface Props {
   /** Turn ids in the current view; comments whose turn is absent show as detached. */
   turnOrder?: string[];
   onRemoveComment?: (id: string) => void;
-  onMarkSent?: (ids: string[]) => void;
   /** `± N files` worktree pill (mu --worktree agents); hidden when absent or 0 files. */
   diffPill?: { files: number; additions: number; deletions: number } | undefined;
   onOpenDiff?: () => void;
@@ -200,7 +203,6 @@ export function Composer({
   comments = [],
   turnOrder,
   onRemoveComment,
-  onMarkSent,
   diffPill,
   onOpenDiff,
   post = postAction,
@@ -285,8 +287,24 @@ export function Composer({
   // Every abort puts the last sent prompt back in the box (if any), so abort -> edit -> resend is one flow.
   const abort = abortAndEdit;
   const jump = (client?: string) => run("jump", { jumpTarget, ...(client ? { client } : {}) });
-  const sendReview = () =>
-    run("feedback", { target, comments: drafts }, () => onMarkSent?.(drafts.map((c) => c.id)));
+  // Through the outbox state machine (draft -> sending -> sent), never a bare POST: the same
+  // ids can then never be delivered twice from here and the Review Outbox.
+  const sendReview = async () => {
+    if (!target || drafts.length === 0) return;
+    setBusy(true);
+    const r = await sendStoredToAgent(
+      drafts.map((c) => c.id),
+      target,
+      { post },
+    );
+    setBusy(false);
+    setStatus(
+      describeResult(
+        r ?? { ok: false, code: "failed", message: "nothing sendable (already in flight?)" },
+        jumpTarget ? { jumpTarget } : {},
+      ),
+    );
+  };
 
   // Auto-dismiss non-error status toasts after 3.5s (errors & client-pickers stay until dismissed).
   useEffect(() => {

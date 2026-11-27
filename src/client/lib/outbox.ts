@@ -407,6 +407,19 @@ export async function sendNow(
   return { persisted: true, result, item: rawGet().find((i) => i.id === item.id) };
 }
 
+/**
+ * Send stored outbox items (by id) to a live agent through the durable path, reading and
+ * writing the store directly. Used by the thread's "Send review" so it can never race the
+ * Review Outbox: items move draft -> sending -> sent | failed | indeterminate exactly once.
+ */
+export function sendStoredToAgent(
+  ids: string[],
+  target: ActionTarget,
+  opts: { post?: Poster } = {},
+): Promise<ActionResult | null> {
+  return sendToAgent(rawGet, saveOutbox, ids, { target }, opts);
+}
+
 /** One-line status for a send-now outcome. */
 export function sendNowNotice(o: SendNowOutcome, sentText: string): { ok: boolean; text: string } {
   if (!o.persisted)
@@ -481,10 +494,12 @@ export function useOutbox() {
       window.removeEventListener(OUTBOX_EVENT, onChange);
     };
   }, []);
-  const set = useCallback((next: OutboxItem[]) => {
+  // Returns whether the write persisted: dispatch must not POST if `sending` was not saved.
+  const set = useCallback((next: OutboxItem[]): boolean => {
     latest.current = next;
-    saveOutbox(next);
+    const ok = saveOutbox(next);
     setItems(next);
+    return ok;
   }, []);
   const get = useCallback(() => latest.current, []);
   return { items, get, set };

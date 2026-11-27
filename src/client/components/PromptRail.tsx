@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import type { ConversationTree } from "../../shared/types";
 import { modalOpen } from "../lib/keys";
-import { useEscapeCapture } from "../lib/useEscapeCapture";
+import { escapeLayerOpen, useEscapeCapture } from "../lib/useEscapeCapture";
 import { WRITE_LABEL, type WriteKind, WriteModal } from "./WriteModals";
 
 export interface BranchChoice {
@@ -137,7 +137,13 @@ export function PromptRail({
     const r = el.getBoundingClientRect();
     setPos({ top: r.top, right: Math.max(0, window.innerWidth - r.left + 4) });
   };
-  const popOpen = forkOpen !== null || menu !== null;
+  // A popover is an Esc layer only while its marker still renders (a live refresh can drop it).
+  const popOpen =
+    markers.length > 0 &&
+    ((forkOpen !== null &&
+      markers.some((m) => m.id === forkOpen && m.choices.length > 1) &&
+      !!onSelectBranch) ||
+      (menu !== null && markers.some((m) => m.id === menu)));
   const closePops = () => {
     setForkOpen(null);
     setMenu(null);
@@ -158,7 +164,15 @@ export function PromptRail({
   // biome-ignore lint/correctness/useExhaustiveDependencies: `ids` stands in for `markers`
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.altKey || e.metaKey || e.ctrlKey || typing(e.target) || modalOpen()) return;
+      if (
+        e.altKey ||
+        e.metaKey ||
+        e.ctrlKey ||
+        typing(e.target) ||
+        modalOpen() ||
+        escapeLayerOpen()
+      )
+        return;
       const dir = e.key === "[" ? -1 : e.key === "]" ? 1 : 0;
       if (!dir) return;
       const id = stepPrompt(markers, currentTurnId, dir);

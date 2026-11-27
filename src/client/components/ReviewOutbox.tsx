@@ -40,7 +40,7 @@ export function ReviewOutbox({
   items: OutboxItem[];
   agents: AgentSummary[];
   get: () => OutboxItem[];
-  set: (items: OutboxItem[]) => void;
+  set: (items: OutboxItem[]) => unknown;
   onClose?: () => void;
   /** Test seam; defaults to the real action client. */
   post?: Poster;
@@ -74,10 +74,11 @@ function GroupCard({
   group: OutboxGroup;
   agents: AgentSummary[];
   get: () => OutboxItem[];
-  set: (items: OutboxItem[]) => void;
+  set: (items: OutboxItem[]) => unknown;
   post: Poster | undefined;
 }) {
   const [confirming, setConfirming] = useState(false);
+  const [confirmingNote, setConfirmingNote] = useState(false);
   const [msg, setMsg] = useState("");
   const ids = g.items.map((i) => i.id);
   const busy = g.items.some((i) => i.state === "sending");
@@ -112,6 +113,9 @@ function GroupCard({
   };
   const onNote = async () => {
     if (!taskKey) return;
+    // An unknown delivery may already be on the task: re-filing needs an explicit confirm.
+    if (unknown && !confirmingNote) return setConfirmingNote(true);
+    setConfirmingNote(false);
     report(
       await fileAsNote(get, set, ids, taskKey, {
         ...opts(unknown),
@@ -191,8 +195,13 @@ function GroupCard({
           disabled={busy || !taskKey}
           title={taskKey ? "Record as a review note on the task" : "No task known for this group"}
           onClick={onNote}
+          {...(confirmingNote ? { "data-confirm-note": true } : {})}
         >
-          File as task note
+          {confirmingNote
+            ? "Confirm re-file as note"
+            : unknown
+              ? "File as note…"
+              : "File as task note"}
         </button>
         <button
           type="button"

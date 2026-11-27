@@ -345,6 +345,7 @@ function TurnCard({
   startComment,
   saveComment,
   sendComment,
+  sendBusy = false,
   cancelComment,
   prominence,
   actions,
@@ -362,6 +363,7 @@ function TurnCard({
   sendComment?:
     | ((body: string, kind: Parameters<ReturnType<typeof useComments>["add"]>[3]) => void)
     | undefined;
+  sendBusy?: boolean;
   cancelComment: () => void;
 }) {
   const mine =
@@ -417,6 +419,7 @@ function TurnCard({
             label={mine.label}
             onSave={saveComment}
             onSendNow={sendComment}
+            busy={sendBusy}
             onCancel={cancelComment}
           />
         )}
@@ -445,6 +448,7 @@ function TurnCard({
       label={mine.label}
       onSave={saveComment}
       onSendNow={sendComment}
+      busy={sendBusy}
       onCancel={cancelComment}
     />
   );
@@ -684,7 +688,7 @@ function ThreadBody({
   }, [threadStateKey]);
 
   const viewLeaf = picked ?? defaultLeaf(tree);
-  const { comments, add, remove, markSent } = useComments(sessionKey, viewLeaf ?? undefined);
+  const { comments, add, remove } = useComments(sessionKey, viewLeaf ?? undefined);
   const taskKey = binding?.taskKey ?? null;
   const parsedTask = splitKey(taskKey);
   const workstream = parsedTask?.workstream ?? crumbs?.workstream ?? null;
@@ -1029,12 +1033,14 @@ function ThreadBody({
   };
   // ⌘↵: persisted to the outbox before delivery (see sendNow); the box closes once saved.
   const sending = useRef(false);
+  const [sendingNow, setSendingNow] = useState(false);
   const sendComment =
     target && !historical
       ? (body: string, kind: Parameters<typeof add>[3]) => {
           if (!pending || sending.current) return;
           const p = pending;
           sending.current = true;
+          setSendingNow(true);
           const item: OutboxItem = {
             id: `c${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`,
             sessionKey,
@@ -1053,6 +1059,7 @@ function ThreadBody({
             })
             .finally(() => {
               sending.current = false;
+              setSendingNow(false);
             });
         }
       : undefined;
@@ -1071,6 +1078,7 @@ function ThreadBody({
       cancelComment={() => setPending(null)}
       saveComment={saveComment}
       sendComment={sendComment}
+      sendBusy={sendingNow}
       {...(prominence ? { prominence } : {})}
       narration={narration}
       actions={actionContext(
@@ -1133,6 +1141,7 @@ function ThreadBody({
             label={runPending.label}
             onSave={saveComment}
             onSendNow={sendComment}
+            busy={sendingNow}
             onCancel={() => setPending(null)}
           />
         )}
@@ -1414,7 +1423,6 @@ function ThreadBody({
                 comments={comments}
                 turnOrder={path.map((n) => n.id)}
                 onRemoveComment={remove}
-                onMarkSent={markSent}
                 diffPill={pill ?? undefined}
                 onOpenDiff={() => openTab("diff")}
                 telemetry={strip}

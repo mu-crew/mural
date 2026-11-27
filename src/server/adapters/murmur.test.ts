@@ -47,13 +47,16 @@ describe("murmur adapter", () => {
     });
   });
 
-  it("missing store -> not_initialized", async () => {
+  it("no store yet but the CLI read works (fresh init): status ok, glance unavailable", async () => {
     const { a } = mk({
       openStore: () => {
         throw Object.assign(new Error("nope"), { code: "ENOENT" });
       },
     });
-    expect((await a.readStatus()).health.status).toBe("not_initialized");
+    const r = await a.readStatus();
+    expect(r.health.status).toBe("ok");
+    expect(r.status?.panes).toHaveLength(1);
+    expect(a.readGlance(id("%1"))).toBeNull();
   });
 
   it("StoreTooNewError -> version_mismatch", async () => {
@@ -77,19 +80,17 @@ describe("murmur adapter", () => {
     expect((await a.readStatus()).health).toEqual({ status: "io_error", message: "boom" });
   });
 
-  it("a status error drops the store so the next read reopens", async () => {
+  it("a status error is reported and the next read recovers", async () => {
     let fail = true;
-    const { a, deps, store } = mk({
+    const { a } = mk({
       runStatus: async () => {
         if (fail) throw new Error("boom");
         return { counts: {}, panes: [pane], peers: [] };
       },
     });
     expect((await a.readStatus()).health.status).toBe("io_error");
-    expect(store.close).toHaveBeenCalledTimes(1);
     fail = false;
     expect((await a.readStatus()).health.status).toBe("ok");
-    expect(deps.openStore).toHaveBeenCalledTimes(2);
   });
 
   it("glance preserves SGR color codes and returns null for unknown pane", async () => {

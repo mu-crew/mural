@@ -160,9 +160,11 @@ function Body({
   };
   // ⌘↵: persisted to the outbox before delivery; the editor closes only once it is saved.
   const posting = useRef(false);
+  const [postingNow, setPostingNow] = useState(false);
   const postNow = async (body: string, kind: Parameters<typeof taskComment>[1]["kind"]) => {
     if (posting.current) return;
     posting.current = true;
+    setPostingNow(true);
     try {
       const o = await sendNow(makeItem(body, kind), {
         kind: "note",
@@ -175,6 +177,7 @@ function Body({
       if (n.ok) onPosted();
     } finally {
       posting.current = false;
+      setPostingNow(false);
     }
   };
   const commentBtn = (target: number | "task", label: string) =>
@@ -200,6 +203,7 @@ function Body({
         onSave={save}
         onSendNow={(b, k) => void postNow(b, k)}
         sendLabel="Post note"
+        busy={postingNow}
         onCancel={() => setCommenting(null)}
       />
     );
@@ -393,7 +397,8 @@ function useBeautify(detail: TaskDetail) {
       setMarkdown(j.markdown);
       setMode("beautified");
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      // A late failure for inputs that have since changed is as stale as a late success.
+      if (current.current === askedFor) setError(e instanceof Error ? e.message : String(e));
     } finally {
       setBusy(false);
     }

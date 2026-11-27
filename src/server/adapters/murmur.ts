@@ -110,12 +110,14 @@ export function createMurmurAdapter(overrides: Partial<MurmurDeps> = {}): Murmur
 
   async function readStatus(): Promise<{ health: AdapterHealth; status: sdk.Status | null }> {
     try {
+      // The CLI first: on a fresh `murmur init` it creates the store (or reports "not
+      // initialised"); the read-only store is then opened for the version check and glance.
+      const status = await d.runStatus();
       const s = ensureStore();
-      if (!s) {
+      if (!s && lastHealth.status === "version_mismatch") {
         lastStatus = null;
         return { health: lastHealth, status: null };
       }
-      const status = await d.runStatus();
       lastStatus = status;
       lastHealth = { status: "ok" };
       return { health: lastHealth, status };

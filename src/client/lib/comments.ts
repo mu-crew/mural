@@ -68,14 +68,6 @@ export function useComments(sessionKey: string, branchHeadId?: string) {
       },
     ]);
   const remove = (id: string) => commit((c) => c.filter((x) => x.id !== id));
-  const markSent = (ids: string[]) =>
-    commit((c) =>
-      c.map((x) =>
-        ids.includes(x.id)
-          ? { ...x, state: "sent", via: "agent", sentAt: new Date().toISOString() }
-          : x,
-      ),
-    );
   const inFlight = (i: OutboxItem) => i.state === "sending" || i.state === "indeterminate";
-  return { comments: items.filter((i) => !inFlight(i)).map(asComment), add, remove, markSent };
+  return { comments: items.filter((i) => !inFlight(i)).map(asComment), add, remove };
 }
