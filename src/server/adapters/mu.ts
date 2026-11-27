@@ -21,6 +21,7 @@ import {
   type TaskRow,
   WorkstreamNotFoundError,
 } from "@mu-crew/mu";
+import { ORCHESTRATION_INTENTS } from "../../shared/orchestration.js";
 import type {
   AdapterHealth,
   AgentSummary,
@@ -73,15 +74,8 @@ const DELEGATE_STATUS: Record<string, string> = {
   cancelled: "CLOSED",
 };
 
-/** Ops that only an orchestrating session issues (workers note / claim / close their own task). */
-export const ORCHESTRATION_INTENTS = new Set([
-  "task.add",
-  "agent.spawn",
-  "agent.send",
-  "agent.close",
-  "workstream.init",
-  "task.reap",
-]);
+export { ORCHESTRATION_INTENTS };
+
 const ORCH_WINDOW = 20_000;
 
 export interface MuAdapterOptions {

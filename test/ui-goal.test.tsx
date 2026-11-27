@@ -329,25 +329,69 @@ describe("orchestratorsOf", () => {
       at: "2026-01-01T00:00:00Z",
       receipt: { source: "mu:ops", precision: "tool_call", durability: "durable" },
     }) as GoalData["provenance"][number];
-  const ag = (sessionKey: string, name: string) =>
-    ({ id: sessionKey, sessionKey, name, harness: "pi", state: "busy" }) as AgentSummary;
-  it("lists live provenance sessions that are not task owners, by op count", () => {
+  const ag = (sessionKey: string, name: string, o: Partial<AgentSummary> = {}) =>
+    ({ id: sessionKey, sessionKey, name, harness: "pi", state: "busy", ...o }) as AgentSummary;
+  it("counts only orchestration ops by live, non-owner sessions", () => {
     const data = {
       provenance: [
         prov("pi:orch", "task.add"),
-        prov("pi:orch", "task.close"),
-        prov("pi:worker", "task.note"),
-        prov("pi:gone", "task.add"),
+        prov("pi:orch", "agent.spawn"),
+        prov("pi:orch", "task.close"), // not an orchestration intent
+        prov("pi:owner", "task.add"), // owns a goal task
+        prov("pi:noter", "task.note"), // only contributed a note
+        prov("pi:gone", "task.add"), // not live
+        prov("pi:dead", "task.add"),
+        prov("pi:recw", "task.add"), // recorded worker of another task
       ],
     };
     const out = orchestratorsOf(
       data,
-      [ag("pi:orch", "lead"), ag("pi:worker", "w1")],
-      new Set(["pi:worker"]),
+      [
+        ag("pi:orch", "lead"),
+        ag("pi:owner", "w1"),
+        ag("pi:noter", "helper"),
+        ag("pi:dead", "old", { state: "dead" }),
+        ag("pi:recw", "w2", { role: { role: "worker", source: "mu:agents", inferred: false } }),
+      ],
+      new Set(["pi:owner"]),
     );
     expect(out.map((o) => [o.agent.name, o.ops, o.verbs])).toEqual([
-      ["lead", 2, ["task.add", "task.close"]],
+      ["lead", 2, ["task.add", "agent.spawn"]],
     ]);
+  });
+});
+
+describe("Goal orchestrator pill", () => {
+  const prov = {
+    sessionKey: "pi:lead",
+    verb: "task.add",
+    taskKey: "ws/a",
+    at: "2026-01-01T00:00:00Z",
+    receipt: { source: "mu:ops", precision: "entity", durability: "durable" },
+  } as GoalData["provenance"][number];
+  const lead = (role?: AgentSummary["role"]) =>
+    ({
+      id: "pi:lead",
+      sessionKey: "pi:lead",
+      name: "lead",
+      harness: "pi",
+      state: "busy",
+      ...(role ? { role } : {}),
+    }) as AgentSummary;
+  const render = (a: AgentSummary) => {
+    const d = {
+      ...goalData("ws", "g", [task("ws", "g"), task("ws", "a")], []),
+      provenance: [prov],
+    };
+    return renderToStaticMarkup(<GoalBody workstream="ws" id="g" data={d} agents={[a]} />);
+  };
+  it("is dashed when only goal provenance suggests the role", () => {
+    expect(render(lead())).toContain('data-role-inferred="true"');
+  });
+  it("is solid when mu/murmur recorded the orchestrator role", () => {
+    const h = render(lead({ role: "orchestrator", source: "murmur:@mu_role", inferred: false }));
+    expect(h).toContain('data-orchestrator="pi:lead"');
+    expect(h).not.toContain('data-role-inferred="true"');
   });
 });
 

@@ -67,8 +67,8 @@ describe("review fixes (source-level guards; no DOM env)", () => {
   });
 
   it("Split Peek passes live telemetry to ThreadView", () => {
-    expect(src("views/GoalView.tsx")).toMatch(
-      /telemetry=\{agents\.find\(\(a\) => a\.sessionKey === peek\.sessionKey\)\?\.telemetry\}/,
-    );
+    const g = src("views/GoalView.tsx");
+    expect(g).toContain("a.sessionKey === peek.sessionKey || a.id === peek.sessionKey");
+    expect(g).toContain("telemetry={peekAgent?.telemetry}");
   });
 });

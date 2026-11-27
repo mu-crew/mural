@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ORCHESTRATION_INTENTS } from "../../shared/orchestration";
 import type {
   ActionTarget,
+  AgentRoleInfo,
   AgentSummary,
   GoalData,
   ReturnPort,
@@ -138,7 +140,13 @@ function PeekArtifact({
   );
 }
 
-/** Live sessions that wrote mu ops on this goal (provenance) but own none of its tasks. */
+const DEAD = new Set(["dead", "crashed", "exited", "gone"]);
+
+/**
+ * Live sessions that issued orchestration ops (task.add, agent.spawn, …) on this goal's tasks
+ * and own none of them. Inferred from provenance, so never overrides a *recorded* role: a
+ * registered worker or a delegate that touched a goal task is not an orchestrator.
+ */
 export function orchestratorsOf(
   data: Pick<GoalData, "provenance">,
   agents: AgentSummary[],
@@ -146,7 +154,8 @@ export function orchestratorsOf(
 ): { agent: AgentSummary; ops: number; verbs: string[] }[] {
   const by = new Map<string, { ops: number; verbs: Set<string> }>();
   for (const p of data.provenance) {
-    if (!p.sessionKey || workerKeys.has(p.sessionKey)) continue;
+    if (!p.sessionKey || workerKeys.has(p.sessionKey) || !ORCHESTRATION_INTENTS.has(p.verb))
+      continue;
     const e = by.get(p.sessionKey) ?? { ops: 0, verbs: new Set<string>() };
     e.ops++;
     e.verbs.add(p.verb);
@@ -155,7 +164,10 @@ export function orchestratorsOf(
   const out: { agent: AgentSummary; ops: number; verbs: string[] }[] = [];
   for (const [key, e] of by) {
     const agent = agents.find((a) => a.sessionKey === key || a.id === key);
-    if (agent) out.push({ agent, ops: e.ops, verbs: [...e.verbs] });
+    if (!agent || DEAD.has(agent.state.toLowerCase())) continue;
+    const recorded = agent.role && !agent.role.inferred ? agent.role.role : undefined;
+    if (recorded === "worker" || recorded === "delegate") continue;
+    out.push({ agent, ops: e.ops, verbs: [...e.verbs] });
   }
   return out.sort((a, b) => b.ops - a.ops);
 }
@@ -301,6 +313,9 @@ export function GoalBody({
       setPeekStack((st) => [...st.slice(-19), cur]);
     setPeek(p);
   }, []);
+  const peekAgent = peek
+    ? agents.find((a) => a.sessionKey === peek.sessionKey || a.id === peek.sessionKey)
+    : undefined;
   const closePeek = useCallback(() => {
     setPeek(null);
     setPeekStack([]);
@@ -585,37 +600,44 @@ export function GoalBody({
               <span className="font-medium text-sky-300">
                 Active agents ({liveOwnerList.length + orchestrators.length})
               </span>
-              {orchestrators.map(({ agent, ops, verbs }) => (
-                <button
-                  key={`orch:${agent.sessionKey ?? agent.id}`}
-                  type="button"
-                  data-orchestrator={agent.sessionKey ?? agent.id}
-                  title={
-                    ops > 0
-                      ? `orchestrator — ${ops} mu op${ops === 1 ? "" : "s"} on this goal (${verbs.join(", ")}) · mu:ops · durable`
-                      : `orchestrator of ${workstream} (${agent.role?.inferred ? "inferred from mu ops" : "recorded"})`
-                  }
-                  onClick={() => openPeek({ sessionKey: agent.sessionKey ?? agent.id })}
-                  className={`inline-flex items-center gap-2 rounded-full py-1 pl-1 pr-3 text-xs font-semibold hover:brightness-125 ${ROLE_STYLE.orchestrator.pill}`}
-                >
-                  <span className="rounded-full bg-violet-500 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-white">
-                    ★ orchestrator
-                  </span>
-                  <span
-                    aria-hidden="true"
-                    className="h-2 w-2 shrink-0 animate-pulse rounded-full bg-violet-200"
-                  />
-                  <span className="font-mono">
-                    {GLYPH.thread}
-                    {harnessMark(agent.harness)} {agent.name}
-                  </span>
-                  {agent.state && (
-                    <span className="rounded bg-white/15 px-1 text-[10px] uppercase text-violet-100">
-                      {agent.state}
+              {orchestrators.map(({ agent, ops, verbs }) => {
+                // Solid only when mu/murmur recorded the role; goal provenance alone is inferred.
+                const role: AgentRoleInfo =
+                  agent.role?.role === "orchestrator"
+                    ? agent.role
+                    : { role: "orchestrator", source: "mu:ops", inferred: true };
+                return (
+                  <button
+                    key={`orch:${agent.sessionKey ?? agent.id}`}
+                    type="button"
+                    data-orchestrator={agent.sessionKey ?? agent.id}
+                    data-role="orchestrator"
+                    data-role-inferred={role.inferred ? "true" : undefined}
+                    title={
+                      ops > 0
+                        ? `orchestrator — ${ops} mu op${ops === 1 ? "" : "s"} on this goal (${verbs.join(", ")}) · mu:ops · durable`
+                        : `orchestrator of ${workstream} (${agent.role?.inferred ? "inferred from mu ops" : "recorded"})`
+                    }
+                    onClick={() => openPeek({ sessionKey: agent.sessionKey ?? agent.id })}
+                    className={`inline-flex items-center gap-2 rounded-full py-1 pl-1 pr-3 text-xs font-semibold hover:brightness-125 ${ROLE_STYLE.orchestrator.pill} ${role.inferred ? "border-dashed" : ""}`}
+                  >
+                    <RoleBadge role={role} />
+                    <span
+                      aria-hidden="true"
+                      className="h-2 w-2 shrink-0 animate-pulse rounded-full bg-violet-200"
+                    />
+                    <span className="font-mono">
+                      {GLYPH.thread}
+                      {harnessMark(agent.harness)} {agent.name}
                     </span>
-                  )}
-                </button>
-              ))}
+                    {agent.state && (
+                      <span className="rounded bg-white/15 px-1 text-[10px] uppercase text-violet-100">
+                        {agent.state}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
               {orchestrators.length > 0 && liveOwnerList.length > 0 && (
                 <span aria-hidden="true" className="mx-1 h-5 w-px bg-zinc-700" />
               )}
@@ -999,9 +1021,9 @@ export function GoalBody({
                 key={peek.sessionKey}
                 sessionKey={peek.sessionKey}
                 {...(steerFor?.(peek.sessionKey) ?? {})}
-                telemetry={agents.find((a) => a.sessionKey === peek.sessionKey)?.telemetry}
-                agentState={agents.find((a) => a.sessionKey === peek.sessionKey)?.state}
-                agentRole={agents.find((a) => a.sessionKey === peek.sessionKey)?.role}
+                telemetry={peekAgent?.telemetry}
+                agentState={peekAgent?.state}
+                agentRole={peekAgent?.role}
                 {...(peek.turn ? { turn: peek.turn } : {})}
                 onTurnChange={(t) => setPeek((p) => (p ? { ...p, turn: t } : p))}
                 onOpenPreview={(t) => openPeek({ ...peek, preview: t })}
