@@ -260,7 +260,7 @@ export interface CliActions {
     text: string,
     opts?: { review?: boolean },
   ): Promise<ActionResult>;
-  /** Switch a mu pi agent's model (and thinking effort) through `/model` sent to its pane. */
+  /** Switch a running mu pi agent's model (and thinking effort): `mu agent model` over ctl. */
   model(target: ActionTarget, model: string, effort?: string): Promise<ActionResult>;
   promote(spec: PromoteSpec): Promise<ActionResult>;
   split(spec: SplitSpec): Promise<ActionResult>;
@@ -339,9 +339,13 @@ export function createCliActions(options: CliActionsOptions = {}): CliActions {
     taskNote,
     async model(target, model, effort) {
       if (target.kind !== "mu") return fail("unsupported", "model switch needs a mu agent");
+      const bad = badMu(target);
+      if (bad) return bad;
       const spec = modelSpec(model, effort);
       if (typeof spec !== "string") return spec;
-      return send(target, `/model ${spec}`);
+      const args = ["agent", "model", "--json", "-w", target.workstream, target.agent, model];
+      if (effort !== undefined) args.push("--effort", effort);
+      return mapMu(await run(mu, args, T_WRITE), "write");
     },
     async promote(p) {
       const bad =

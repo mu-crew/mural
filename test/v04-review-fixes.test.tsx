@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Composer } from "../src/client/components/Composer";
-import { MID_STREAM_TOOLTIP, ModelSelector } from "../src/client/components/ModelSelector";
+import { ModelSelector } from "../src/client/components/ModelSelector";
 import { postAction } from "../src/client/lib/api";
 import { asComment } from "../src/client/lib/comments";
 import {
@@ -72,12 +72,16 @@ describe("2. model selector", () => {
         {...p}
       />,
     );
-  it("mid-stream switching is disabled with an explanatory tooltip, badge still shown", () => {
+  it("mid-stream switching is enabled for a mu pi agent (mu agent model)", () => {
     const html = sel();
     expect(html).toContain("anthropic/opus");
-    expect(html).toContain(`title="${MID_STREAM_TOOLTIP}"`);
-    expect(html).toMatch(/aria-label="Model"[^>]*disabled=""/);
+    expect(html).not.toMatch(/aria-label="Model"[^>]*disabled=""/);
+    expect(html).not.toMatch(/aria-label="Effort"[^>]*disabled=""/);
+    // Apply stays disabled until something is picked.
     expect(html).toMatch(/data-action="apply-model"[^>]*disabled=""/);
+  });
+  it("a locked composer freezes the selects", () => {
+    expect(sel({ disabled: true })).toMatch(/aria-label="Model"[^>]*disabled=""/);
   });
   it("Composer gates the selector on locked/historical/busy", () => {
     expect(src("components/Composer.tsx")).toContain("disabled={locked || historical || busy}");

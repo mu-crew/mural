@@ -324,11 +324,27 @@ describe("write verbs", () => {
     expect((await setup(errJson(3, "NotFound")).a.taskNote("w", "t", "x")).code).toBe("not_found");
   });
 
-  it("model: sends /model provider/id:effort to a mu agent", async () => {
-    const { exec, a } = setup(ok({ delivered: true }));
+  it("model: runs `mu agent model` (ctl), never types /model into the pane", async () => {
+    const { exec, a } = setup(ok({ agent: "worker_2", model: "anthropic/claude-x" }));
     expect((await a.model(mu("pi"), "anthropic/claude-x", "high")).code).toBe("ok");
-    expect(inputOf(exec)).toBe("/model anthropic/claude-x:high");
-    expect(argsOf(exec)).toContain("worker_2");
+    expect(argsOf(exec)).toEqual([
+      "agent",
+      "model",
+      "--json",
+      "-w",
+      "ws-1",
+      "worker_2",
+      "anthropic/claude-x",
+      "--effort",
+      "high",
+    ]);
+    expect(inputOf(exec)).toBeUndefined();
+    await a.model(mu("pi"), "anthropic/claude-x");
+    expect(argsOf(exec, 1)).not.toContain("--effort");
+  });
+  it("model: an agent off the ctl channel is unsupported", async () => {
+    const { a } = setup(errJson(2, "AgentModelNeedsCtlError"));
+    expect((await a.model(mu("pi"), "anthropic/claude-x")).code).toBe("unsupported");
   });
   it("model: validates", async () => {
     const { exec, a } = setup(ok({}));

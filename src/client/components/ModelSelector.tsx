@@ -11,12 +11,10 @@ import { useJson } from "../lib/useJson";
 const sel =
   "max-w-[11rem] rounded border border-zinc-700 bg-zinc-950 px-1 py-0.5 text-xs text-zinc-200 disabled:opacity-40";
 
-/** `@mu-crew/mu`'s ctl channel only accepts new/reload/compact; `/model` is rejected upstream. */
-export const MID_STREAM_SWITCH_SUPPORTED = false;
-export const MID_STREAM_TOOLTIP =
-  "Mid-stream /model switching awaits mu ctl support; use Promote/Split to pick model for new agents";
-
-/** Composer footer `harness · model · effort`: harness is read-only, model/effort switch a mu pi agent. */
+/**
+ * Composer footer `harness · model · effort`: harness is read-only, model/effort switch a mu pi
+ * agent (`mu agent model` over its ctl socket; a busy turn finishes on the old model).
+ */
 export function ModelSelector({
   target,
   telemetry,
@@ -46,7 +44,7 @@ export function ModelSelector({
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   if (!target) return null;
 
-  const frozen = disabled || !MID_STREAM_SWITCH_SUPPORTED;
+  const frozen = disabled;
   const harness = target.kind === "mu" ? target.harness : "murmur";
   const chosen = model || current;
   const dirty = (model !== "" && model !== current) || effort !== "";
@@ -79,7 +77,6 @@ export function ModelSelector({
             className={sel}
             value={chosen}
             disabled={frozen || busy || !catalog}
-            title={frozen ? MID_STREAM_TOOLTIP : undefined}
             onChange={(e) => setModel(e.target.value)}
           >
             {!chosen && <option value="">model…</option>}
@@ -97,7 +94,6 @@ export function ModelSelector({
             className={sel}
             value={effort || telemetry?.effort || ""}
             disabled={frozen || busy || !catalog}
-            title={frozen ? MID_STREAM_TOOLTIP : undefined}
             onChange={(e) => setEffort(e.target.value)}
           >
             {!effort && !telemetry?.effort && <option value="">effort…</option>}
@@ -111,7 +107,6 @@ export function ModelSelector({
             type="button"
             data-action="apply-model"
             disabled={frozen || busy || !dirty || !chosen}
-            title={frozen ? MID_STREAM_TOOLTIP : undefined}
             onClick={() => void apply()}
             className="rounded border border-zinc-700 px-1.5 py-0.5 text-xs text-zinc-300 hover:bg-zinc-800 disabled:opacity-40"
           >
