@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type {
   ActionResult,
   ActionTarget,
@@ -47,10 +47,12 @@ import {
 } from "./lib/workstream-filter";
 import { AgentsView } from "./views/AgentsView";
 import { GoalPicker, GoalView } from "./views/GoalView";
-import { GraphView } from "./views/GraphView";
 import { NextView } from "./views/NextView";
 import { TaskDetailView } from "./views/TaskDetailView";
 import { ThreadView } from "./views/ThreadView";
+
+// Graph tab pulls in React Flow + d3 (~170 kB): load it only when the tab is first opened.
+const GraphView = lazy(() => import("./views/GraphView").then((m) => ({ default: m.GraphView })));
 
 type DetailTarget =
   | {
@@ -871,20 +873,22 @@ export function App() {
               keysEnabled={keysEnabled}
             />
           ) : (
-            <GraphView
-              workstreams={workstreams}
-              agents={agents}
-              {...(wsFilter || activeWorkstream
-                ? { workstream: wsFilter ?? activeWorkstream }
-                : {})}
-              onWorkstreamChange={(ws) => {
-                setActiveWorkstream(ws);
-                if (wsFilter) setWsFilter(ws);
-              }}
-              onOpen={onOpenNode}
-              onBranch={onOpenNode}
-              keysEnabled={keysEnabled}
-            />
+            <Suspense fallback={<p className="p-4 text-sm text-zinc-500">Loading graph…</p>}>
+              <GraphView
+                workstreams={workstreams}
+                agents={agents}
+                {...(wsFilter || activeWorkstream
+                  ? { workstream: wsFilter ?? activeWorkstream }
+                  : {})}
+                onWorkstreamChange={(ws) => {
+                  setActiveWorkstream(ws);
+                  if (wsFilter) setWsFilter(ws);
+                }}
+                onOpen={onOpenNode}
+                onBranch={onOpenNode}
+                keysEnabled={keysEnabled}
+              />
+            </Suspense>
           )}
         </main>
         {outboxOpen && (
