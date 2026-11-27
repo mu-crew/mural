@@ -6,15 +6,20 @@ patch), and what would let mural drop that.
 
 Recorded 2026-11-27, against `mu` 5.7.0 and `murmur` 3.0 in `/Users/mtrojer/hacking/crew`.
 
-| # | Repo | Ask | Severity |
-|---|------|-----|----------|
-| 1 | murmur | Keep idle panes that have no OSC 7577 resume record | Bug: breaks `Send` |
-| 2 | mu | A ctl command to switch model / effort on a running pi agent | Missing feature |
-| 3 | mu | Record an orchestrator role for interactive sessions, not just `--orchestrator` spawns | Missing provenance |
-| 4 | mu | `LogRow.workstreamName` returns the raw op key, not the workstream | Bug: contract mismatch |
-| 5 | murmur | A status read that does not write (`localStatus` syncs the store) | Missing read API |
-| 6 | mu | Query ops by actor session / intent / workstream | Missing read API |
-| 7 | murmur | `murmur stop` reports success on delivery, not on effect; pi ignores the Escape mid-tool | Bug: false success |
+| # | Repo | Ask | Severity | Status |
+|---|------|-----|----------|--------|
+| 1 | murmur | Keep idle panes that have no OSC 7577 resume record | Bug: breaks `Send` | Resolved upstream (murmur `f9102a9`, `fa6351d`; node/bun hosts `381504b`, `2db7154`); nothing to change in mural |
+| 2 | mu | A ctl command to switch model / effort on a running pi agent | Missing feature | Resolved (mu `c6620d42`, `a8858435`); adopted in mural |
+| 3 | mu | Record an orchestrator role for interactive sessions, not just `--orchestrator` spawns | Missing provenance | Resolved upstream (mu `23d8e0fd`, `c4f3f790`, `c683b72b`); mural adopts once mu 6 is published |
+| 4 | mu | `LogRow.workstreamName` returns the raw op key, not the workstream | Bug: contract mismatch | Resolved upstream (mu `ed5c12a8`, `1333a31f`); mural adopts once mu 6 is published |
+| 5 | murmur | A status read that does not write (`localStatus` syncs the store) | Missing read API | Resolved upstream (murmur `027a1b2`); mural adopts once murmur 3.1 is published |
+| 6 | mu | Query ops by actor session / intent / workstream | Missing read API | Resolved by #3's `listSessionRoles` (mu `23d8e0fd`); mural adopts once mu 6 is published |
+| 7 | murmur | `murmur stop` reports success on delivery, not on effect; pi ignores the Escape mid-tool | Bug: false success | Resolved (murmur `5f35283`, `61d4824`); adopted in mural |
+
+Status updated 2026-11-27 against mu main `a3003d25` and murmur main `61d4824`, neither
+published to npm yet. mural uses the SDKs through `file:` links to the sibling repos and the
+CLIs on `PATH` (installed: mu 5.7.0, murmur 3.0.2). Where a fix needs the new SDK, mural waits
+for the release rather than vendoring it.
 
 ---
 
@@ -44,6 +49,15 @@ from silence.
 **Verify.** Start `pi` in a fresh pane, don't type anything, `murmur status --json` lists it;
 mural `Send` reaches it.
 
+**Resolved (murmur `f9102a9` + `fa6351d`, merged 2026-11-27).** Panes whose foreground program
+is a known harness are kept with an empty state, including `.real` / `.js` wrappers and Rex
+children; murmur `381504b` + `2db7154` cover `node` / `bun`-hosted harnesses on tmux through
+the process environment. mural needs no change: the projector already turns every pane murmur
+reports into an agent with a `murmur` target, and `Send` is `murmur prompt <jump_target>`.
+Live check pending: the installed murmur CLI is 3.0.2 (without the fix), and the SDK at
+`61d4824` cannot open the 3.0.2 store read-only (schema 14, needs 15), so an end-to-end Send
+to a fresh idle pi pane can only be checked once murmur 3.1 is installed.
+
 ## 2. mu: no ctl command to switch model mid-session
 
 **Seen.** mural's `ModelSelector` can't change the model / effort of a running `mu` pi
@@ -68,6 +82,12 @@ so mural can call it via `execFile` like the other verbs.
 
 **Verify.** `mu agent model <w> anthropic/claude-haiku-5-5 --effort low` changes the running
 agent's model; murmur telemetry reports the new model.
+
+**Resolved (mu `c6620d42` + `a8858435`).** `mu agent model <name> <provider/id> [--effort]`
+switches the model over the ctl socket (exit 2 off ctl). mural calls it from the `model` action
+(`src/server/actions.ts`) instead of typing `/model` into the pane, and `ModelSelector` is no
+longer frozen (`MID_STREAM_SWITCH_SUPPORTED` removed). It works once the `mu` on `PATH` is a
+release with the verb; until then the action surfaces mu's "unknown command" error.
 
 ## 3. mu: no recorded orchestrator role for interactive sessions
 
@@ -96,6 +116,14 @@ show as standalone.
 **Verify.** A plain `pi` session that runs `mu task add …` is reported by the SDK as an
 orchestrator of that workstream; mural shows a solid (recorded) badge.
 
+**Resolved upstream (mu `23d8e0fd`, `c4f3f790`, `c683b72b`).** Every op stamps `actor_role`
+(`orchestrator|worker|delegate`, null for system actors), and `listSessionRoles(db, { since })`
+returns `{ actorSession, workstream, role, lastSeq }` without payloads. **mural: pending the mu 6
+release.** The installed SDK build predates it (no `listSessionRoles`), so `src/server/roles.ts`
+still infers. When it lands: read recorded roles (solid badge, source `mu:ops`, not inferred)
+and keep inference only for sessions whose ops predate `actor_role`. mural's copy of
+`ORCHESTRATION_INTENTS` already follows mu (no `task.reap`).
+
 ## 4. mu: `LogRow.workstreamName` is the raw op key
 
 **Seen.** `listLogs()` rows return `workstreamName` like `crew-rex/fix-valid-server#23677`
@@ -115,6 +143,11 @@ the key in one place in mu), or fix the doc comment if `key` is the intended con
 **Verify.** `listLogs(db, { limit: 5 })` rows have `workstreamName === "crew-rex"` for keys
 under `crew-rex/…`; mural can drop the prefix parsing.
 
+**Resolved upstream (mu `ed5c12a8`; `1333a31f` moved mu's own renderers to `LogRow.key`).**
+**mural: pending the mu 6 release.** The installed SDK build predates the fix and still returns
+the key, so `readOrchestrators()` keeps its key-prefix parsing; with #3 adopted,
+`readOrchestrators()` goes away altogether.
+
 ## 5. murmur: no status read that doesn't write
 
 **Seen.** The SDK's `localStatus(store, …)` calls `readLocal`, which runs `store.syncLocal`, an
@@ -133,6 +166,13 @@ panes not yet recorded can carry `since = now` and a `recorded: false` flag.
 **Verify.** `openStore({ readonly: true })` + the new read returns the same panes as
 `murmur status --json`, and the store file's mtime / WAL stay unchanged.
 
+**Resolved upstream (murmur `027a1b2`).** `readStatus(store, identity, now)` is a pure read on a
+read-only store, with a per-pane `recorded` flag. **mural: pending the murmur 3.1 release.** The
+SDK at `61d4824` needs store schema 15 and refuses the installed 3.0.2 CLI's schema-14 store,
+so the CLI and the SDK must match first. Two open questions for the switch: once mural stops
+running `murmur status`, which writer keeps recording sightings and crashes (only the floored
+`murmur collect`?), and getting a `NodeIdentity` without `loadIdentity`'s legacy migration.
+
 ## 6. mu: no query for ops by actor session, intent and workstream
 
 **Seen.** To attribute orchestrator roles, mural needs "which sessions issued `task.add` /
@@ -150,6 +190,9 @@ role), which makes this query unnecessary for roles.
 
 **Verify.** One call returns every orchestration op by session without loading payloads; mural
 drops the window and the key parsing.
+
+**Resolved by #3** (`listSessionRoles`, mu `23d8e0fd`): one call, no payloads. mural drops the
+20,000-row window together with #3, once mu 6 is published.
 
 ## 7. murmur: `stop` reports success without stopping pi
 
@@ -172,3 +215,8 @@ Escape isn't one: for pi, the ctl socket if present (that's what `mu agent abort
 **Verify.** `murmur stop` on a pi pane running a long bash tool returns `stopped: true` once
 the pane is idle, or `stopped: false` with the state it saw.
 
+**Resolved (murmur `5f35283` + `61d4824`).** `stop --json` uses pi's ctl `abort` when the socket's
+`hello` names the pane's own agent (else Escape), then reads the state back for up to 5s: exit 0
+only with `stopped: true`; `not_stopped` (`stopped: false`) and `unconfirmed` (`stopped: null`)
+exit 1. mural (`mapMurmur`) maps them to done / error / unconfirmed. An older murmur's bare exit 0
+(no `stopped` field) is still reported as unconfirmed.
