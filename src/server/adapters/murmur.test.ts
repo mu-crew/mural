@@ -30,7 +30,6 @@ describe("murmur adapter", () => {
     const r = await a.readStatus();
     expect(r.status?.panes).toHaveLength(1);
     expect(deps.openStore).toHaveBeenCalledTimes(1);
-    expect(deps.openStore).toHaveBeenCalledWith({ readonly: true });
   });
 
   it("null identity -> not_initialized", async () => {

@@ -10,7 +10,7 @@ export const COLLECT_FLOOR_MS = 15_000;
 type Store = ReturnType<typeof sdk.openStore>;
 
 export interface MurmurDeps {
-  openStore: (options: { readonly: boolean }) => Store;
+  openStore: () => Store;
   loadIdentity: typeof sdk.loadIdentity;
   localStatus: typeof sdk.localStatus;
   glance: typeof sdk.glance;
@@ -36,7 +36,7 @@ export interface MurmurAdapter {
 }
 
 const defaults: MurmurDeps = {
-  openStore: (o) => sdk.openStore(o),
+  openStore: () => sdk.openStore(),
   loadIdentity: sdk.loadIdentity,
   localStatus: sdk.localStatus,
   glance: sdk.glance,
@@ -66,11 +66,12 @@ export function createMurmurAdapter(overrides: Partial<MurmurDeps> = {}): Murmur
     return { status: "io_error", message };
   };
 
-  // Opened once per server and reused; a failed open is retried on the next call.
+  // Opened once per server and reused; murmur 3.0's `localStatus` calls `store.syncLocal`,
+  // which requires a normal (non-readonly) Store handle. A failed open is retried next tick.
   function ensureStore(): Store | null {
     if (store) return store;
     try {
-      store = d.openStore({ readonly: true });
+      store = d.openStore();
       return store;
     } catch (e) {
       const code = (e as NodeJS.ErrnoException | null)?.code;
