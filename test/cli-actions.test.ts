@@ -164,7 +164,10 @@ describe("abort", () => {
   it("rejects bad timeout; murmur uses stop; exit 5 -> substrate", async () => {
     const { exec, a } = setup(out({ stdout: "{}" }));
     expect((await a.abort(mu(), { timeoutS: 0 })).code).toBe("usage");
-    expect((await a.abort(mm)).code).toBe("ok");
+    // murmur stop only delivers an Escape (pi ignores it mid-tool): never report it as done.
+    const stopped = await a.abort(mm);
+    expect(stopped).toMatchObject({ ok: true, code: "unconfirmed" });
+    expect(stopped.message).toMatch(/Escape/);
     expect(exec.mock.calls[0]?.[1]).toEqual(["stop", TOKEN, "--json"]);
     expect((await setup(errJson(5, "AgentAbortTimeoutError")).a.abort(mu())).code).toBe(
       "substrate",

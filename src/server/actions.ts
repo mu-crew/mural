@@ -163,6 +163,15 @@ function mapMurmur(
     if (verb === "prompt" && data?.delivered === false) {
       return fail("undelivered", messageOf(o, data), { data });
     }
+    // `murmur stop` is a delivered Escape key, not a confirmed stop: pi ignores Escape while a
+    // tool runs (smoke-tested). Report it as unconfirmed, never "Done" (upstream-asks #7).
+    if (verb === "stop")
+      return {
+        ok: true,
+        code: "unconfirmed",
+        message: "Escape sent; murmur cannot confirm the agent stopped (check the pane)",
+        ...(data ? { data } : {}),
+      };
     return { ok: true, code: "ok", ...(client ? { client } : {}), ...(data ? { data } : {}) };
   }
   const msg = messageOf(o, json);

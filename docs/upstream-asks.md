@@ -14,6 +14,7 @@ Recorded 2026-11-27, against `mu` 5.7.0 and `murmur` 3.0 in `/Users/mtrojer/hack
 | 4 | mu | `LogRow.workstreamName` returns the raw op key, not the workstream | Bug: contract mismatch |
 | 5 | murmur | A status read that does not write (`localStatus` syncs the store) | Missing read API |
 | 6 | mu | Query ops by actor session / intent / workstream | Missing read API |
+| 7 | murmur | `murmur stop` reports success on delivery, not on effect; pi ignores the Escape mid-tool | Bug: false success |
 
 ---
 
@@ -149,4 +150,25 @@ role), which makes this query unnecessary for roles.
 
 **Verify.** One call returns every orchestration op by session without loading payloads; mural
 drops the window and the key parsing.
+
+## 7. murmur: `stop` reports success without stopping pi
+
+**Seen (smoke test, 2026-11-27).** A `mu` pi worker running `sleep 90` was stopped via
+`murmur stop <jump-target> --json`: it returned `{"ok":true,"action":"stop"}`, but the pane kept
+"Working" and `sleep 90` kept running. A hand-sent `tmux send-keys -t %63 Escape` (twice) did not
+interrupt it either. The ctl path (`mu agent abort`) stopped the same agent in ~36 ms.
+
+**Where.** `murmur/src/dash-input.ts:162` (`buildEscapeDelivery`: `tmux send-keys … Escape`);
+`stop` treats a delivered key as success.
+
+**mural today.** It uses `mu agent abort` for every mu agent (works). For murmur-only panes,
+a `murmur stop` that exits 0 is reported as **unconfirmed** ("Escape sent; murmur cannot confirm
+the agent stopped"), never "Done" (`src/server/actions.ts` `mapMurmur`).
+
+**Ask.** Make `stop` confirm the effect (wait for the pane's OSC 7501 state to leave
+`working`, bounded, and report `stopped: true|false`). Use a harness-specific interrupt where
+Escape isn't one: for pi, the ctl socket if present (that's what `mu agent abort` uses).
+
+**Verify.** `murmur stop` on a pi pane running a long bash tool returns `stopped: true` once
+the pane is idle, or `stopped: false` with the state it saw.
 
