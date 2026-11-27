@@ -44,6 +44,15 @@ const NAME_RE = /^[a-z0-9_][a-z0-9_-]*$/;
 export const isSha = (s: string) => SHA_RE.test(s);
 export const isRef = (s: string) => REF_RE.test(s) && !s.includes("..");
 
+/** The full name of a named branch (`refs/heads/…`) for `ref`, or null: a raw sha, tag or
+ *  any other revision is not a target (a detached commit is trivially "on" itself). */
+export async function namedBranch(git: Git, repo: string, ref: string): Promise<string | null> {
+  if (!isRef(ref) || !(await revParse(git, repo, ref))) return null;
+  const r = await git(repo, ["rev-parse", "--symbolic-full-name", ref]);
+  const full = r.stdout.trim();
+  return r.code === 0 && /^refs\/heads\/[^\s]+$/.test(full) && !full.includes("..") ? full : null;
+}
+
 export async function revParse(git: Git, repo: string, rev: string): Promise<string | null> {
   const r = await git(repo, ["rev-parse", "--verify", "--quiet", `${rev}^{commit}`]);
   const sha = r.stdout.trim();
@@ -98,12 +107,33 @@ export interface TipInputs {
   worktree?: WorktreeFact | null;
   workstream: string;
   agent?: string | null;
+  /** Agents that held the task before (note authors): after `mu agent close` clears the
+   *  owner, their preserved branches are still the unit's work. */
+  pastAgents?: readonly string[];
   /** Task notes, oldest first. */
   notes: { kind: string; text: string }[];
 }
 
 /** Only explicitly marked shas count (`tip: <sha>`, `commit: <sha>`, `tip=<sha>`). */
 const MARK_RE = /\b(?:tip|commit)\s*[:=]\s*([0-9a-fA-F]{7,40})\b/g;
+/** mu's standard close note: `CLOSE: <sha> …` (the first token is the commit). */
+const CLOSE_RE = /^\s*CLOSE:\s*([0-9a-fA-F]{7,40})(?![0-9A-Za-z])/;
+
+/** Exact preserved branches `mu/<ws>/<agent>-<sha12>` (mu names a kept branch after the
+ *  first 12 of its HEAD, so a longer agent name sharing the prefix never matches). */
+async function preservedBranches(git: Git, repo: string, ws: string, agent: string) {
+  if (!NAME_RE.test(agent) || !NAME_RE.test(ws)) return [];
+  const prefix = `refs/heads/mu/${ws}/${agent}-`;
+  const r = await git(repo, ["for-each-ref", "--format=%(refname) %(objectname)", `${prefix}*`]);
+  if (r.code !== 0) return [];
+  return r.stdout.split("\n").flatMap((l) => {
+    const [ref, sha] = l.trim().split(" ");
+    const suffix = ref?.startsWith(prefix) ? ref.slice(prefix.length) : "";
+    return /^[0-9a-f]{12}$/.test(suffix) && sha && FULL_SHA.test(sha) && sha.startsWith(suffix)
+      ? [sha]
+      : [];
+  });
+}
 
 /** live worktree → exact preserved `mu/<ws>/<agent>-<sha12>` → marked report/close sha. */
 export async function resolveTip(git: Git, i: TipInputs): Promise<Tip | null> {
@@ -116,34 +146,20 @@ export async function resolveTip(git: Git, i: TipInputs): Promise<Tip | null> {
     }
   }
   if (!i.repo) return null;
-  if (i.agent && NAME_RE.test(i.agent) && NAME_RE.test(i.workstream)) {
-    const prefix = `refs/heads/mu/${i.workstream}/${i.agent}-`;
-    const r = await git(i.repo, [
-      "for-each-ref",
-      "--format=%(refname) %(objectname)",
-      `${prefix}*`,
-    ]);
-    // Exact identity: mu names a kept branch `<agent>-<first 12 of its HEAD>`, so a longer
-    // agent name sharing the prefix (worker-mural vs worker-mural-rex) never matches.
-    const exact =
-      r.code !== 0
-        ? []
-        : r.stdout.split("\n").flatMap((l) => {
-            const [ref, sha] = l.trim().split(" ");
-            const suffix = ref?.startsWith(prefix) ? ref.slice(prefix.length) : "";
-            return /^[0-9a-f]{12}$/.test(suffix) &&
-              sha &&
-              FULL_SHA.test(sha) &&
-              sha.startsWith(suffix)
-              ? [sha]
-              : [];
-          });
-    if (exact.length === 1) return { sha: exact[0] as string, source: "branch" };
-    if (exact.length > 1) return null; // the agent name was reused: ambiguous
+  // The live owner first; then the task's past agents, whose kept branches must agree.
+  const tiers = [i.agent ? [i.agent] : [], [...new Set(i.pastAgents ?? [])]];
+  for (const agents of tiers) {
+    const shas = new Set<string>();
+    for (const a of agents)
+      for (const sha of await preservedBranches(git, i.repo, i.workstream, a)) shas.add(sha);
+    if (shas.size === 1) return { sha: [...shas][0] as string, source: "branch" };
+    if (shas.size > 1) return null; // a reused agent name or disagreeing owners: ambiguous
   }
   for (const n of [...i.notes].reverse()) {
     if (n.kind !== "report" && n.kind !== "close") continue;
     const marked = [...n.text.matchAll(MARK_RE)].map((m) => (m[1] as string).toLowerCase());
+    const closeSha = n.kind === "close" ? CLOSE_RE.exec(n.text)?.[1] : undefined;
+    if (closeSha) marked.push(closeSha.toLowerCase());
     if (marked.length === 0) continue;
     const shas = new Set<string>();
     for (const tok of marked) {
@@ -198,11 +214,36 @@ export async function ladder(git: Git, i: LadderInputs): Promise<LandingEvidence
     ...extra,
   });
   if (!i.target || !isRef(i.target.ref)) return unverified("no target selected");
-  if (!i.tip) return unverified("no source tip resolved");
   const { repo, ref } = i.target;
+  // Rung 2 re-verifies every time. With a resolved tip a receipt counts only for that tip;
+  // without one (e.g. after `mu agent close`), only for its own recorded source commit.
+  const attested = async (tip: string | null) => {
+    for (const a of [...(i.attested ?? [])].reverse()) {
+      if (a.verified !== "attested" || a.ref !== ref) continue;
+      const src = a.sourceSha.toLowerCase();
+      if (tip ? !tip.startsWith(src) : !(await revParse(git, repo, src))) continue;
+      if ((await checkoutRoot(git, a.repo)) !== repo) continue;
+      if ((await isAncestor(git, repo, a.landed, ref)) === true) return a;
+    }
+    return null;
+  };
+  const attestedEvidence = (a: Landed, onTarget?: boolean | null): LandingEvidence => ({
+    rung: "attested",
+    solid: true,
+    label: `landed (attested, ${ref})`,
+    ...tipInfo,
+    target: i.target,
+    landedSha: a.landed,
+    ...(onTarget === undefined ? {} : { onTarget }),
+  });
+  if (!i.tip) {
+    const a = await attested(null);
+    return a ? attestedEvidence(a) : unverified("no source tip resolved");
+  }
   const tip = i.tip.sha;
-  // A worktree HEAD without its recorded base could be the root's own HEAD: not evidence.
-  if (i.tip.source === "worktree" && !i.tip.base) return unverified("worktree base unknown");
+  // Solid "landed" needs the unit's own commits: a known base with base..tip non-empty.
+  // Without a base, a tip on the target could be the target's own history (or the root's HEAD).
+  let baseKnown = false;
   if (i.tip.base) {
     const base = await revParse(git, repo, i.tip.base);
     if (!base) return unverified("worktree base unreadable");
@@ -212,9 +253,10 @@ export async function ladder(git: Git, i: LadderInputs): Promise<LandingEvidence
       return unverified("base..tip is empty", {
         label: "no code (tip = base) · landing unverified",
       });
+    baseKnown = true;
   }
   const onTarget = await isAncestor(git, repo, tip, ref);
-  if (onTarget === true)
+  if (onTarget === true && baseKnown)
     return {
       rung: "landed",
       solid: true,
@@ -223,22 +265,14 @@ export async function ladder(git: Git, i: LadderInputs): Promise<LandingEvidence
       target: i.target,
       onTarget,
     };
-  // Rung 2 re-verifies every time and only counts a receipt bound to this tip on this target.
-  for (const a of [...(i.attested ?? [])].reverse()) {
-    if (a.verified !== "attested" || a.ref !== ref || !tip.startsWith(a.sourceSha.toLowerCase()))
-      continue;
-    if ((await checkoutRoot(git, a.repo)) !== repo) continue;
-    if ((await isAncestor(git, repo, a.landed, ref)) === true)
-      return {
-        rung: "attested",
-        solid: true,
-        label: `landed (attested, ${ref})`,
-        ...tipInfo,
-        target: i.target,
-        landedSha: a.landed,
-        onTarget,
-      };
-  }
+  const a = await attested(tip);
+  if (a) return attestedEvidence(a, onTarget);
+  if (onTarget === true)
+    return unverified("base unknown: cannot tell the unit's commits from the target's", {
+      label: "on target · base unknown",
+      target: i.target,
+      onTarget,
+    });
   const r = await git(repo, ["cherry", ref, tip]);
   const lines = r.stdout.split("\n").filter((l) => l.trim() !== "");
   if (r.code === 0 && lines.length > 0 && lines.every((l) => l.startsWith("- ")))
@@ -262,8 +296,9 @@ export async function verifyAttest(
   a: { repo: string; ref: string; landed: string },
 ): Promise<{ ok: true } | { ok: false; message: string }> {
   if (!a.repo.startsWith("/")) return { ok: false, message: "repo must be an absolute path" };
-  if (!isRef(a.ref)) return { ok: false, message: "invalid target ref" };
   if (!isSha(a.landed)) return { ok: false, message: "landed_sha must be a 7-40 char hex sha" };
+  if (!(await namedBranch(git, a.repo, a.ref)))
+    return { ok: false, message: `target ${a.ref} is not a branch in ${a.repo}` };
   const r = await isAncestor(git, a.repo, a.landed, a.ref);
   if (r === true) return { ok: true };
   return {
@@ -322,6 +357,10 @@ export interface GoalLanding {
   guard: CloseGuard;
 }
 
+/** Agents that wrote on the task (note authors): its past owners after `mu agent close`. */
+export const pastAgents = (notes: readonly { author?: string }[]) =>
+  [...new Set(notes.map((n) => n.author ?? ""))].filter((a) => NAME_RE.test(a) && a !== "mural");
+
 const isMerge = (n: { id: string }) => /^merge([-_]|$)/i.test(n.id);
 
 async function selectTarget(
@@ -335,8 +374,10 @@ async function selectTarget(
     const root = await checkoutRoot(git, explicit.repo);
     if (!root)
       return { problem: `landing unknown: ${explicit.repo} is not a readable git checkout` };
-    if (!isRef(explicit.target) || !(await revParse(git, root, explicit.target)))
-      return { problem: `landing unknown: target ref ${explicit.target} not found in ${root}` };
+    if (!(await namedBranch(git, root, explicit.target)))
+      return {
+        problem: `landing unknown: target ${explicit.target} is not a branch in ${root}`,
+      };
     return { target: { repo: root, ref: explicit.target, source: "explicit" } };
   }
   for (const w of worktrees) {
@@ -344,7 +385,7 @@ async function selectTarget(
     if (!root) continue;
     const r = await git(root, ["symbolic-ref", "--quiet", "--short", "HEAD"]);
     const ref = r.stdout.trim();
-    if (r.code === 0 && isRef(ref) && (await revParse(git, root, ref)))
+    if (r.code === 0 && (await namedBranch(git, root, ref)))
       return { target: { repo: root, ref, source: "worktree" } };
   }
   return { problem: "landing unknown: no repo / target ref selected" };
@@ -390,6 +431,7 @@ export async function goalLanding(
           worktree: n.owner ? worktrees.get(n.owner) : null,
           workstream: goal.workstream,
           agent: n.owner,
+          pastAgents: pastAgents(notes),
           notes,
         })
       : null;
@@ -408,7 +450,8 @@ export async function goalLanding(
             : { key: n.key, state: "unknown", why: unit.why ?? "no verified tip" },
       );
   }
-  const problems = "problem" in sel && (units.length > 0 || merges.length > 0) ? [sel.problem] : [];
+  // Only merge tasks need landing evidence to close; ordinary units are shown, never block.
+  const problems = "problem" in sel && merges.length > 0 ? [sel.problem] : [];
   return {
     target,
     units,

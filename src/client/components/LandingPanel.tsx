@@ -100,15 +100,13 @@ export function LandingPanel({
       localStorage.setItem(storeKey, JSON.stringify(v));
     } catch {}
   };
-  // Never an empty default that silently disables the guard: no data or no selected target
-  // means landing is unknown, and C is refused.
-  const unknown = !data
-    ? "landing unknown: landing evidence not loaded"
-    : !data.target
-      ? "landing unknown: no repo / target ref selected"
-      : null;
-  const refused = data && !data.guard.ok ? [...data.guard.reasons] : [];
-  if (unknown && !refused.some((r) => r.startsWith("landing unknown"))) refused.push(unknown);
+  // The server's guard decides: it demands a target only where landing evidence is needed
+  // (merge tasks). Unloaded evidence is unknown, so C is refused; a guard.ok is never overridden.
+  const refused = !data
+    ? ["landing unknown: landing evidence not loaded"]
+    : data.guard.ok
+      ? []
+      : [...data.guard.reasons];
   const effective = data?.target ? { repo: data.target.repo, target: data.target.ref } : explicit;
 
   return (

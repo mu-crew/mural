@@ -17,7 +17,9 @@ import {
   goalLanding,
   isRef,
   isSha,
+  pastAgents,
   resolveTip,
+  revParse,
   verifyAttest,
 } from "./landing.js";
 import { createModels, type Models } from "./models.js";
@@ -252,7 +254,8 @@ export function createApp(opts: AppOptions): Hono {
     if (!repo) return refuse(`${b.repo} is not a readable git checkout`);
     const v = await verifyAttest(git, { repo, ref: b.target, landed: b.landed_sha });
     if (!v.ok) return refuse(v.message);
-    // Bind the receipt to the unit's CURRENT source tip, resolved server-side.
+    // Bind the receipt to the unit's CURRENT source tip, resolved server-side (live worktree,
+    // the live or past owners' kept branches, then the close/report notes).
     const t = await projector.task(b.workstream, b.task);
     if (!t.ok) return refuse(`cannot read ${b.workstream}/${b.task}`);
     const wt = t.data.owner ? await projector.agentWorktree(b.workstream, t.data.owner) : null;
@@ -261,17 +264,24 @@ export function createApp(opts: AppOptions): Hono {
       worktree: wt,
       workstream: b.workstream,
       agent: t.data.owner,
+      pastAgents: pastAgents(t.data.notes),
       notes: t.data.notes,
     });
-    if (!tip) return refuse(`cannot resolve the source tip of ${b.workstream}/${b.task}`);
-    if (!tip.sha.startsWith(b.source_sha.toLowerCase()))
+    // No resolvable tip (e.g. after `mu agent close`): the user-named source must be a
+    // commit in this repo, and is recorded as that commit.
+    const source = tip?.sha ?? (await revParse(git, repo, b.source_sha.toLowerCase()));
+    if (!source)
       return refuse(
-        `source_sha ${b.source_sha} is not the unit's current tip ${tip.sha.slice(0, 12)}`,
+        `cannot resolve the source tip of ${b.workstream}/${b.task}, and ${b.source_sha} is not a commit in ${repo}`,
+      );
+    if (!source.startsWith(b.source_sha.toLowerCase()))
+      return refuse(
+        `source_sha ${b.source_sha} is not the unit's current tip ${source.slice(0, 12)}`,
       );
     return c.json(
       await projector.landed(b.workstream, b.task, {
         unit: `${b.workstream}/${b.task}`,
-        sourceSha: tip.sha,
+        sourceSha: source,
         repo,
         ref: b.target,
         landed: b.landed_sha,

@@ -137,10 +137,12 @@ describe("finding 2: merge verification is landed | detached | unknown; C blocks
   });
 
   it("a verified landed merge lets C through", async () => {
+    const wtFf = join(realpathSync(mkTmp("mural-lhonest-ff-")), "at-ff");
+    sh("worktree", "add", "-q", "--detach", wtFf, ff);
     const g = await goalLanding(
       defaultGit,
-      deps([`CLOSE: tip: ${ff}`]),
-      goal([node("merge_x", "CLOSED", "done")]),
+      deps([], { path: wtFf, root: repo, base }),
+      goal([node("merge_x", "CLOSED", "done", "merger-1")]),
       T(),
     );
     expect(g.merges).toEqual([{ key: "w/merge_x", state: "landed" }]);

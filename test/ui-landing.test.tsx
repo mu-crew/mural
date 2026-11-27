@@ -81,9 +81,14 @@ describe("LandingPanel", () => {
     expect(document.querySelector("[data-write-modal=close] [data-submit]")).toBeNull();
   });
 
-  it("no selected target (empty default) shows landing unknown and blocks C", async () => {
-    const clean = { units: landing.units, detached: [], guard: { ok: true } };
-    vi.stubGlobal("fetch", async () => new Response(JSON.stringify(clean)));
+  it("no selected target shows landing unknown; the server's guard decides C", async () => {
+    const refused = {
+      target: null,
+      units: [],
+      detached: [],
+      guard: { ok: false, reasons: ["landing unknown: no repo / target ref selected"] },
+    };
+    vi.stubGlobal("fetch", async () => new Response(JSON.stringify(refused)));
     await mount();
     expect(document.querySelector("[data-landing-target]")?.textContent).toContain(
       "landing unknown",
@@ -93,6 +98,16 @@ describe("LandingPanel", () => {
       "landing unknown",
     );
     expect(document.querySelector("[data-write-modal=close] [data-submit]")).toBeNull();
+  });
+
+  it("never overrides a server guard.ok: a no-code goal with no target can close", async () => {
+    const noCode = { target: null, units: [], merges: [], detached: [], guard: { ok: true } };
+    vi.stubGlobal("fetch", async () => new Response(JSON.stringify(noCode)));
+    await mount();
+    expect(document.querySelector("[data-landing] [data-close-refused]")).toBeNull();
+    await key("C");
+    expect(document.querySelector("[data-write-modal=close] [data-close-refused]")).toBeNull();
+    expect(document.querySelector("[data-write-modal=close] [data-submit]")).not.toBeNull();
   });
 
   it("unreadable landing evidence blocks C; a server-selected target is shown and allows it", async () => {

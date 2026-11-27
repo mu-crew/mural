@@ -62,9 +62,17 @@ afterAll(cleanupTmp);
 const target = () => ({ repo, ref: "main" });
 
 describe("landing ladder", () => {
-  it("1: tip that is an ancestor of the target is landed (solid)", async () => {
-    const e = await ladder(defaultGit, { target: target(), tip: { sha: ff, source: "branch" } });
+  it("1: tip that is an ancestor of the target is landed (solid) only with a known base", async () => {
+    const e = await ladder(defaultGit, {
+      target: target(),
+      tip: { sha: ff, source: "worktree", base },
+    });
     expect(e).toMatchObject({ rung: "landed", solid: true, label: "landed (main)" });
+    const noBase = await ladder(defaultGit, {
+      target: target(),
+      tip: { sha: ff, source: "branch" },
+    });
+    expect(noBase).toMatchObject({ solid: false, label: "on target · base unknown" });
   });
 
   it("2: attested sha that verifies is landed (attested), solid", async () => {
@@ -274,7 +282,18 @@ describe("close guard", () => {
     const off = await goalLanding(defaultGit, deps(lone), mk("m"), { repo, target: "main" });
     expect(off.detached).toEqual(["w/merge-all"]);
     expect(off.guard.ok).toBe(false);
-    const on = await goalLanding(defaultGit, deps(ff), mk("m"), { repo, target: "main" });
+    // On target but base unknown (a bare note tip): not landed, so still refused.
+    const noBase = await goalLanding(defaultGit, deps(ff), mk("m"), { repo, target: "main" });
+    expect(noBase.detached).toEqual([]);
+    expect(noBase.guard.ok).toBe(false);
+    const wt = join(realpathSync(mkTmp("mural-landing-wt-")), "at-ff");
+    sh("worktree", "add", "-q", "--detach", wt, ff);
+    const on = await goalLanding(
+      defaultGit,
+      { ...deps(ff), agentWorktree: async () => ({ path: wt, root: repo, base }) },
+      mk("m"),
+      { repo, target: "main" },
+    );
     expect(on.detached).toEqual([]);
     expect(on.guard).toEqual({ ok: true });
     expect(on.units[0]).toMatchObject({ rung: "landed" });
