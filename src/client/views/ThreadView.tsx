@@ -64,7 +64,7 @@ import { useComments } from "../lib/comments";
 import { buildDagContext, buildTaskRefMap, splitKey } from "../lib/dag-context";
 import { modalOpen } from "../lib/keys";
 import { isTypingTarget } from "../lib/nav";
-import { type OutboxItem, sendCommentNow } from "../lib/outbox";
+import { type OutboxItem, sendNow, sendNowNotice } from "../lib/outbox";
 import {
   defaultLeaf,
   entryIdOf,
@@ -597,6 +597,12 @@ function ThreadBody({
   const [query, setQuery] = useState(initialQuery);
   const threadStateKey = `thread:${sessionKey}`;
   const [pending, setPending] = useState<PendingComment | null>(null);
+  const [sendNotice, setSendNotice] = useState<{ ok: boolean; text: string } | null>(null);
+  useEffect(() => {
+    if (!sendNotice?.ok) return;
+    const t = setTimeout(() => setSendNotice(null), 3500);
+    return () => clearTimeout(t);
+  }, [sendNotice]);
   const [activeItemIdx, setActiveItemIdx] = useState<number>(
     () => loadViewState(threadStateKey).index ?? -1,
   );
@@ -994,12 +1000,14 @@ function ThreadBody({
     if (pending) add(pending.anchor, pending.quote, body, kind);
     setPending(null);
   };
+  // ⌘↵: persisted to the outbox before delivery (see sendNow); the box closes once saved.
+  const sending = useRef(false);
   const sendComment =
     target && !historical
       ? (body: string, kind: Parameters<typeof add>[3]) => {
-          if (!pending) return;
+          if (!pending || sending.current) return;
           const p = pending;
-          setPending(null);
+          sending.current = true;
           const item: OutboxItem = {
             id: `c${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`,
             sessionKey,
@@ -1011,9 +1019,14 @@ function ThreadBody({
             createdAt: new Date().toISOString(),
             state: "draft",
           };
-          void sendCommentNow(item, target, {
-            onFailure: () => add(p.anchor, p.quote, body, kind),
-          });
+          void sendNow(item, { kind: "agent", target })
+            .then((o) => {
+              if (o.persisted) setPending(null);
+              setSendNotice(sendNowNotice(o, "Comment sent"));
+            })
+            .finally(() => {
+              sending.current = false;
+            });
         }
       : undefined;
   const turnCard = (
@@ -1343,6 +1356,27 @@ function ThreadBody({
                 )}
               </div>
 
+              {sendNotice && (
+                <div
+                  role="status"
+                  data-send-notice={sendNotice.ok ? "ok" : "error"}
+                  className={`mx-3 mb-1 flex items-center gap-2 rounded border px-2 py-1 text-xs ${
+                    sendNotice.ok
+                      ? "border-emerald-500/50 text-emerald-300"
+                      : "border-red-500/60 bg-red-500/10 text-red-300"
+                  }`}
+                >
+                  <span className="flex-1">{sendNotice.text}</span>
+                  <button
+                    type="button"
+                    aria-label="Dismiss"
+                    onClick={() => setSendNotice(null)}
+                    className="text-zinc-400 hover:text-zinc-100"
+                  >
+                    ×
+                  </button>
+                </div>
+              )}
               <Composer
                 target={target}
                 jumpTarget={jumpTarget}

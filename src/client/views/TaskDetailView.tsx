@@ -6,7 +6,7 @@ import { CommentBox } from "../components/Composer";
 import { HumanizedNote, ModeToggle, type NoteMode } from "../components/HumanizedNote";
 import { MarkdownBody } from "../components/Markdown";
 import { modalOpen } from "../lib/keys";
-import { type OutboxItem, postTaskNoteNow, taskComment } from "../lib/outbox";
+import { type OutboxItem, sendNow, sendNowNotice, taskComment } from "../lib/outbox";
 import { useJson } from "../lib/useJson";
 import { loadViewState, saveViewState } from "../lib/view-state";
 
@@ -66,7 +66,8 @@ function Body({
   const noteListRef = useRef<HTMLOListElement>(null);
   const mounted = useRef(false);
   const [added, setAdded] = useState(0);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [notice, setNoticeState] = useState<{ ok: boolean; text: string } | null>(null);
+  const setNotice = (text: string, ok = true) => setNoticeState({ ok, text });
   useEffect(() => {
     const scroller = sectionRef.current;
     if (!scroller) return;
@@ -86,8 +87,8 @@ function Body({
     };
   }, [viewKey]);
   useEffect(() => {
-    if (!notice) return;
-    const t = setTimeout(() => setNotice(null), 3500);
+    if (!notice?.ok) return; // errors stay until the next action
+    const t = setTimeout(() => setNoticeState(null), 3500);
     return () => clearTimeout(t);
   }, [notice]);
   useEffect(() => {
@@ -154,21 +155,24 @@ function Body({
     setCommenting(null);
     setAdded((n) => n + 1);
   };
-  const postNow = (body: string, kind: Parameters<typeof taskComment>[1]["kind"]) => {
-    const item = makeItem(body, kind);
-    setCommenting(null);
-    void postTaskNoteNow(item, detail.key, {
-      workstream: detail.workstream,
-      onFailure: (failed) => {
-        onComment?.(failed);
-        setNotice("Post failed — saved in Outbox");
-      },
-    }).then((r) => {
-      if (r.ok) {
-        onPosted();
-        setNotice("Note posted");
-      }
-    });
+  // ⌘↵: persisted to the outbox before delivery; the editor closes only once it is saved.
+  const posting = useRef(false);
+  const postNow = async (body: string, kind: Parameters<typeof taskComment>[1]["kind"]) => {
+    if (posting.current) return;
+    posting.current = true;
+    try {
+      const o = await sendNow(makeItem(body, kind), {
+        kind: "note",
+        taskKey: detail.key,
+        workstream: detail.workstream,
+      });
+      const n = sendNowNotice(o, "Note posted");
+      setNotice(n.text, n.ok);
+      if (o.persisted) setCommenting(null);
+      if (n.ok) onPosted();
+    } finally {
+      posting.current = false;
+    }
   };
   const commentBtn = (target: number | "task", label: string) =>
     onComment && (
@@ -191,7 +195,7 @@ function Body({
       <CommentBox
         label={label}
         onSave={save}
-        onSendNow={postNow}
+        onSendNow={(b, k) => void postNow(b, k)}
         sendLabel="Post note"
         onCancel={() => setCommenting(null)}
       />
@@ -221,8 +225,11 @@ function Body({
               </span>
             )}
             {notice && (
-              <span role="status" className="text-[11px] text-emerald-300">
-                {notice}
+              <span
+                role="status"
+                className={`text-[11px] ${notice.ok ? "text-emerald-300" : "text-red-300"}`}
+              >
+                {notice.text}
               </span>
             )}
           </div>

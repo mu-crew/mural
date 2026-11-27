@@ -2,7 +2,7 @@
 // Rules: never mark `sent` without a confirmed `ok`; never auto-resend `indeterminate`.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { renderFeedback } from "../../shared/feedback";
-import type { ActionResult, AgentSummary, InlineComment } from "../../shared/types";
+import type { ActionResult, ActionTarget, AgentSummary, InlineComment } from "../../shared/types";
 import { postAction } from "./api";
 
 export type DeliveryState = "draft" | "sending" | "sent" | "indeterminate" | "failed";
@@ -344,7 +344,7 @@ export async function sendToAgent(
   get: () => OutboxItem[],
   set: (items: OutboxItem[]) => void,
   ids: string[],
-  agent: AgentSummary,
+  agent: Pick<AgentSummary, "target">,
   opts: { confirmed?: boolean; post?: Poster } = {},
 ): Promise<ActionResult | null> {
   if (!agent.target) return null;
@@ -369,56 +369,51 @@ export async function sendToAgent(
   return r;
 }
 
-/** Post a single task review note immediately; only calls `onFailure` (putting it in Outbox as failed) if delivery fails. */
-export async function postTaskNoteNow(
+// ---- send now (⌘↵) ---------------------------------------------------------
+
+/** Raw outbox access with no interrupted-send recovery: safe to read while a send is in flight. */
+const rawGet = (): OutboxItem[] => parseItems(store()?.getItem(OUTBOX_KEY));
+
+export type SendNowOutcome =
+  | { persisted: false }
+  | { persisted: true; result: ActionResult | null; item: OutboxItem | undefined };
+
+/**
+ * ⌘↵: persist the comment to the outbox first, then deliver it through the normal outbox
+ * path (draft → sending → sent | failed | indeterminate). A reload mid-flight recovers it
+ * as `indeterminate` (never silently resent); a failure stays in the outbox with its error.
+ * `persisted: false` means nothing was saved: the caller must keep the editor open.
+ */
+export async function sendNow(
   item: OutboxItem,
-  taskKey: string,
-  opts: { workstream?: string; post?: Poster; onFailure?: (failed: OutboxItem) => void } = {},
-): Promise<ActionResult> {
+  to:
+    | { kind: "note"; taskKey: string; workstream?: string | undefined }
+    | { kind: "agent"; target: ActionTarget },
+  opts: { post?: Poster } = {},
+): Promise<SendNowOutcome> {
+  const draft: OutboxItem = { ...item, state: "draft" };
+  const before = rawGet();
+  if (!saveOutbox([...before.filter((i) => i.id !== item.id), draft])) return { persisted: false };
+  if (!rawGet().some((i) => i.id === item.id)) return { persisted: false };
   const post = opts.post ?? postAction;
-  const slash = taskKey.indexOf("/");
-  const workstream = slash > 0 ? taskKey.slice(0, slash) : opts.workstream;
-  const r = await post("task-note", {
-    ...(workstream ? { workstream } : {}),
-    task: slash > 0 ? taskKey.slice(slash + 1) : taskKey,
-    text: renderTaskReviewNote([item]),
-    review: true,
-  }).catch(
-    (e): ActionResult => ({
-      ok: false,
-      code: "timeout",
-      message: e instanceof Error ? e.message : String(e),
-    }),
-  );
-  if (!r.ok) {
-    const failed = resolveSend([{ ...item, state: "sending" }], [item.id], r, "note")[0];
-    if (failed) opts.onFailure?.(failed);
-  }
-  return r;
+  const result =
+    to.kind === "note"
+      ? await fileAsNote(rawGet, saveOutbox, [item.id], to.taskKey, {
+          ...(to.workstream ? { workstream: to.workstream } : {}),
+          post,
+        })
+      : await sendToAgent(rawGet, saveOutbox, [item.id], { target: to.target }, { post });
+  return { persisted: true, result, item: rawGet().find((i) => i.id === item.id) };
 }
 
-/** Send a single comment straight to a live agent; only calls `onFailure` (putting it in Outbox as failed) if delivery fails. */
-export async function sendCommentNow(
-  item: OutboxItem,
-  target: NonNullable<AgentSummary["target"]>,
-  opts: { post?: Poster; onFailure?: (failed: OutboxItem) => void } = {},
-): Promise<ActionResult> {
-  const post = opts.post ?? postAction;
-  const r = await post("feedback", {
-    target,
-    comments: [toInline(item)],
-  }).catch(
-    (e): ActionResult => ({
-      ok: false,
-      code: "timeout",
-      message: e instanceof Error ? e.message : String(e),
-    }),
-  );
-  if (!r.ok) {
-    const failed = resolveSend([{ ...item, state: "sending" }], [item.id], r, "agent")[0];
-    if (failed) opts.onFailure?.(failed);
-  }
-  return r;
+/** One-line status for a send-now outcome. */
+export function sendNowNotice(o: SendNowOutcome, sentText: string): { ok: boolean; text: string } {
+  if (!o.persisted)
+    return { ok: false, text: "Could not save the comment; it is still in the box" };
+  if (o.item?.state === "sent") return { ok: true, text: sentText };
+  if (o.item?.state === "indeterminate")
+    return { ok: false, text: "Delivery unknown; kept in the Outbox (confirm before resending)" };
+  return { ok: false, text: `Not delivered (${o.item?.error ?? "failed"}); kept in the Outbox` };
 }
 
 /** File items as a durable review note on a task (works with zero live agents). */
