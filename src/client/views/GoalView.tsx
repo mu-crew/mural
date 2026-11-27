@@ -105,6 +105,28 @@ function ReceiptBadge({ r }: { r: ReturnPort["receipt"] }) {
   );
 }
 
+/** Live sessions that wrote mu ops on this goal (provenance) but own none of its tasks. */
+export function orchestratorsOf(
+  data: Pick<GoalData, "provenance">,
+  agents: AgentSummary[],
+  workerKeys: Set<string | undefined>,
+): { agent: AgentSummary; ops: number; verbs: string[] }[] {
+  const by = new Map<string, { ops: number; verbs: Set<string> }>();
+  for (const p of data.provenance) {
+    if (!p.sessionKey || workerKeys.has(p.sessionKey)) continue;
+    const e = by.get(p.sessionKey) ?? { ops: 0, verbs: new Set<string>() };
+    e.ops++;
+    e.verbs.add(p.verb);
+    by.set(p.sessionKey, e);
+  }
+  const out: { agent: AgentSummary; ops: number; verbs: string[] }[] = [];
+  for (const [key, e] of by) {
+    const agent = agents.find((a) => a.sessionKey === key || a.id === key);
+    if (agent) out.push({ agent, ops: e.ops, verbs: [...e.verbs] });
+  }
+  return out.sort((a, b) => b.ops - a.ops);
+}
+
 export function GoalView(props: GoalViewProps) {
   const fetched = useJson<GoalData>(
     props.data
@@ -367,8 +389,18 @@ export function GoalBody({
     );
     return { taskKey, taskId: node?.id ?? taskKey, info, liveAgent };
   });
+  // Orchestrators: live sessions that wrote mu ops on this goal's tasks (provenance), but
+  // own none of them. Attributed by receipt, never by workstream membership alone.
+  const workerKeys = new Set(
+    liveOwnerList.map((o) => o.liveAgent?.sessionKey ?? o.info.sessionKey).filter(Boolean),
+  );
+  const orchestrators = orchestratorsOf(data, agents, workerKeys);
+  const orchestratorKeys = new Set(orchestrators.map((o) => o.agent.sessionKey));
   const context = agents.filter(
-    (a) => a.workstream === workstream && !(a.taskKey && cone.has(a.taskKey)),
+    (a) =>
+      a.workstream === workstream &&
+      !(a.taskKey && cone.has(a.taskKey)) &&
+      !orchestratorKeys.has(a.sessionKey),
   );
   const unpaired = data.returns.filter((r) => !r.callId);
 
@@ -462,15 +494,40 @@ export function GoalBody({
               </button>
             ))}
           </div>
-          {liveOwnerList.length > 0 && (
+          {liveOwnerList.length + orchestrators.length > 0 && (
             <section
               aria-label="Active agents"
               data-active-agents
               className="flex flex-wrap items-center gap-2 border-b border-zinc-800 bg-sky-950/20 px-3 py-2 text-xs"
             >
               <span className="font-medium text-sky-300">
-                Active agents ({liveOwnerList.length})
+                Active agents ({liveOwnerList.length + orchestrators.length})
               </span>
+              {orchestrators.map(({ agent, ops, verbs }) => (
+                <button
+                  key={`orch:${agent.sessionKey ?? agent.id}`}
+                  type="button"
+                  data-orchestrator={agent.sessionKey ?? agent.id}
+                  title={`orchestrator — ${ops} mu op${ops === 1 ? "" : "s"} on this goal (${verbs.join(", ")}) · mu:ops · durable`}
+                  onClick={() => setPeek({ sessionKey: agent.sessionKey ?? agent.id })}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-violet-500/60 bg-violet-950/50 px-2.5 py-1 text-xs font-medium text-violet-100 hover:bg-violet-900/60"
+                >
+                  <span
+                    aria-hidden="true"
+                    className="h-2 w-2 shrink-0 animate-pulse rounded-full bg-violet-400"
+                  />
+                  <span className="font-mono">
+                    {GLYPH.thread}
+                    {harnessMark(agent.harness)} {agent.name}
+                  </span>
+                  <span className="text-violet-300/80">orchestrator</span>
+                  {agent.state && (
+                    <span className="rounded bg-violet-500/20 px-1 text-[10px] uppercase text-violet-200">
+                      {agent.state}
+                    </span>
+                  )}
+                </button>
+              ))}
               {liveOwnerList.map(({ taskKey, taskId, info, liveAgent }) => (
                 <button
                   key={`${taskKey}:${info.agent}`}

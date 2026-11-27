@@ -12,8 +12,15 @@ import {
   waveSummary,
 } from "../src/client/lib/goal-layout";
 import { formatRoute, parseRoute } from "../src/client/lib/history";
-import { GoalBody, ROSTER_PAGE } from "../src/client/views/GoalView";
-import type { GoalData, GoalWave, ReturnPort, WorkEdge, WorkNode } from "../src/shared/types";
+import { GoalBody, orchestratorsOf, ROSTER_PAGE } from "../src/client/views/GoalView";
+import type {
+  AgentSummary,
+  GoalData,
+  GoalWave,
+  ReturnPort,
+  WorkEdge,
+  WorkNode,
+} from "../src/shared/types";
 
 const task = (ws: string, id: string, status = "OPEN"): WorkNode => ({
   key: `${ws}/${id}`,
@@ -309,5 +316,37 @@ describe("FocusBar outside the Goal board", () => {
     expect(html).toContain("1/2 closed");
     expect(html).toContain('data-action="all-goals"');
     expect(html).not.toContain("<select");
+  });
+});
+
+describe("orchestratorsOf", () => {
+  const prov = (sessionKey: string, verb: string) =>
+    ({
+      sessionKey,
+      verb,
+      taskKey: "ws/a",
+      turnId: "t",
+      at: "2026-01-01T00:00:00Z",
+      receipt: { source: "mu:ops", precision: "tool_call", durability: "durable" },
+    }) as GoalData["provenance"][number];
+  const ag = (sessionKey: string, name: string) =>
+    ({ id: sessionKey, sessionKey, name, harness: "pi", state: "busy" }) as AgentSummary;
+  it("lists live provenance sessions that are not task owners, by op count", () => {
+    const data = {
+      provenance: [
+        prov("pi:orch", "task.add"),
+        prov("pi:orch", "task.close"),
+        prov("pi:worker", "task.note"),
+        prov("pi:gone", "task.add"),
+      ],
+    };
+    const out = orchestratorsOf(
+      data,
+      [ag("pi:orch", "lead"), ag("pi:worker", "w1")],
+      new Set(["pi:worker"]),
+    );
+    expect(out.map((o) => [o.agent.name, o.ops, o.verbs])).toEqual([
+      ["lead", 2, ["task.add", "task.close"]],
+    ]);
   });
 });
