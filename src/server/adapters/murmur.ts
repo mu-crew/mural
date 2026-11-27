@@ -1,5 +1,6 @@
-// murmur-adapter: SDK-only reads (openStore readonly, status, glance). No raw SQL.
-// Collection writes, so it goes through the `murmur collect` CLI, never this read-only handle.
+// murmur-adapter: SDK reads through a read-only store (version check, glance); no raw SQL.
+// Anything that writes goes through the murmur CLI: `murmur status --json` (its local read
+// syncs pane bookkeeping into the store) and `murmur collect`. Never a writable SDK handle.
 import { execFile } from "node:child_process";
 import * as sdk from "@mu-crew/murmur";
 import type { AdapterHealth } from "../../shared/types.js";
@@ -12,7 +13,8 @@ type Store = ReturnType<typeof sdk.openStore>;
 export interface MurmurDeps {
   openStore: () => Store;
   loadIdentity: typeof sdk.loadIdentity;
-  localStatus: typeof sdk.localStatus;
+  /** One local status read out of process; default `murmur status --json`. */
+  runStatus: () => Promise<sdk.Status>;
   glance: typeof sdk.glance;
   /** Runs one collection pass out of process; default `murmur collect --quiet --floored`. */
   runCollect: () => Promise<void>;
@@ -36,9 +38,24 @@ export interface MurmurAdapter {
 }
 
 const defaults: MurmurDeps = {
-  openStore: () => sdk.openStore(),
+  openStore: () => sdk.openStore({ readonly: true }),
   loadIdentity: sdk.loadIdentity,
-  localStatus: sdk.localStatus,
+  runStatus: () =>
+    new Promise<sdk.Status>((resolve, reject) => {
+      execFile(
+        "murmur",
+        ["status", "--json"],
+        { timeout: 10_000, maxBuffer: 32 * 1024 * 1024, encoding: "utf8" },
+        (err, stdout) => {
+          if (err) return reject(err);
+          try {
+            resolve(JSON.parse(stdout) as sdk.Status);
+          } catch (e) {
+            reject(e);
+          }
+        },
+      );
+    }),
   glance: sdk.glance,
   runCollect: () =>
     new Promise<void>((resolve, reject) => {
@@ -66,8 +83,8 @@ export function createMurmurAdapter(overrides: Partial<MurmurDeps> = {}): Murmur
     return { status: "io_error", message };
   };
 
-  // Opened once per server and reused; murmur 3.0's `localStatus` calls `store.syncLocal`,
-  // which requires a normal (non-readonly) Store handle. A failed open is retried next tick.
+  // Read-only, opened once and reused (version check + glance). murmur 3.0's in-process
+  // `localStatus` would `syncLocal` (a write), so status comes from the CLI instead.
   function ensureStore(): Store | null {
     if (store) return store;
     try {
@@ -99,7 +116,7 @@ export function createMurmurAdapter(overrides: Partial<MurmurDeps> = {}): Murmur
         lastStatus = null;
         return { health: lastHealth, status: null };
       }
-      const status = await d.localStatus(s, identity, d.now());
+      const status = await d.runStatus();
       lastStatus = status;
       lastHealth = { status: "ok" };
       return { health: lastHealth, status };

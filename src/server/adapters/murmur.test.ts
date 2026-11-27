@@ -13,7 +13,7 @@ const mk = (o: Record<string, unknown> = {}) => {
   const deps = {
     openStore: vi.fn(() => store),
     loadIdentity: vi.fn(() => identity),
-    localStatus: vi.fn(async () => ({ counts: {}, panes: [pane], peers: [] })),
+    runStatus: vi.fn(async () => ({ counts: {}, panes: [pane], peers: [] })),
     glance: vi.fn(() => "\u001b[1mhi\u001b[0m"),
     runCollect: vi.fn(async () => {}),
     StoreTooNewError: TooNew,
@@ -24,7 +24,7 @@ const mk = (o: Record<string, unknown> = {}) => {
 };
 
 describe("murmur adapter", () => {
-  it("reads status read-only and opens the store once", async () => {
+  it("reads status via the CLI runner and opens the read-only store once", async () => {
     const { a, deps } = mk();
     expect((await a.readStatus()).health.status).toBe("ok");
     const r = await a.readStatus();
@@ -63,7 +63,7 @@ describe("murmur adapter", () => {
 
   it("other errors -> io_error", async () => {
     const { a } = mk({
-      localStatus: async () => {
+      runStatus: async () => {
         throw new Error("boom");
       },
     });
@@ -73,7 +73,7 @@ describe("murmur adapter", () => {
   it("a status error drops the store so the next read reopens", async () => {
     let fail = true;
     const { a, deps, store } = mk({
-      localStatus: async () => {
+      runStatus: async () => {
         if (fail) throw new Error("boom");
         return { counts: {}, panes: [pane], peers: [] };
       },
