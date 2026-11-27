@@ -259,3 +259,112 @@ export function CommentButton({
     </button>
   );
 }
+
+const LEGEND_SHAPES: [string, string][] = [
+  [GLYPH.task, "task"],
+  [GLYPH.check, "check (delegate verdict)"],
+  [GLYPH.thread, "thread (agent session)"],
+  [GLYPH.tree, "/tree branches in a thread"],
+  [GLYPH.fork, "fork (spawned thread)"],
+  [`${GLYPH.wave} ×N`, "wave of N parallel checks"],
+  [GLYPH.returnPort, "returned result"],
+];
+
+/** A state colour swatch as drawn by the caller (e.g. the topology strip palette). */
+export interface LegendSwatch {
+  label: string;
+  fill: string;
+  stroke: string;
+}
+
+/** A line style as drawn by the caller. */
+export interface LegendLine {
+  label: string;
+  className: string;
+}
+
+const LEGEND_HARNESS: [string, string][] = [
+  ["pi", "pi"],
+  ["claude", "Claude Code"],
+  ["codex", "Codex"],
+  ["cursor", "cursor-agent"],
+  ["pane_only", "pane only / remote"],
+];
+
+/** Glyph key: shape = type, colour = state, dashed = inferred. Built from the canonical constants. */
+export function GlyphLegend({
+  swatches,
+  lines,
+}: {
+  swatches: LegendSwatch[];
+  lines: LegendLine[];
+}) {
+  return (
+    <div
+      data-glyph-legend
+      className="mb-2 grid gap-x-6 gap-y-2 rounded border border-zinc-700 bg-zinc-900/80 p-2 text-[11px] text-zinc-300 sm:grid-cols-2 lg:grid-cols-4"
+    >
+      <section>
+        <h4 className="mb-1 font-medium text-zinc-400">Shape = type</h4>
+        <ul className="space-y-0.5">
+          {LEGEND_SHAPES.map(([g, label]) => (
+            <li key={label} className="flex items-center gap-2">
+              <span className="w-8 shrink-0 text-center font-mono text-zinc-100">{g}</span>
+              {label}
+            </li>
+          ))}
+        </ul>
+      </section>
+      <section>
+        <h4 className="mb-1 font-medium text-zinc-400">Colour = state</h4>
+        <ul className="space-y-0.5">
+          {swatches.map((w) => (
+            <li key={w.label} className="flex items-center gap-2">
+              <span
+                className="h-3 w-8 shrink-0 rounded-sm border"
+                style={{ background: w.fill, borderColor: w.stroke }}
+              />
+              {w.label}
+            </li>
+          ))}
+        </ul>
+      </section>
+      <section>
+        <h4 className="mb-1 font-medium text-zinc-400">Checks &amp; lines</h4>
+        <ul className="space-y-0.5">
+          {(Object.keys(CHECK_GLYPH) as CheckVerdict[]).map((v) => (
+            <li key={v} className="flex items-center gap-2">
+              <span className={`w-8 shrink-0 text-center font-mono ${CHECK_TONE[v]}`}>
+                {CHECK_GLYPH[v]}
+              </span>
+              {v}
+            </li>
+          ))}
+          {lines.map((l) => (
+            <li key={l.label} className="flex items-center gap-2">
+              <span className={`w-8 shrink-0 border-t ${l.className}`} />
+              {l.label}
+            </li>
+          ))}
+        </ul>
+      </section>
+      <section>
+        <h4 className="mb-1 font-medium text-zinc-400">Agent harness</h4>
+        <ul className="space-y-0.5">
+          {LEGEND_HARNESS.map(([h, label]) => (
+            <li key={h} className="flex items-center gap-2">
+              <span className="w-8 shrink-0 text-center font-mono text-zinc-100">
+                {harnessMark(h)}
+              </span>
+              {label}
+            </li>
+          ))}
+          <li className="flex items-center gap-2">
+            <span className="w-8 shrink-0 text-center font-mono text-zinc-400">◌</span>
+            $USER? (ambiguous: human or unattributed agent)
+          </li>
+        </ul>
+      </section>
+    </div>
+  );
+}

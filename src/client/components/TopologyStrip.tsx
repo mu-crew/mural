@@ -1,5 +1,7 @@
+import { useState } from "react";
 import type { StripLayout, StripNode } from "../lib/goal-layout";
 import { BAND_COLORS, type TaskBand, threadHref } from "../lib/provenance";
+import { GlyphLegend, type LegendLine, type LegendSwatch } from "./Vocab";
 
 interface Props {
   strip: StripLayout;
@@ -87,6 +89,34 @@ function nodePalette(n: StripNode): NodePalette {
   };
 }
 
+const LEGEND_KEY = "mural.goal.legend";
+const swatch = (label: string, status: string, kind?: "bundle"): LegendSwatch => {
+  const p = nodePalette({ status, kind: kind ?? "task" } as StripNode);
+  return { label, fill: p.fill, stroke: p.stroke };
+};
+/** Exactly the palette this strip draws with. */
+const STRIP_SWATCHES: LegendSwatch[] = [
+  swatch("open / todo", "open"),
+  swatch("in progress", "in_progress"),
+  swatch("blocked · human needed", "blocked"),
+  swatch("stalled · parked", "parked"),
+  swatch("closed · done · confirmed", "closed"),
+  swatch("dead · error · refuted", "dead"),
+  swatch("bundle (folded nodes)", "", "bundle"),
+];
+const STRIP_LINES: LegendLine[] = [
+  { label: "on the path to the goal", className: "border-t-2 border-sky-400" },
+  { label: "other dependency (blocks)", className: "border-zinc-600" },
+  { label: "inferred link (dashed; never recorded)", className: "border-dashed border-zinc-400" },
+];
+function loadLegend(): boolean {
+  try {
+    return globalThis.localStorage?.getItem(LEGEND_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
 /** Stateless, comparison-scoped Topology Strip: no pan/zoom, layout comes in via props. */
 export function TopologyStrip({
   strip,
@@ -96,6 +126,15 @@ export function TopologyStrip({
   bands,
   onOpenThread,
 }: Props) {
+  const [legend, setLegendState] = useState(loadLegend);
+  const setLegend = (v: boolean) => {
+    setLegendState(v);
+    try {
+      window.localStorage.setItem(LEGEND_KEY, v ? "1" : "0");
+    } catch {
+      // storage unavailable
+    }
+  };
   const pos = new Map(strip.nodes.map((n) => [n.key, n]));
   const pad = 10;
   const maxChars = strip.expanded ? 24 : 18;
@@ -123,14 +162,25 @@ export function TopologyStrip({
         )}
         <button
           type="button"
+          data-action="legend"
+          onClick={() => setLegend(!legend)}
+          aria-pressed={legend}
+          title="Explain the glyphs and colours"
+          className="ml-auto rounded border border-zinc-700 bg-zinc-900 px-2 py-0.5 text-xs text-zinc-200 hover:bg-zinc-800"
+        >
+          ? Legend
+        </button>
+        <button
+          type="button"
           onClick={onToggleExpand}
           aria-pressed={strip.expanded}
           title="Toggle compact / expanded strip (z)"
-          className="ml-auto rounded border border-zinc-700 bg-zinc-900 px-2 py-0.5 text-xs text-zinc-200 hover:bg-zinc-800"
+          className="rounded border border-zinc-700 bg-zinc-900 px-2 py-0.5 text-xs text-zinc-200 hover:bg-zinc-800"
         >
           z · {strip.expanded ? "Compact" : "Expand"}
         </button>
       </header>
+      {legend && <GlyphLegend swatches={STRIP_SWATCHES} lines={STRIP_LINES} />}
       <div className="overflow-x-auto pb-1">
         <svg
           role="img"

@@ -350,3 +350,20 @@ describe("orchestratorsOf", () => {
     ]);
   });
 });
+
+describe("GlyphLegend", () => {
+  it("lists every canonical glyph, the given swatches and lines", async () => {
+    const { GlyphLegend, GLYPH, CHECK_GLYPH } = await import("../src/client/components/Vocab");
+    const h = renderToStaticMarkup(
+      <GlyphLegend
+        swatches={[{ label: "in progress", fill: "#000", stroke: "#0ea5e9" }]}
+        lines={[{ label: "on the path to the goal", className: "border-sky-400" }]}
+      />,
+    );
+    for (const g of [...Object.values(GLYPH), ...Object.values(CHECK_GLYPH)])
+      expect(h).toContain(g);
+    expect(h).toContain("in progress");
+    expect(h).toContain("#0ea5e9");
+    expect(h).toContain("on the path to the goal");
+  });
+});
