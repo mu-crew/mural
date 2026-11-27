@@ -14,14 +14,14 @@ Recorded 2026-11-27, against `mu` 5.7.0 and `murmur` 3.0 in `/Users/mtrojer/hack
 | 4 | mu | `LogRow.workstreamName` returns the raw op key, not the workstream | Bug: contract mismatch | Resolved upstream (mu `ed5c12a8`, `1333a31f`); mural adopts once mu 6 is published |
 | 5 | murmur | A status read that does not write (`localStatus` syncs the store) | Missing read API | Resolved upstream (murmur `027a1b2`); mural adopts once murmur 3.1 is published |
 | 6 | mu | Query ops by actor session / intent / workstream | Missing read API | Resolved by #3's `listSessionRoles` (mu `23d8e0fd`); mural adopts once mu 6 is published |
-| 7 | murmur | `murmur stop` reports success on delivery, not on effect; pi ignores the Escape mid-tool | Bug: false success |
-| 8 | mu | `mu-run.ts` propagates `MU_ACTOR_SESSION` / `MU_ACTOR_ANCHOR` (fsj U1) | Missing provenance |
-| 9 | mu | `agent.close` / `task.close` persist repo root, target ref, base / head SHA, preserved ref (fsj U2) | Data loss on teardown |
-| 10 | mu | `task close --if-ready` fails on a rejected required blocker; `--why` / `--evidence` read stdin (fsj U3) | Bug: false `done` closes |
-| 11 | mu | Transcript-settle delivery independent of shell `mu wait` cursors; `owed` kept across Esc (fsj U4) | Bug: 26.4% lost returns |
-| 12 | pi | `pi --fork <src> --at-entry / --before-entry <id> --session-id <uuid>`, `originEntryId` in the header, prompt-1 flush (fsj U5) | Missing feature |
-| 13 | mu | Typed action context `{initiator, onBehalfOf, origin, actionId}` on register / spawn / note (fsj U6) | Missing provenance |
-| 14 | mu | Typed `DecisionSet` + per-unit landing receipt, sync v3 (fsj U7) | Missing record | Resolved (murmur `5f35283`, `61d4824`); adopted in mural |
+| 7 | murmur | `murmur stop` reports success on delivery, not on effect; pi ignores the Escape mid-tool | Bug: false success | Resolved (murmur `5f35283`, `61d4824`); adopted in mural |
+| 8 | mu | `mu-run.ts` propagates `MU_ACTOR_SESSION` / `MU_ACTOR_ANCHOR` (fsj U1) | Missing provenance | In progress (crew-rex `mu-fsj-u1-actor-env`, incl. Rex spawn env pinning) |
+| 9 | mu | `agent.close` / `task.close` persist repo root, target ref, base / head SHA, preserved ref (fsj U2) | Data loss on teardown | In progress (crew-rex `mu-fsj-u2-landing-metadata`) |
+| 10 | mu | `task close --if-ready` fails on a rejected required blocker; `--why` / `--evidence` read stdin (fsj U3) | Bug: false `done` closes | Queued (crew-rex `mu-fsj-u3-close-gate`) |
+| 11 | mu | Transcript-settle delivery independent of shell `mu wait` cursors; `owed` kept across Esc (fsj U4) | Bug: 26.4% lost returns | Queued (crew-rex `mu-fsj-u4-settle-delivery`; keeps `owed` across Esc, ctl abort and `murmur stop`, and `@mu_pending` consistent) |
+| 12 | pi | `pi --fork <src> --at-entry / --before-entry <id> --session-id <uuid>`, `originEntryId` in the header, prompt-1 flush (fsj U5) | Missing feature | Forwarded to pi as an external ask, with the requirement that a fork emits its own OSC 7577 resume record (Rex / vtmux restore) |
+| 13 | mu | Typed action context `{initiator, onBehalfOf, origin, actionId}` on register / spawn / note (fsj U6) | Missing provenance | Needs a design first (sync v3, shared with #14) |
+| 14 | mu | Typed `DecisionSet` + per-unit landing receipt, sync v3 (fsj U7) | Missing record | Needs a design first (sync v3, shared with #13) |
 
 Status updated 2026-11-27 against mu main `a3003d25` and murmur main `61d4824`, neither
 published to npm yet. mural uses the SDKs through `file:` links to the sibling repos and the
