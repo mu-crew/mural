@@ -164,7 +164,7 @@ describe("abort", () => {
   it("rejects bad timeout; murmur uses stop; exit 5 -> substrate", async () => {
     const { exec, a } = setup(out({ stdout: "{}" }));
     expect((await a.abort(mu(), { timeoutS: 0 })).code).toBe("usage");
-    // murmur stop only delivers an Escape (pi ignores it mid-tool): never report it as done.
+    // A murmur without a confirmed stop (no `stopped`): a delivered Escape is never "done".
     const stopped = await a.abort(mm);
     expect(stopped).toMatchObject({ ok: true, code: "unconfirmed" });
     expect(stopped.message).toMatch(/Escape/);
@@ -172,6 +172,42 @@ describe("abort", () => {
     expect((await setup(errJson(5, "AgentAbortTimeoutError")).a.abort(mu())).code).toBe(
       "substrate",
     );
+  });
+});
+
+describe("murmur stop receipts (stopped: true|false|null)", () => {
+  const receipt = (code: number, r: Record<string, unknown>) =>
+    out({ code, stdout: JSON.stringify({ action: "stop", jump_target: TOKEN, ...r }) });
+  it("stopped: true is done", async () => {
+    const r = await setup(
+      receipt(0, { ok: true, via: "ctl", ctl_fallback: null, stopped: true, state: "idle" }),
+    ).a.abort(mm);
+    expect(r).toMatchObject({ ok: true, code: "ok" });
+  });
+  it("stopped: false (still working at the bound) is an error", async () => {
+    const r = await setup(
+      receipt(1, {
+        ok: false,
+        reason: "not_stopped",
+        message: "still working after 5s",
+        via: "escape",
+        stopped: false,
+        state: "running",
+      }),
+    ).a.abort(mm);
+    expect(r).toMatchObject({ ok: false, code: "failed", message: "still working after 5s" });
+  });
+  it("stopped: null (state unreadable) is unconfirmed, not a guess", async () => {
+    const r = await setup(
+      receipt(1, { ok: false, reason: "unconfirmed", message: "m", stopped: null, state: null }),
+    ).a.abort(mm);
+    expect(r).toMatchObject({ ok: true, code: "unconfirmed" });
+  });
+  it("not_found still classifies by message", async () => {
+    const r = await setup(
+      receipt(1, { ok: false, reason: "not_found", message: "pane %4 is no longer here" }),
+    ).a.abort(mm);
+    expect(r.code).toBe("pane_gone");
   });
 });
 

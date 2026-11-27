@@ -181,9 +181,9 @@ function mapMurmur(
     if (verb === "prompt" && data?.delivered === false) {
       return fail("undelivered", messageOf(o, data), { data });
     }
-    // `murmur stop` is a delivered Escape key, not a confirmed stop: pi ignores Escape while a
-    // tool runs (smoke-tested). Report it as unconfirmed, never "Done" (upstream-asks #7).
-    if (verb === "stop")
+    // murmur >= 61d4824 exits 0 only once it saw the pane leave working (`stopped: true`).
+    // An older murmur's exit 0 was a delivered Escape, which pi ignores mid-tool: unconfirmed.
+    if (verb === "stop" && data?.stopped !== true)
       return {
         ok: true,
         code: "unconfirmed",
@@ -193,6 +193,9 @@ function mapMurmur(
     return { ok: true, code: "ok", ...(client ? { client } : {}), ...(data ? { data } : {}) };
   }
   const msg = messageOf(o, json);
+  if (verb === "stop" && json?.reason === "unconfirmed")
+    return { ok: true, code: "unconfirmed", message: msg, data: json };
+  if (verb === "stop" && json?.reason === "not_stopped") return fail("failed", msg, { data: json });
   const code = classifyMurmur(`${o.stderr}\n${msg}`);
   const out = fail(code, msg);
   const hint = HINTS[code];
