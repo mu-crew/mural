@@ -341,3 +341,44 @@ describe("client 2.1: merge_feat before / after `mu agent close`", () => {
     expect(calls[0]).toContain(off); // recorded as the full commit the user named
   });
 });
+
+describe("attestation refs compare by the branch they name, not the typed spelling", () => {
+  const notes = (ref: string) => [
+    { author: "merger_1", kind: "close", text: `CLOSE: ${off} — gate passed` },
+    {
+      author: "mural",
+      kind: "note",
+      text: formatLanded({
+        unit: "w/merge_feat",
+        sourceSha: off,
+        repo,
+        ref,
+        landed: ff,
+        verified: "attested",
+      }),
+    },
+  ];
+  const land = (n: Note[], target: string) =>
+    goalLanding(defaultGit, deps(n), goal([node("merge_feat", "CLOSED", "done", null)]), {
+      repo,
+      target,
+    });
+
+  it("ref=main counts on target refs/heads/main, and the reverse", async () => {
+    const pairs: [string, string][] = [
+      ["main", "refs/heads/main"],
+      ["refs/heads/main", "main"],
+    ];
+    for (const [ref, target] of pairs) {
+      const gl = await land(notes(ref), target);
+      expect(gl.units[0]).toMatchObject({ rung: "attested", solid: true });
+      expect(gl.guard).toEqual({ ok: true });
+    }
+  });
+
+  it("an attestation for another branch still never counts", async () => {
+    const gl = await land(notes("side"), "main");
+    expect(gl.units[0]).toMatchObject({ solid: false });
+    expect(gl.guard.ok).toBe(false);
+  });
+});

@@ -217,9 +217,16 @@ export async function ladder(git: Git, i: LadderInputs): Promise<LandingEvidence
   const { repo, ref } = i.target;
   // Rung 2 re-verifies every time. With a resolved tip a receipt counts only for that tip;
   // without one (e.g. after `mu agent close`), only for its own recorded source commit.
+  // Refs compare by the branch they name (`main` = `refs/heads/main`), not as typed.
+  let fullRef: string | null | undefined;
+  const sameBranch = async (r: string) => {
+    if (r === ref) return true;
+    if (fullRef === undefined) fullRef = await namedBranch(git, repo, ref);
+    return fullRef !== null && (await namedBranch(git, repo, r)) === fullRef;
+  };
   const attested = async (tip: string | null) => {
     for (const a of [...(i.attested ?? [])].reverse()) {
-      if (a.verified !== "attested" || a.ref !== ref) continue;
+      if (a.verified !== "attested" || !(await sameBranch(a.ref))) continue;
       const src = a.sourceSha.toLowerCase();
       if (tip ? !tip.startsWith(src) : !(await revParse(git, repo, src))) continue;
       if ((await checkoutRoot(git, a.repo)) !== repo) continue;
