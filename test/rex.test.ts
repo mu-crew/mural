@@ -324,7 +324,6 @@ describe("Rex glance", () => {
     );
     const m = createMurmurAdapter({
       openStore: () => ({}) as never,
-      loadIdentity: () => ({}) as never,
       runStatus: async () => ({ panes, peers: [] }) as never,
       glance,
     });
@@ -343,7 +342,6 @@ describe("Rex glance", () => {
   it("an unreachable Rex glance (sdk.glance null) is null, not a failure", async () => {
     const m = createMurmurAdapter({
       openStore: () => ({}) as never,
-      loadIdentity: () => ({}) as never,
       runStatus: async () => ({ panes: [remoteRex], peers: [] }) as never,
       glance: () => null,
     });
