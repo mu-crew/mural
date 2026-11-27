@@ -6,12 +6,14 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { GoalBody } from "../src/client/views/GoalView";
+import { TaskDetailView } from "../src/client/views/TaskDetailView";
 import { ThreadView } from "../src/client/views/ThreadView";
 import type {
   AgentSummary,
   ConversationTree,
   FileInfo,
   GoalData,
+  TaskDetail,
   TurnNode,
 } from "../src/shared/types";
 
@@ -245,5 +247,96 @@ describe("Goal peek", () => {
     await click($('[data-peek-preview] [data-action="panel-back"]'));
     expect($("[data-peek-preview]")).toBeNull();
     expect($("[data-peek] [data-composer]")).toBeTruthy();
+  });
+});
+
+const key = (k: string, target: EventTarget = document.body) =>
+  act(async () => {
+    target.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true }));
+  });
+
+describe("keyboard ownership", () => {
+  const renderGoal = () =>
+    act(async () =>
+      root.render(
+        <GoalBody
+          workstream="ws"
+          id="g"
+          data={goal}
+          agents={[worker]}
+          steerFor={() => ({
+            target: { kind: "mu", workstream: "ws", agent: "w1", harness: "pi" },
+            blocked: false,
+          })}
+        />,
+      ),
+    );
+  const brushed = () =>
+    $('[data-outline-row][aria-current="true"]')?.getAttribute("data-outline-row");
+
+  it("with a peek open, k moves the peek thread, not the Goal board behind it", async () => {
+    await renderGoal();
+    await settle();
+    const before = brushed();
+    await click($('[data-active-agent="w1"]'));
+    const afterOpen = brushed();
+    expect(afterOpen).toBe("ws/t"); // last row: k would move the board up if it still listened
+    await key("k");
+    await settle();
+    expect(brushed()).toBe(afterOpen);
+    expect($("[data-peek] [data-item-id][data-active]")).toBeTruthy();
+    // Esc (nothing open inside the thread) clears its highlight first, then closes the peek.
+    await key("Escape");
+    await key("Escape");
+    await settle();
+    expect($("[data-peek]")).toBeNull();
+    // With the peek closed, the board owns the keys again (ws/t is the last row: k moves up).
+    await key("k");
+    expect(brushed()).not.toBe(afterOpen);
+    void before;
+  });
+
+  it("Task page: Esc clears the note highlight and never reaches App (page stays open)", async () => {
+    const detail: TaskDetail = {
+      key: "ws/t",
+      workstream: "ws",
+      id: "t",
+      title: "T",
+      status: "OPEN",
+      substate: "todo",
+      owner: null,
+      notes: [
+        { seq: 1, kind: "brief", author: "me", at: "2026-01-01", text: "GOAL: x" },
+        { seq: 2, kind: "note", author: "me", at: "2026-01-02", text: "more" },
+      ],
+      verdicts: [],
+      delegates: [],
+      hints: [],
+    } as unknown as TaskDetail;
+    let appEsc = 0;
+    const app = (e: KeyboardEvent) => e.key === "Escape" && appEsc++;
+    window.addEventListener("keydown", app);
+    await act(async () =>
+      root.render(<TaskDetailView workstream="ws" id="t" detail={detail} onComment={() => {}} />),
+    );
+    await key("j");
+    expect($('[data-note-idx="0"][data-active="true"]')).toBeTruthy();
+    await key("Escape");
+    expect($("[data-note-idx][data-active]")).toBeNull();
+    expect(appEsc).toBe(0);
+    window.removeEventListener("keydown", app);
+  });
+
+  it("Enter on a focused button is not swallowed by the thread's active-item handler", async () => {
+    await act(async () => root.render(<ThreadView sessionKey="pi:s1" tree={treeFor("pi:s1")} />));
+    await settle();
+    await key("j"); // an active item exists now
+    const btn = $('[data-file-link="docs/spec.md"]') as HTMLButtonElement;
+    btn.focus();
+    const ev = new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true });
+    await act(async () => {
+      btn.dispatchEvent(ev);
+    });
+    expect(ev.defaultPrevented).toBe(false);
   });
 });

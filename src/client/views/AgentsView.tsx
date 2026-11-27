@@ -10,7 +10,8 @@ import {
   ThreadMark,
 } from "../components/Vocab";
 import { fuzzyFilter } from "../lib/fuzzy";
-import { isTypingTarget, navIndex } from "../lib/nav";
+import { modalOpen } from "../lib/keys";
+import { blurStaleButton, isInteractiveTarget, isTypingTarget, navIndex } from "../lib/nav";
 import { loadViewState, saveViewState } from "../lib/view-state";
 
 const STATE_TONE: Record<string, string> = {
@@ -114,7 +115,7 @@ export function AgentsView({ agents, onOpen, keysEnabled }: Props) {
   useEffect(() => {
     if (!keysEnabled) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.metaKey || e.ctrlKey || e.altKey || modalOpen()) return;
       if (isTypingTarget(e.target)) {
         if (e.key === "Escape") (e.target as HTMLElement).blur();
         return;
@@ -122,11 +123,12 @@ export function AgentsView({ agents, onOpen, keysEnabled }: Props) {
       const n = navIndex(e.key, Math.max(sel, 0), shown.length);
       if (n !== null) {
         e.preventDefault();
+        blurStaleButton();
         setIndex(n);
       } else if (e.key === "/") {
         e.preventDefault();
         search.current?.focus();
-      } else if (e.key === "Enter" && sel >= 0) {
+      } else if (e.key === "Enter" && sel >= 0 && !isInteractiveTarget(e.target)) {
         e.preventDefault();
         const item = shown[sel];
         if (item) onOpen(item);

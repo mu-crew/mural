@@ -12,3 +12,17 @@ export function isTypingTarget(t: EventTarget | null): boolean {
   const el = t as HTMLElement | null;
   return !!el && (["INPUT", "TEXTAREA", "SELECT"].includes(el.tagName) || el.isContentEditable);
 }
+
+const INTERACTIVE = "button, a[href], summary, select, [role=button], [role=menuitem], [role=tab]";
+
+/** A focused control that handles Enter / Space itself (a list view must not swallow it). */
+export function isInteractiveTarget(t: EventTarget | null): boolean {
+  return t instanceof Element && !!t.closest(INTERACTIVE);
+}
+
+/** After list navigation, drop focus from a previously clicked control so Enter means "open". */
+export function blurStaleButton(): void {
+  const el = document.activeElement;
+  if (el instanceof HTMLElement && el.closest(INTERACTIVE) && !el.closest("[data-composer]"))
+    el.blur();
+}

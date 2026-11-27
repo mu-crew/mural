@@ -37,6 +37,7 @@ import {
   scopeOutbox,
   useOutbox,
 } from "./lib/outbox";
+import { useEscapeCapture } from "./lib/useEscapeCapture";
 import { useJson } from "./lib/useJson";
 import {
   filterAgentsByWs,
@@ -370,6 +371,8 @@ export function App() {
   const [dialog, setDialog] = useState<"palette" | "help" | null>(null);
   const palette = dialog === "palette";
   const help = dialog === "help";
+  // Help is an Esc layer too, so it closes before anything opened beneath it.
+  useEscapeCapture(help, () => setDialog(null));
   const [uiScale, setUiScale] = useState<number>(() => {
     try {
       const saved = Number(globalThis.localStorage?.getItem("mural:ui-scale"));
@@ -762,7 +765,7 @@ export function App() {
     ],
   );
 
-  const keysEnabled = !palette && !help;
+  const keysEnabled = !palette && !help && !outboxOpen;
 
   return (
     <div className="flex h-screen flex-col bg-[#0e0f12] bg-[radial-gradient(#2a2d35_1px,transparent_1px)] [background-size:20px_20px] text-zinc-200">

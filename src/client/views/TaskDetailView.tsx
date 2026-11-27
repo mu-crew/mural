@@ -7,6 +7,7 @@ import { HumanizedNote, ModeToggle, type NoteMode } from "../components/Humanize
 import { MarkdownBody } from "../components/Markdown";
 import { modalOpen } from "../lib/keys";
 import { type OutboxItem, sendNow, sendNowNotice, taskComment } from "../lib/outbox";
+import { escapeLayerOpen } from "../lib/useEscapeCapture";
 import { useJson } from "../lib/useJson";
 import { loadViewState, saveViewState } from "../lib/view-state";
 
@@ -97,10 +98,11 @@ function Body({
       mounted.current = true;
       return;
     }
-    if (activeNote < 0 || activeNote >= detail.notes.length) return;
+    // Only when the highlight moves: a note arriving live must not yank the viewport.
+    if (activeNote < 0) return;
     const el = noteListRef.current?.querySelector<HTMLElement>(`[data-note-idx="${activeNote}"]`);
     el?.scrollIntoView({ block: "nearest", behavior: "smooth" });
-  }, [activeNote, detail.notes.length, viewKey]);
+  }, [activeNote, viewKey]);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement | null;
@@ -109,7 +111,7 @@ function Body({
         el?.tagName === "TEXTAREA" ||
         el?.tagName === "SELECT" ||
         !!el?.isContentEditable;
-      if (e.metaKey || e.ctrlKey || e.altKey || modalOpen() || typing) return;
+      if (e.metaKey || e.ctrlKey || e.altKey || modalOpen() || escapeLayerOpen() || typing) return;
       if (e.key === "j" || e.key === "ArrowDown") {
         if (detail.notes.length === 0) return;
         e.preventDefault();
@@ -136,13 +138,14 @@ function Body({
         e.preventDefault();
         setCommenting("task");
       } else if (e.key === "Escape" && activeNote >= 0 && commenting === null) {
+        // Capture phase + stopImmediatePropagation: clear the highlight, never close the page.
         e.preventDefault();
-        e.stopPropagation();
+        e.stopImmediatePropagation();
         setActiveNote(-1);
       }
     };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
   }, [onComment, detail.notes, activeNote, commenting]);
   const sessionKey = (bindings.find((b) => b.active) ?? bindings[0])?.sessionKey;
   const makeItem = (body: string, kind: Parameters<typeof taskComment>[1]["kind"]) => {

@@ -44,7 +44,7 @@ import {
   waveSummary,
 } from "../lib/goal-layout";
 import { modalOpen } from "../lib/keys";
-import { isTypingTarget, navIndex } from "../lib/nav";
+import { blurStaleButton, isInteractiveTarget, isTypingTarget, navIndex } from "../lib/nav";
 import { bandsByTask, buildBands } from "../lib/provenance";
 import { useJson } from "../lib/useJson";
 import { loadViewState, saveViewState } from "../lib/view-state";
@@ -209,8 +209,9 @@ export function GoalPicker({
       const n = navIndex(e.key, Math.max(sel, 0), shown.length);
       if (n !== null) {
         e.preventDefault();
+        blurStaleButton();
         setIndex(n);
-      } else if (e.key === "Enter" && sel >= 0) {
+      } else if (e.key === "Enter" && sel >= 0 && !isInteractiveTarget(e.target)) {
         const c = shown[sel];
         if (!c) return;
         e.preventDefault();
@@ -387,9 +388,18 @@ export function GoalBody({
     if (!keysEnabled) return;
     const onKey = (e: KeyboardEvent) => {
       if (isTypingTarget(e.target) || e.metaKey || e.ctrlKey || e.altKey || modalOpen()) return;
-      // Keys pressed inside the docked Peek pane belong to it (Escape still closes it).
-      const inPeek = e.target instanceof Element && !!e.target.closest("[data-peek]");
-      if (inPeek && e.key !== "Escape") return;
+      // While a peek is open it owns the keyboard (its ThreadView handles j/k/Enter/…); the
+      // board only takes Escape (close the peek) and Backspace (peek ← back). ThreadView
+      // consumes both first when they mean something inside it (overlay, side panel).
+      if (peek) {
+        if (e.key === "Escape") closePeek();
+        else if (e.key === "Backspace" && stackRef.current.length > 0) {
+          e.preventDefault();
+          peekBack();
+        }
+        return;
+      }
+      if (/^(j|k|G|0|ArrowUp|ArrowDown|Home|End)$/.test(e.key)) blurStaleButton();
       const i = rows.findIndex((r) => r.key === brushed);
       if (e.key === "j" || e.key === "ArrowDown") {
         e.preventDefault();
@@ -407,7 +417,7 @@ export function GoalBody({
         e.preventDefault();
         const r = rows[0];
         if (r) brush(r.key);
-      } else if (e.key === "Enter" || e.key === " ") {
+      } else if ((e.key === "Enter" || e.key === " ") && !isInteractiveTarget(e.target)) {
         e.preventDefault();
         openRow(brushed);
       } else if (e.key === "z") setExpanded((x) => !x);
@@ -415,12 +425,8 @@ export function GoalBody({
       else if (e.key === "/") {
         e.preventDefault();
         filterInput.current?.focus();
-      } else if (e.key === "Backspace" && stackRef.current.length > 0) {
-        e.preventDefault();
-        peekBack();
       } else if (e.key === "Escape") {
-        if (peek) closePeek();
-        else setBundle(null);
+        setBundle(null);
       }
     };
     window.addEventListener("keydown", onKey);

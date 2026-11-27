@@ -73,7 +73,11 @@ export function TopBar({
   const tab = (v: View, label: string, n?: number) => (
     <button
       type="button"
-      onClick={() => onView(v)}
+      onClick={(e) => {
+        onView(v);
+        // Mouse clicks leave focus here; drop it so Enter goes to the view's active box.
+        if (e.detail > 0) e.currentTarget.blur();
+      }}
       aria-current={view === v ? "page" : undefined}
       className={`px-3 py-1 text-sm ${view === v ? "border-b-2 border-blue-400 text-white" : "text-zinc-400"}`}
     >

@@ -63,7 +63,7 @@ import { formatTurnForCopy } from "../lib/clipboard";
 import { useComments } from "../lib/comments";
 import { buildDagContext, buildTaskRefMap, splitKey } from "../lib/dag-context";
 import { modalOpen } from "../lib/keys";
-import { isTypingTarget } from "../lib/nav";
+import { isInteractiveTarget, isTypingTarget } from "../lib/nav";
 import { type OutboxItem, sendNow, sendNowNotice } from "../lib/outbox";
 import {
   defaultLeaf,
@@ -899,7 +899,7 @@ function ThreadBody({
         const menuOpen = !!document.querySelector("[data-thread-actions] [role=menu]");
         const which = escapeOverlay({ menuOpen, drawerOpen, tab });
         if (which === "diff") setTab(loadDrawerTab());
-        else if (which === "drawer") setDrawerOpen(false);
+        else if (which === "drawer") closeDrawer();
         else if (!which && activeItemIdx >= 0) {
           setActiveItemIdx(-1);
           e.stopImmediatePropagation();
@@ -937,10 +937,11 @@ function ThreadBody({
             });
           }
         }
-      } else if (e.key === "Enter" && activeItemIdx >= 0) {
-        e.preventDefault();
+      } else if (e.key === "Enter" && activeItemIdx >= 0 && !isInteractiveTarget(e.target)) {
+        // Only an active work run consumes Enter; focused buttons/links keep theirs.
         const it = rendered[activeItemIdx];
         if (it?.kind === "work_run") {
+          e.preventDefault();
           setToggled((t) => ({ ...t, [it.id]: !isExpanded(it) }));
         }
       } else if (e.key === "Backspace" && (preview || (drawerOpen && sideStack.length > 0))) {

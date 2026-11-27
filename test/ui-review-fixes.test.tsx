@@ -49,9 +49,8 @@ describe("review fixes (source-level guards; no DOM env)", () => {
     expect(src("components/CommandPalette.tsx")).toContain("useEscapeCapture(open, onClose)");
     const c = src("components/Composer.tsx");
     expect(c).toMatch(/Escape"\) e\.currentTarget\.blur\(\)/);
-    expect(c).toMatch(
-      /Escape"\) \{\s+e\.preventDefault\(\);\s+e\.stopPropagation\(\);\s+onCancel\(\)/,
-    );
+    // CommentBox is an Esc layer (escape stack), so Esc cancels from any focus inside it.
+    expect(c).toContain("useEscapeCapture(true, onCancel)");
   });
 
   it("paste keeps text for mixed pastes", () => {

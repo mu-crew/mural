@@ -12,7 +12,8 @@ import type { AgentSummary, WorkGraph, WorkNode, WorkstreamSummary } from "../..
 import { WorkNodeCard, type WorkNodeData } from "../components/WorkNodeCard";
 import { cardCenter, layoutGraph, searchNodes } from "../lib/graph-layout";
 import { graphState } from "../lib/history";
-import { isTypingTarget } from "../lib/nav";
+import { modalOpen } from "../lib/keys";
+import { blurStaleButton, isInteractiveTarget, isTypingTarget } from "../lib/nav";
 
 export interface GraphViewProps {
   workstreams: WorkstreamSummary[];
@@ -285,7 +286,7 @@ function Canvas(props: GraphViewProps) {
   useEffect(() => {
     if (!keysEnabled) return;
     const onKey = (e: KeyboardEvent) => {
-      if (isTypingTarget(e.target) || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (isTypingTarget(e.target) || e.metaKey || e.ctrlKey || e.altKey || modalOpen()) return;
       if (e.key === "/") {
         e.preventDefault();
         savedViewport.current = getViewport();
@@ -325,6 +326,7 @@ function Canvas(props: GraphViewProps) {
         const next = pickSpatialNeighbor(flow.layout.positions, selected, dir);
         if (next) {
           e.preventDefault();
+          blurStaleButton();
           setSelected(next);
           selectNodeByKey(graph, next, onSelect);
           const p = flow.layout.positions.get(next);
@@ -333,7 +335,7 @@ function Canvas(props: GraphViewProps) {
             setCenter(c.x, c.y, { zoom: getViewport().zoom, duration: 180 });
           }
         }
-      } else if (e.key === "Enter" && selected) {
+      } else if (e.key === "Enter" && selected && !isInteractiveTarget(e.target)) {
         e.preventDefault();
         selectNodeByKey(graph, selected, onOpen);
       }

@@ -9,6 +9,7 @@ import type {
 } from "../../shared/types";
 import { describeResult, postAction, type Tone } from "../lib/api";
 import type { PastedImage } from "../lib/clipboard";
+import { useEscapeCapture } from "../lib/useEscapeCapture";
 import { ModelSelector } from "./ModelSelector";
 import { PastedImagePills, usePastedImages, withImageRefs } from "./PastedImages";
 
@@ -62,6 +63,8 @@ export function CommentBox({
   const [kind, setKind] = useState<InlineComment["kind"]>(null);
   const paste = usePastedImages();
   const area = useRef<HTMLTextAreaElement>(null);
+  // An Esc layer while open: Esc cancels the comment even after focus moved to a kind chip.
+  useEscapeCapture(true, onCancel);
   useEffect(() => {
     area.current?.focus();
   }, []);
@@ -80,11 +83,7 @@ export function CommentBox({
         onChange={(e) => setBody(e.target.value)}
         onPaste={paste.onPaste}
         onKeyDown={(e) => {
-          if (e.key === "Escape") {
-            e.preventDefault();
-            e.stopPropagation();
-            onCancel();
-          } else if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+          if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
             if (body.trim() || paste.images.length > 0) {
               e.preventDefault();
               const text = withImageRefs(body.trim(), paste.images);

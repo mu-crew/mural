@@ -12,7 +12,8 @@ import {
 } from "../components/Vocab";
 import { describeResult, type Tone } from "../lib/api";
 import { fuzzyFilter } from "../lib/fuzzy";
-import { isTypingTarget, navIndex } from "../lib/nav";
+import { modalOpen } from "../lib/keys";
+import { blurStaleButton, isInteractiveTarget, isTypingTarget, navIndex } from "../lib/nav";
 import { loadViewState, saveViewState } from "../lib/view-state";
 
 export type NextShape = "task" | "thread" | "combined";
@@ -119,7 +120,7 @@ export function NextView({
   useEffect(() => {
     if (!keysEnabled) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.metaKey || e.ctrlKey || e.altKey || modalOpen()) return;
       if (isTypingTarget(e.target)) {
         if (e.key === "Escape") {
           setFilter((f) => ({ ...f, query: "" }));
@@ -130,8 +131,9 @@ export function NextView({
       const n = navIndex(e.key, sel, shown.length);
       if (n !== null) {
         e.preventDefault();
+        blurStaleButton();
         setIndex(n);
-      } else if (e.key === "Enter" && shown[sel]) {
+      } else if (e.key === "Enter" && shown[sel] && !isInteractiveTarget(e.target)) {
         e.preventDefault();
         onOpen(shown[sel]);
       } else if (e.key === "Escape") {
