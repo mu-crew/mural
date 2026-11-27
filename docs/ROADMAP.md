@@ -67,7 +67,7 @@ In `Next` (and anywhere both appear: Agents, Cmd+K, Graph side panels), task ite
   - A smooth **drag-to-resize left handle** (width persisted in `localStorage`, clamped to sensible min/max).
   - An **Expand / Restore** button (and hotkey) toggling between saved width and full/wide reading mode for wide diffs and HTML reports, plus clean **Collapse** (`✕` / `Esc`).
 
-## v0.4.5 (dogfood release)
+## v0.4.5 (dogfood release, 2026-11-27)
 
 Shipped from dogfooding v0.4.0 on the `mural-demo` playground and live crews.
 
@@ -112,6 +112,11 @@ Shipped from dogfooding v0.4.0 on the `mural-demo` playground and live crews.
     `Enter` never swallowed on focused controls; StrictMode-safe restore.
   - A `null` JSONL line no longer drops a transcript; Beautify via stdin (bounded, no implicit
     context, no EPIPE crash, cache keyed by prompt + model); no file-existence oracle via `base`.
+  - Delivery invariant (`src/client/lib/outbox.ts`): an item id is POSTed at most once, except a
+    retry after a definite failure or an explicitly confirmed `indeterminate`, and never unless
+    its `sending` state was durably saved; claims check the durable store across tabs. Known
+    limit: `localStorage` has no lock, so two tabs clicking within the same instant can still race.
+  - Includes crew-rex's Rex pane support (jump / prompt / stop / glance).
   - Abort smoke-tested live: `mu agent abort` works (busy → idle in ~36 ms); `murmur stop` only
     delivers an Escape that pi ignores mid-tool, so mural reports it as unconfirmed
     (upstream ask #7).
