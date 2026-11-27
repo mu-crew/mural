@@ -8,6 +8,7 @@ import {
   statSync,
 } from "node:fs";
 import type {
+  AgentTelemetry,
   BranchPoint,
   ConversationTree,
   SessionBinding,
@@ -428,6 +429,54 @@ export function buildTree(
     branchPoints.push(bp);
   }
 
+  let telProvider: string | undefined;
+  let telModel: string | undefined;
+  let telEffort: string | undefined;
+  let telContextTokens: number | undefined;
+  let telCacheRead = 0;
+  let telCacheWrite = 0;
+  let telCostTotal = 0;
+  let sawUsage = false;
+  for (const e of entries) {
+    if (e.type === "model_change") {
+      if (typeof e.provider === "string" && e.provider) telProvider = e.provider;
+      if (typeof e.modelId === "string" && e.modelId) telModel = e.modelId;
+    } else if (e.type === "thinking_level_change") {
+      if (typeof e.thinkingLevel === "string" && e.thinkingLevel) telEffort = e.thinkingLevel;
+    } else if (e.type === "message" && e.message?.role === "assistant") {
+      const m = e.message as {
+        provider?: unknown;
+        model?: unknown;
+        usage?: {
+          totalTokens?: unknown;
+          cacheRead?: unknown;
+          cacheWrite?: unknown;
+          cost?: { total?: unknown };
+        };
+      };
+      if (typeof m.provider === "string" && m.provider) telProvider = m.provider;
+      if (typeof m.model === "string" && m.model) telModel = m.model;
+      if (m.usage && typeof m.usage === "object") {
+        sawUsage = true;
+        if (typeof m.usage.totalTokens === "number") telContextTokens = m.usage.totalTokens;
+        if (typeof m.usage.cacheRead === "number") telCacheRead += m.usage.cacheRead;
+        if (typeof m.usage.cacheWrite === "number") telCacheWrite += m.usage.cacheWrite;
+        if (typeof m.usage.cost?.total === "number") telCostTotal += m.usage.cost.total;
+      }
+    }
+  }
+  const tel: AgentTelemetry = {};
+  if (typeof header?.cwd === "string" && header.cwd) tel.cwd = header.cwd;
+  if (telProvider) tel.provider = telProvider;
+  if (telModel) tel.model = telModel;
+  if (telEffort) tel.effort = telEffort;
+  if (telContextTokens !== undefined) tel.contextTokens = telContextTokens;
+  if (sawUsage) {
+    tel.cacheRead = telCacheRead;
+    tel.cacheWrite = telCacheWrite;
+    tel.costTotal = telCostTotal;
+  }
+
   const tree: ConversationTree = {
     sessionKey: binding.sessionKey,
     harness: binding.harness,
@@ -441,6 +490,7 @@ export function buildTree(
   };
   if (typeof header?.id === "string") tree.sessionId = header.id;
   if (typeof header?.cwd === "string" && header.cwd) tree.cwd = header.cwd;
+  if (Object.keys(tel).length > 0) tree.telemetry = tel;
   if (typeof header?.parentSession === "string") {
     tree.forkedFrom = { sessionRef: header.parentSession };
   }

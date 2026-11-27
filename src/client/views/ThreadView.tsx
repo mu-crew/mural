@@ -692,9 +692,9 @@ function ThreadBody({
   }, [sessionKey, turn, branchSwitch]);
 
   const strip = useMemo<AgentTelemetry | undefined>(() => {
-    const t = { ...(tree.cwd ? { cwd: tree.cwd } : {}), ...telemetry };
+    const t = { ...(tree.cwd ? { cwd: tree.cwd } : {}), ...tree.telemetry, ...telemetry };
     return Object.keys(t).length ? t : undefined;
-  }, [tree.cwd, telemetry]);
+  }, [tree.cwd, tree.telemetry, telemetry]);
 
   const worktreeTarget = target?.kind === "mu" ? target : undefined;
   const pill = useWorktreeSummary(

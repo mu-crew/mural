@@ -249,6 +249,8 @@ export interface ConversationTree {
   sessionId?: string;
   /** Working directory recorded in the transcript header, when present. */
   cwd?: string;
+  /** Telemetry extracted from the transcript (model, provider, effort, usage, cost). */
+  telemetry?: AgentTelemetry;
   sourceFile?: string;
   harness: string;
   capability: "tree" | "linear" | "pane_only";
