@@ -198,3 +198,119 @@ Keep four states separate: **available** (closed task / done call / readable rep
 - **Vs. DecisionSet purists:** shipping a read-only Join Review that loses decisions on reload until sync v3 lands stalls the goal loop; a strictly-sentineled, honestly-dashed `JOIN [v1]` note gives durable value now.
 - **Vs. Task-first:** turning speculative chat forks into `work` tasks and `blocks` edges pollutes DAGs and disk (r6); keep them taskless until explicit `p` Promote.
 - **Vs. Chat-first / `ctl`-heavy:** gating waves and returns on new `mu-pi` `ctl` ops misses 100% of standalone orchestrators (`0/81` have `MU_CTL_SOCK`, r5); ship `mural:<id>` waves and fix `mu`’s settle bug first.
+
+# Round 2: rebuttals
+
+---
+
+<!-- member: Explorer (gemini-4-carbon) -->
+## THE EXPLORER - Round 2
+
+### Agreements I now accept
+- **Taskless forks + Promote (`Q1`, `Q2`, `refutations.md` r6):** Speculative forks omit `--task`/`blocks`, stay out of `ready`/`mu task auto` until **Promote (`p`)**, and emit one Next card per undecided set.
+- **Goal membership (`Q1`, `r3`):** Pre-mint `--session-id <uuid>`, write `FORK [v1]` (`mural-convention:fork-note`) via `mu task note <goal> --author mural -`, index fork-note/`provenance` sessions in `mural/src/server/goals.ts:256-266`, and draw dashed until `parentSession` confirms.
+- **Waves & worktrees (`Q3`, `r1`, `r9`):** Scrub `PI_SESSION_*`/`MU_ACTOR_*` (`mural/src/server/actions.ts:58-65`); direct waves register under `--caller mural:<installation-id> --record <ws/goal> --cwd <repo>` (`"Ask orchestrator"` stays separate). Worktrees: opt-in/capped on forks, default-on (`--root` explicit) for subtasks.
+- **Four-state joins & `JOIN [v1]` (`Q4`, `r2`, `r5`, `r7`, `r8`, `r10`):** Separate *available*, *returned* (`⇠` per call on `activeLeafId`), *accepted*, and *landed* (`merge-base --is-ancestor` solid `live_only`; `git cherry` dashed `patch-matched`); Slice 1 writes dashed line-1 `JOIN [v1]` (`supersedes`) from a paged 2-preview keyboard roster (`r10`).
+
+### Challenges
+1. **The Integrity Auditor claims entry-level fork should be a `mu-pi` `ctl` `fork {entryId, position}` command ranked #7 (`Q2`, `Q5`).** This is wrong because `0/81` (`0%`) real delegate callers have `$MU_CTL_SOCK` (`refutations.md` r5, `mu/extension/mu-pi.ts:465-470`), closed `.jsonl` files (`4,345` sessions, `gt-usage.md` §1.1) have no live pane, and `ctx.fork` hijacks the parent pane instead of launching parallel siblings (`gt-capabilities.md` §1). **Instead:** Add `pi --fork <src> [--at-entry <id> | --before-entry <id>]` (flushing prompt-1's `73.7%` case + `originEntryId`, `r4`) over `SessionManager.createBranchedSession` for `mu agent spawn --command`.
+2. **The Work-Graph Steward claims candidate sets must be Goal-scoped with pre-launch Goal notes (`Q1`, `Q2`, Non-negotiables).** This is incomplete because threads often lack a bound Goal/workstream (`gt-capabilities.md` §5, `ThreadView.tsx:690-695`) and `73.7%` of sessions are 1-turn explorations (`gt-usage.md` §1.1); requiring a `mu` Goal upfront recreates the ceremony behind today's `1/4,683` fork rate (`gt-usage.md` §1.2). **Instead:** Allow unbound `-w scratch` forks on the Context shelf (`docs/design/graph-spec.md` Q2) via `parentSession`, writing `FORK [v1]` only when Goal-pinned or Promoted.
+3. **The Ship-It Pragmatist claims unguarded whole-session `pi --fork` suffices in Slice 1 while deferring entry-fork to Ask #4 / Slice 3 (`Q2`, `Q5`, `Q6`), and The Work-Graph Steward ships review-only `J` before forks/waves and routes subtasks via `mu next` (`Q3`, `Q6`).** This is wrong because `pi --fork` reopens the file's *last* entry (`gt-capabilities.md` §1, `session-manager.ts:1115-1124`), silently copying wrong turns when viewing any of `498` historical `/tree` arms (`gt-usage.md` §1.3; `results.md` 3v5), while only `4/19,816` notes are `review` (§3.3) and `mu agent spawn` beats `mu next` `115:1` (§2.4). **Instead:** Ship tail-guarded `f`, direct waves/spawns `s`, and `v`/`a` together in Slice 1, and run `pi` entry-fork in Slice 2 alongside `mu` fixes.
+4. **The Integrity Auditor claims `Close (C)` must refuse whenever `"landing is unverified"` (`Q4`).** This is wrong because `47.2%` of integrations cherry-pick without `-x` (`gt-usage.md` §3.4), `30%` (`6/20`) of landed `mu/*` branches fail `is-ancestor` and `git cherry` after context shifts, `mu agent close` deletes `(root, base)` today (`r8`), and research goals have zero commits. **Instead:** Hard-block `C` on unacknowledged `CLOSED/rejected` blockers, running waves, or detached `merge_*` tips (`r7`, `r8`), while permitting `C` on `unverified`/`patch-matched` work via a verified `<landed_sha>` on `<targetRef>` (or `"no code"` rationale) labelled `user-attested`.
+
+### Concessions
+- **To Integrity Auditor (`Q5 #2`) & Ship-It Pragmatist (`Q5 #2`):** `releaseWorktree`/`deleteAgent` permanently destroy `(repo_root, target_ref, base_sha, head_sha, preserved_ref)` (`1,510` closes vs `4` worktrees, `r8`). I move `mu` landing metadata + `mu-run.ts` provenance + rejected-blocker close gate into **Slice 2 alongside `pi` entry-fork** (independent repos).
+- **To Work-Graph Steward (`Q2`) & Integrity Auditor (`Q2`, `Q4`):** Slice-1 `pi --fork` copies the full tree (`r1`, `r4`), so I relabel `f` **"Fork from latest turn (copies full tree)"** and disable Prompt Rail turn-fork until Slice 2. I also adopt pre-write `agent close` dirty-tree preview → `JOIN [v1]` → close-losers ordering, `--evidence=review:<id>,tip:<sha>` argv pointers, and drop local `--keep-branch` (`r7`).
+- **To Integrity Auditor (`Q3`) & Work-Graph Steward (`Q4`):** Direct `mural:<id>` waves never settle into pi (`r5`, `r9`); `"accepted without return"` (`caller turn not recorded`, no `⇠` without `[mural-return]`) is a clean final state.
+
+### Open decisions that still need a call
+1. **Entry-fork surface (`Q2`, `Q5`):** **(A)** `pi --fork <src> [--at-entry|--before-entry <id>]` CLI flags + `originEntryId`, or **(B)** `mu-pi` `ctl` `fork` (`Auditor`) / `mu` taskless attempts (`Steward`). **Pick: A** (covers closed files, standalone sessions, parallel spawns).
+2. **Unbound chat forks (`Q1`, `Q2`):** **(A)** Allow `-w scratch` forks on Context shelf without a Goal note until pinned/Promoted, or **(B)** require a Goal note before every launch (`Steward`). **Pick: A**.
+3. **Close on unverified ancestry (`Q4`, `r8`):** **(A)** Allow `C` with verified `<landed_sha>` / `"no code"` (`user-attested`), or **(B)** refuse all `"landing unverified"` closes (`Auditor`). **Pick: A**.
+4. **Slice-1 scope (`Q6`):** **(A)** Full loop (`f` + `s` + `v`/`a` + gated `C`, `Explorer`/`Pragmatist`), or **(B)** review/close first, forks/waves later (`Steward`/`Auditor`). **Pick: A**.
+
+---
+
+<!-- member: Work-graph steward (gpt-6.2-sol) -->
+## The Work-Graph Steward - Round 2
+
+### Agreements I now accept
+
+- Tasks are the durable spine for obligations, not a tax on exploration. `/tree` corrections stay local; only explicit Promote puts a speculative arm into `blocks`, readiness, or dispatch.
+- Mural-owned waves report to the Goal, not a borrowed pi caller. “Ask orchestrator to delegate” is separate and counts only observed calls.
+- Available, returned, decided, accepted, and landed are distinct. `JOIN [v1]` is a durable, dashed mural convention, not typed acceptance. Wakes and send logs never earn `⇠`; patch matches never prove landing.
+
+### Challenges
+
+1. **Explorer and Pragmatist unify threads and tasks only at review (Q1).** Their per-child notes fix attribution, not batch accounting: `src/server/goals.ts:256–266` indexes already-linked sessions, and a failed launch may leave no child to find (`refutations.md` r1/r3). Instead: write one Goal-scoped set note before launch with stable ID, intended slots, source and checkout intent. No setup dialog. Key Next to that set and the reviewed evidence version, so a late answer resurfaces it without generating a card per arm (`results.md`, 3v4 and 1v2 steals).
+2. **Explorer proposes reading `mu.db` directly for direct-wave review (Q3).** If that means bypassing the SDK, `brief.md` Rule 1 forbids it and `src/server/adapters/mu.ts` already uses `listDelegates`. More importantly, live rows are not a durable roster: `mu/src/delegate-prune.ts` can delete tasks and transcripts, and mural has no pi caller transcript to recover them from (`attempt-4-boring-minimal.md` §6). Instead: persist planned call IDs, reconcile registered/running/unknown through the SDK, and freeze reviewed excerpts on the Goal. Never silently relaunch unknown slots.
+3. **Pragmatist offers per-row worker spawn in Split (Q3).** The recipe is incomplete for diamonds: all ten largest measured cones have shared blockers (`gt-usage.md` §2.4). Instead: finish wiring and check readiness before dispatch; preview a bounded set of explicit `--task`/`--attempt` launches. Show `task auto --cli` as *authorized*, not *started*: `mu next` is the executor (`mu/docs/guide/dispatch.md`, “Authorise tasks for the executor”; `results.md`, 2v4).
+4. **Auditor allows a rejected blocker through if listed under `DROPPED` (Q4).** That’s valid for an optional arm, not a required merger. `mu/src/tasks/lifecycle.ts:231–252` already mistakes rejected closure for satisfied readiness; r7 records false parent closes. Instead: pin the required integration in the plan. A rejected merger needs a successful replacement or separately verified landing of the required units—not a drop label.
+5. **Explorer puts entry forks first upstream (Q5) and fork-plus-wave first in mural (Q6).** The single observed human fork doesn't predict demand; 26.4% missing settles is a measured failure today (`gt-usage.md` §§1.2, 3.2). Instead: ship Goal/Next review of available evidence first, independent of return; smoke-gate whole-session launch separately and put settle repair ahead of exact entry forks.
+
+### Concessions
+
+- Auditor (Q5) moves teardown metadata ahead of typed decisions for me: `JOIN [v1]` can carry decisions now; deleted repo/base metadata cannot reliably be reconstructed (r8). Start that capture alongside settle repair.
+- Explorer (Q2) wins on keeping corrections out of the graph. The 5.9-second median abandoned `/tree` arm warrants no mu record; a separate managed launch does (`gt-usage.md` §1.3).
+
+### Open decisions that still need a call
+
+- **A:** Require an existing Goal for mural-managed forks. **B:** Launch unpinned into Context. **Pick A**; leave native handoff available.
+- **A:** Default worktrees on for every subtask worker. **B:** Require capped isolation for concurrent edits; otherwise opt in. **Pick B.**
+- **A:** Ship review independently. **B:** Gate it on the full fork-to-close loop. **Pick A.**
+
+---
+
+<!-- member: Integrity auditor (claude-opus-5-5) -->
+## Integrity Auditor - Round 2
+
+### Agreements I now accept
+- **Unit:** all four of us agree on a typed candidate set over `thread|task|delegate|wave`, which joins at review. Not everything becomes a task (r6). Speculative arms get no `blocks` edge, never enter `ready`, and are never auto-dispatched. Next shows one card per set. Promotion is manual, with `p`.
+- **Fork now:** whole-session `pi --fork --session-id <uuid>`, gated by r1's smoke test. Membership comes from a Goal note: dashed while "launch requested", solid once `parentSession` is confirmed. Entry fork must support both `at` and `before` (r4).
+- **Waves:** `--caller mural:<id>`, `--record <goal>`, with `PI_*`/`MU_ACTOR_*` scrubbed (r9). "Ask orchestrator" stays a separate path.
+- **Join:** slice 1 writes a dashed `JOIN [v1]` note with source `mural-convention:review-note`. Closes pass argv, never `-` (r7). The landing ladder is solid ancestor, then dashed cherry, then unverified (r8).
+
+### Challenges
+1. **Pragmatist (Q4) gates `C` on "`merge_*` CLOSED/done plus observed ancestry". Explorer (Q4) does the same.** This is incomplete. r8 found that only 4 of 20 actually-landed `mu/*` branches pass `--is-ancestor`, and 6 of 20 fail even `git cherry` because of context shifts. So this gate wrongly blocks about 80% of real landings, and users will bypass it from the CLI. **Instead:** add an attest rung. The human names `landed_sha` on `<repo>:<targetRef>`, and mural verifies `--is-ancestor <landed_sha> <targetRef>`. It then writes `LANDED [v1] source=<sha> landed=<sha> target=<repo>:<ref>`, drawn solid "landed (attested source→landed, ancestry exact)" and sourced `mural-convention:landing-note`. That is r8's "reviewer-attested `landed_sha`", made concrete. The gate must also allow `CLOSED/rejected` blockers that are listed under `DROPPED` (r8). Explorer's unconditional block on any rejected blocker does not.
+2. **Explorer (Q4) and Pragmatist (Q4) count an observed `[mural-return]` as `⇠ returned`.** That entry is a relay mural wrote itself. It is not a mu settle. Merging the two hides who did what. **Instead:** use two glyphs. `⇠` is reserved for an active-leaf `mu-keep-driving` entry with a singular `call_id`. `⇠ relayed by mural` is shown only when the injected text hashes to the frozen excerpt and sits on the `activeLeafId` chain (r5).
+3. **Pragmatist (Q1) writes `FORK: pi:<child> OF pi:<parent>` with no version and no parse rules.** r2's strictness applies to every convention, not just joins. **Instead:** use `FORK [v1]` on line 1 with `--author mural`, apply the same raw-display rule for quoted or unparsable notes, and label it `mural-convention:fork-note`.
+4. **Explorer and Pragmatist (Q6) treat `C` as a gate.** It only guards mural's button. r7 shows `mu task close --if-ready` from any shell still closes the parent as done over a rejected merge (`crew-hill2/hill2`). **Instead:** mural must never repaint mu's `CLOSED/done` as landed. Show it as "closed (mu) · landing unverified". Label the guard client-side until ask 3 lands.
+5. **Explorer and Pragmatist don't specify join ordering or retries.** Lock r7 §3: preview the agent closes, abort if any tree is dirty, then write `JOIN` first. Retries skip a `JOIN [v1]` that already exists for the same roster version.
+
+### Concessions
+- **Steward (non-negotiable: "record agent and checkout intent before launch").** This beats my slice 1. r8 shows `(repo, targetRef, base)` cannot be recovered after teardown, and that workstreams span several repos. Mural can capture these facts exactly at launch, with no upstream change. I am adding a `LAUNCH [v1] repo_root= target_ref= base_sha= agent=` note, written before spawn. Its `base_sha` comes from mural's own `git rev-parse` (exact, source `mural:observed`). This partly backfills ask 2 now.
+- **Steward (Q5) on settle reliability.** I am moving it from 6th to 4th, above action context and DecisionSet. The 26.4% drop rate (r5) means calls actually settled but `⇠` is missing, and Esc wipes the `owed` list.
+- **Explorer and Pragmatist on DecisionSet timing.** I accept the typed DecisionSet arriving last, with sync v3. Notes are durable and synced, so `JOIN [v1]` notes can migrate later with their labels kept. Landing facts deleted by `releaseWorktree` cannot.
+
+### Open decisions
+1. **Subtask worktrees.** (A) Default-on, as Explorer and Pragmatist propose. (B) Opt-in, required only for concurrent edits, as Steward proposes. **My pick: A**, with `--root` and the base SHA shown and written into `LAUNCH [v1]`.
+2. **First slice.** (A) Join Review, the landing ladder and `LAUNCH` notes, as Steward and I propose. (B) The full verb set this week, as Pragmatist proposes. **My pick: A first.** `f` and `s` follow in the same slice only after the r1 and r9 smoke tests pass.
+3. **Upstream order, items 2 and 3.** (A) Landing record before the close gate. (B) Both bundled. **My pick: B.** Both touch `close.ts`/`lifecycle.ts`.
+4. **Unpinned forks.** (A) No record, so they are visible only on the Context shelf. (B) A `FORK [v1]` note goes on a scratch Goal. **My pick: A.** A convention should not invent a Goal.
+
+---
+
+<!-- member: Ship-it pragmatist (gemini-4-neon) -->
+## The Ship-It Pragmatist - Round 2
+
+### Agreements I now accept
+- **Unit & membership (Q1, r3/r6):** Keep threads (`◖`), tasks (`▭`), and waves (`❐ ×N`) separate; unify at Join Review via `CandidateRef` (`thread | task | delegate | wave`), never task-per-fork. Slice 1 pre-mints child UUIDs (`pi --fork <src> --session-id <uuid>`), writes a versioned `FORK [v1]` Goal note, indexes fork-note/`provenance` sessions in `goals.ts`, and draws dashed until child `parentSession` confirms.
+- **Chat forks (Q2, r1/r4/r6):** Smoke-gated whole-session `pi --fork` with explicit `--cwd`/`--root` now; entry-level fork later must support `at` and `before` and flush prompt-1 forks. Human-only `p` Promote; speculative arms stay out of `blocks`/`ready`/`mu task auto`; one Next card per undecided set; fold ≤60 s `/tree` rewinds.
+- **Waves & identity (Q3, r9):** Scrub `PI_SESSION_*`/`MU_ACTOR_*` in `mural/src/server/actions.ts`. Direct waves use `--caller mural:<id> --record <ws/goal> --cwd <repo>` + bounded `mu delegates run`; keep "Ask orchestrator to delegate" separate.
+- **Joins & reader fixes (Q4/Q6, r2/r5/r7/r8/r10):** Separate *available* (including verdictless `answered ●`), *returned (`⇠`)* (active-leaf transcript proof, never wakes/sends), *decided* (line-1 `JOIN [v1]` `--review` note drawn dashed as `mural-convention:review-note`, `keep|drop|defer`, frozen excerpts, `supersedes`, argv `--why`/`--evidence`), and *landed* (r8 ladder). Ship `pi-jsonl.ts` fixes, paged 10-row keyboard roster + 2 pinned previews, and `WriteModals.tsx` `--mule`/`--host` fix in Slice 1.
+
+### Challenges
+1. **Integrity Auditor claims `C` (Close) must refuse whenever landing is `unverified` (Q4).** This is incomplete because `refutations.md` r8 measured 20 actually-landed `refs/heads/mu/*` branches and found only 4/20 pass `merge-base --is-ancestor`, 10/20 pass `git cherry`, and **6/20 (30%) report unmerged** due to 3-line context shifts (`CHANGELOG.md`); moreover `releaseWorktree`/`deleteAgent` erase `(root, base)` on close (1,510 closes vs 4 live dirs) and 38.0% of close notes omit SHAs (`gt-usage.md` §3.3). A hard block makes 30–80% of real Goals—plus non-code Goals—unclosable in Slice 1. **Instead:** hard-refuse `C` on `CLOSED/rejected` non-dropped blockers, running wave calls, or detached `merge_*` tips; allow explicit human-attested close (`--evidence=landed:<sha>` or `no-code:<reason>`) labelled `attested (unverified)` when git ancestry cannot be resolved.
+2. **Integrity Auditor claims entry-level fork should use a `mu-pi` `ctl` `fork {entryId, position}` command wrapping `ctx.fork` (Q2, Q5 #7).** This is wrong because `refutations.md` r5 proved **0/81 (0%)** of real delegate callers and 0/3,322 spawns have `$MU_CTL_SOCK` (`mu/extension/mu-pi.ts:465-470`), and `ctx.fork` switches the *live* pi process onto the child (`/usr/local/bin/pi_cli/docs/extensions.md:1383-1407`), hijacking the parent pane. **Instead:** ask `pi` upstream for startup flags `pi --fork <src> [--at-entry|--before-entry <id>] --session-id <uuid>` (wrapping `createBranchedSession`, `gt-capabilities.md` §1) so `mu agent spawn` launches parallel children without touching standalone parents.
+3. **The Explorer ranks `pi` entry fork #1 ahead of `mu` settle-fix (#3) and close/landing metadata (#4), pushing the latter to Slice 3 (Q5, Q6), and adds keying `ctl` by `pi:<sessionId>` (Q5 #3).** This is wrong because `pi` is an external 184 MB binary (r4), while our own `mu` repo is destroying `(root, base, head)` daily (r8), passing rejected merges on `--if-ready` (r7), and dropping 26.4% of settles (r5). **Instead:** ship `mu-run.ts` provenance + landing/close-gate + settle fix in Slice 2 (`mu`-only, immediate payoff), run the `pi` CLI ask in parallel for Slice 3, and drop standalone `ctl` sockets—direct `mural:<id>` waves plus fixed settles cover real callers.
+4. **The Work-Graph Steward ranks settle-cursor work ahead of close-gate/landing metadata (Q5) and keeps subtask worktrees opt-in (Q3).** Settle refactoring is higher cost (Steward Q5) while landing metadata stops permanent data loss now (r8, Auditor Q5 #2); and parallel subtask workers on diamond build DAGs (`gt-usage.md` §2.4) corrupt a shared cwd (`results.md` 1v5). **Instead:** land provenance + landing/close-gate before the settle fix, and keep worktrees **opt-in** for chat forks (capped) but **default-on** for subtask workers.
+
+### Concessions
+- **Steward (Q6) & Auditor (Q6) on Slice-1 phasing:** Bundling all 8 verbs in one drop risks slipping the week. I split Slice 1 (still zero-upstream) into **1a** (env scrub, reader fixes, paged 2-up Join Review `v`/`J`, dashed `JOIN [v1]`, landing ladder + close guard—immediately fixing live false closes and 20-call triage) followed immediately by **1b** (smoke-gated `f` + `FORK [v1]`, `s` subtasks + `mural:<id>` waves, fixed `p`, transcript-checked `R`).
+- **Auditor (Q1, Q4) & Explorer (Q2) on safety:** I adopt immutable candidate anchors (`session@entry`, full SHA+repo), versioned `FORK [v1]`, leaf-mismatch refusal on Slice-1 `pi --fork` (`attempt-3-git-model.md` §6), and pre-flight dirty-worktree preview + retry-idempotent `JOIN [v1]` ordering (r7).
+
+### Open decisions that still need a call
+1. **Slice-1 `C` (Close) on `patch-matched` / `unverified` landing:** **A)** Hard-refuse whenever `merge-base --is-ancestor` fails (Auditor) vs **B)** Hard-refuse on rejected blockers/running waves/detached `merge_*`, allow explicit human attestation otherwise. **Pick: B.**
+2. **Entry-level fork transport:** **A)** Startup `pi --fork --at-entry|--before-entry` CLI flags (Explorer/Steward/Pragmatist) vs **B)** `mu-pi` `ctl` `fork` (Auditor). **Pick: A.**
+3. **Post-landing `mu` priority:** **A)** Settle-cursor/`Esc` fix before `DecisionSet` + sync v3 (Explorer/Steward/Pragmatist) vs **B)** `DecisionSet` + sync v3 first (Auditor). **Pick: A.**
+4. **Slice-1 shipping cut:** **A)** Two zero-upstream PRs this week: 1a Join Review + guard, then 1b Fork/Split/Return (Steward/Auditor/Pragmatist) vs **B)** Single combined Slice-1 drop (Explorer). **Pick: A.**
