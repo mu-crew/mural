@@ -46,9 +46,16 @@ export function slotState(s: SetSlot): string {
 
 const textOf = (s: SetSlot) => `${s.ref} ${s.label ?? ""} ${slotState(s)}`.toLowerCase();
 
-/** Latest assistant answer on the active branch (walk up from the active leaf). */
-export function latestAnswer(t: Pick<ConversationTree, "activeLeafId" | "nodes">): string | null {
-  for (let n = t.activeLeafId ? t.nodes[t.activeLeafId] : undefined; n; ) {
+/**
+ * Latest assistant answer at or above `from` (an immutable ref's entry), else on the active
+ * branch (walk up from the active leaf). An entry the transcript lacks has no answer.
+ */
+export function latestAnswer(
+  t: Pick<ConversationTree, "activeLeafId" | "nodes">,
+  from?: string,
+): string | null {
+  const start = from ?? t.activeLeafId;
+  for (let n = start ? t.nodes[start] : undefined; n; ) {
     if (n.role === "assistant" && !n.retracted && n.text.trim()) return n.text;
     n = n.parentId ? t.nodes[n.parentId] : undefined;
   }
@@ -79,15 +86,24 @@ function Preview({
   const notes = task.state === "ok" ? [...(task.data.notes ?? [])].reverse() : [];
   const report = notes.find((n) => n.kind === "report");
   const close = report ? undefined : notes.find((n) => n.kind === "close");
-  const answer = session.state === "ok" ? latestAnswer(session.data) : null;
+  // `thread:<key>@<entry>` is immutable: preview (and hash) that entry, never the moving leaf.
+  const entry = /^thread:[^@]+@(.+)$/.exec(slot.ref)?.[1];
+  const answer = session.state === "ok" ? latestAnswer(session.data, entry) : null;
   const shown = report
-    ? { text: report.text, from: "report" }
+    ? { text: report.text, from: "report", frozen: true }
     : close
-      ? { text: close.text, from: "close note (no report)" }
+      ? { text: close.text, from: "close note (no report)", frozen: true }
       : answer !== null
-        ? { text: answer, from: "latest answer on the active branch" }
+        ? entry
+          ? { text: answer, from: `answer at entry ${entry}`, frozen: true }
+          : {
+              text: answer,
+              from: "latest answer on the active branch (moving: the ref names no entry, not hashed)",
+              frozen: false,
+            }
         : null;
-  const shownText = shown?.text;
+  // Only an excerpt of an immutable source is evidence: a moving leaf is shown, never hashed.
+  const shownText = shown?.frozen ? shown.text : undefined;
   useEffect(() => {
     if (shownText !== undefined) onShown(shownText);
   }, [shownText, onShown]);
@@ -126,7 +142,9 @@ function Preview({
               : slot.taskKey
                 ? "source missing: no report or close note readable"
                 : slot.sessionKey
-                  ? "source missing: no assistant answer on the active branch"
+                  ? entry
+                    ? `source missing: no assistant answer at entry ${entry}`
+                    : "source missing: no assistant answer on the active branch"
                   : `${slot.via ?? "slot"}: no source to show`}
         </p>
       )}
@@ -189,7 +207,9 @@ export function JoinReview({
     return m;
   }, [set.slots]);
 
-  const isTop = useEscapeCapture(true, () => {
+  // An Esc layer only while it has the keys: a peek opened over it (keysEnabled false) is
+  // above it in the Esc order, and the review's keys are off until the peek closes.
+  const isTop = useEscapeCapture(keysEnabled, () => {
     const a = document.activeElement;
     if (a instanceof HTMLElement && root.current?.contains(a) && a.tagName === "INPUT") a.blur();
     else onClose();
@@ -358,11 +378,15 @@ export function JoinReview({
               {s.verdict && !slotState(s).includes(s.verdict.toLowerCase()) && (
                 <span data-verdict-label>{s.verdict}</span>
               )}
-              {s.via === "delegate" && s.state === "done" && (
+              {s.reportLength !== undefined ? (
                 <span data-report-length className="text-zinc-500">
-                  {s.reportLength !== undefined ? `${s.reportLength} chars` : "report missing"}
+                  {s.reportLength} chars
                 </span>
-              )}
+              ) : s.via === "delegate" && s.state === "done" && s.callId ? (
+                <span data-report-length className="text-zinc-500">
+                  report missing
+                </span>
+              ) : null}
               <span data-receipts className="text-zinc-500">
                 {s.observed ? `seen via ${s.via}` : "not observed"}
                 {s.returned ? " · ⇠ returned" : ""}

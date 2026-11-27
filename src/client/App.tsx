@@ -37,7 +37,7 @@ import {
   scopeOutbox,
   useOutbox,
 } from "./lib/outbox";
-import { useEscapeCapture } from "./lib/useEscapeCapture";
+import { escapeLayerOpen, useEscapeCapture } from "./lib/useEscapeCapture";
 import { useJson } from "./lib/useJson";
 import {
   filterAgentsByWs,
@@ -653,7 +653,8 @@ export function App() {
         e.ctrlKey ||
         e.altKey ||
         isTypingTarget(e.target) ||
-        modalOpen()
+        modalOpen() ||
+        escapeLayerOpen()
       )
         return;
       if (palette || help || !canReturnToGoal(goal, view, detail)) return;
@@ -669,7 +670,9 @@ export function App() {
     let timer: ReturnType<typeof setTimeout> | undefined;
     const onKey = (e: KeyboardEvent) => {
       if (e.metaKey || e.ctrlKey || e.altKey || e.repeat || isTypingTarget(e.target)) return;
-      if (e.key.length !== 1 || palette || help || modalOpen()) {
+      // Behind any open Esc layer (a popup, a dialog, an open Join Review) the single-key
+      // chords stand down: their second keys are that layer's own keys.
+      if (e.key.length !== 1 || palette || help || modalOpen() || escapeLayerOpen()) {
         chord = IDLE_CHORD;
         return;
       }

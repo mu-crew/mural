@@ -48,5 +48,6 @@ export const ESCAPE_ORDER = [
   "help / palette",
   "diff / drawer / artifact preview",
   "goal peek",
+  "join review",
   "thread / task detail",
 ] as const;

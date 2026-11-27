@@ -13,7 +13,7 @@ import { ArtifactPreview } from "../components/ArtifactPreview";
 import { FocusBar, type GoalPick } from "../components/FocusBar";
 import { GutterSvg } from "../components/GutterSvg";
 import { JoinReview, slotState } from "../components/JoinReview";
-import { LandingPanel } from "../components/LandingPanel";
+import { type GoalLandingData, LandingPanel } from "../components/LandingPanel";
 import { FileLinksContext } from "../components/Markdown";
 import { ProvenanceBands } from "../components/ProvenanceBands";
 import { ResizablePanel } from "../components/ResizablePanel";
@@ -92,6 +92,29 @@ export interface GoalViewProps {
   refreshKey?: string | number | undefined;
   /** Something on the Goal was written (JOIN, attest, close): re-fetch it now. */
   onChanged?: () => void;
+}
+
+/** A result exists (spec §2.5 available): a delegate is done, a task is closed. A fork arm's
+ *  answer is not checked from the slot, so it is not counted (unknown is not available). */
+function resultExists(x: NonNullable<GoalData["sets"]>[number]["slots"][number]): boolean {
+  if (!x.observed) return false;
+  if (x.via === "delegate") return x.state === "done";
+  if (x.via === "task") return x.state === "closed";
+  return false;
+}
+
+/** The query the Landing panel sends for this Goal (its stored repo / target ref). */
+function landingQuery(workstream: string, id: string): string {
+  const q = new URLSearchParams();
+  try {
+    const v = JSON.parse(localStorage.getItem(`landing:${workstream}/${id}`) ?? "{}") as {
+      repo?: string;
+      target?: string;
+    };
+    if (v.repo?.startsWith("/")) q.set("repo", v.repo);
+    if (v.target) q.set("target", v.target);
+  } catch {}
+  return q.toString();
 }
 
 /** Thread to peek at for a task: active binding first, then any binding, then a live owner. */
@@ -391,6 +414,17 @@ export function GoalBody({
   const taskBands = useMemo(() => bandsByTask(bands), [bands]);
   const [write, setWrite] = useState<WriteKind | null>(null);
   const sets = data.sets ?? [];
+  // Landed per set: the same landing evidence the Landing panel reads (its stored target).
+  const landing = useJson<GoalLandingData>(
+    sets.length > 0
+      ? `/api/goals/${encodeURIComponent(workstream)}/${encodeURIComponent(id)}/landing?${landingQuery(workstream, id)}`
+      : null,
+    data.nodes.map((n) => `${n.key}:${n.status}`).join(","),
+  );
+  const landedUnits =
+    landing.state === "ok" && landing.data.target
+      ? new Set(landing.data.units.filter((u) => u.solid).map((u) => u.key))
+      : null;
   const [reviewId, setReviewId] = useState<string | null>(null);
   const reviewSet = sets.find((s) => s.id === reviewId);
   const setsRef = useRef(sets);
@@ -679,6 +713,10 @@ export function GoalBody({
             >
               {sets.map((s) => {
                 const seen = s.slots.filter((x) => x.observed).length;
+                const available = s.slots.filter(resultExists).length;
+                const landed = landedUnits
+                  ? s.slots.filter((x) => x.taskKey && landedUnits.has(x.taskKey)).length
+                  : null;
                 const answered = s.slots.filter(
                   (x) => x.observed && slotState(x) === BUCKET_LABEL.answered.toLowerCase(),
                 ).length;
@@ -698,14 +736,30 @@ export function GoalBody({
                     </span>
                     <span className="font-mono text-zinc-200">{s.id}</span>
                     <span data-set-tally className="text-zinc-500">
-                      {seen} available · {answered} ● answered · {returned} ⇠ returned ·{" "}
+                      {available} available · {answered} ● answered · {returned} ⇠ returned ·{" "}
                       {s.decision ? s.decision.entries.length : 0} decided ·{" "}
-                      <span
-                        title="landing is a git fact: see the Landing panel"
-                        className="rounded border border-dashed border-zinc-700 px-1"
-                      >
-                        landed: see Landing
-                      </span>
+                      {landed === null ? (
+                        <span
+                          data-set-landed="unknown"
+                          title="landing is a git fact: select a repo and target ref in Landing"
+                          className="rounded border border-dashed border-zinc-700 px-1"
+                        >
+                          landed unknown
+                        </span>
+                      ) : (
+                        <span data-set-landed={landed} title="verified on the selected target ref">
+                          {landed} landed
+                        </span>
+                      )}
+                      {seen > available ? (
+                        <span
+                          data-set-pending
+                          title="observed, but no result exists yet (running, open, or a fork arm whose answer is not checked here)"
+                          className="ml-1 rounded border border-dashed border-zinc-600 px-1"
+                        >
+                          {seen - available} pending
+                        </span>
+                      ) : null}
                       {seen < s.slots.length ? (
                         <span
                           data-launch-requested
@@ -755,7 +809,7 @@ export function GoalBody({
               workstream={workstream}
               goal={id}
               set={reviewSet}
-              keysEnabled={keysEnabled}
+              keysEnabled={keysEnabled && !peek}
               onClose={() => setReviewId(null)}
               {...(onChanged ? { onRecorded: onChanged } : {})}
               {...(sets.length > 1 ? { onNextSet: () => setReviewId(nextSet(false)) } : {})}

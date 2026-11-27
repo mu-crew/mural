@@ -458,3 +458,162 @@ describe("finding 6: LAUNCH slot observation is exact", () => {
     expect(ok?.sets?.[0]?.slots[0]).toMatchObject({ observed: true, via: "parentSession" });
   });
 });
+
+// ---- fix2_join: re-review repros (server 1, 6, 8; client 3.2) ---------------------------------
+
+describe("fix2 server 1: an unreadable mu agent inventory is 'could not check', never 'no worktree'", () => {
+  it("refuses JOIN without any worktree probe when mu's overview is unreadable", async () => {
+    const s = stack({ worktrees: {} });
+    const probes: string[] = [];
+    s.f.mu.readWorktree = async (_ws, agent) => {
+      probes.push(agent);
+      return { health: OK, data: null };
+    };
+    s.f.mu.readOverview = async () => ({ health: { status: "io_error" }, data: null });
+    const r = await s.post("join", { workstream: "w", task: "g", text: joinText() });
+    expect(r).toMatchObject({ ok: false, code: "refused" });
+    expect(r.message).toMatch(/could not check/);
+    expect(r.message).toMatch(/agent inventory/);
+    expect(s.writes()).toEqual([]);
+    s.projector.close();
+  });
+});
+
+describe("fix2 server 8: current decision and supersedes come from the dedupe read", () => {
+  it("an external append between the Goal read and the dedupe read is seen: no duplicate", async () => {
+    const s = stack({ worktrees: {} });
+    const orig = s.f.mu.readTaskDetail;
+    let n = 0;
+    s.f.mu.readTaskDetail = async (ws, id) => {
+      n++;
+      // the second read (the dedupe read) sees a JOIN another writer appended meanwhile
+      if (n === 2)
+        s.notes.push({ seq: 2, kind: "review", author: "mural", at: "", text: joinText() });
+      return orig(ws, id);
+    };
+    const r = await s.post("join", { workstream: "w", task: "g", text: joinText() });
+    expect(r).toMatchObject({ ok: true, message: "already recorded" });
+    expect(s.writes()).toEqual([]);
+    expect(s.notes.filter((x) => x.kind === "review")).toHaveLength(1);
+    s.projector.close();
+  });
+
+  it("a competing replacement appended between the reads makes a stale supersedes refuse", async () => {
+    const s = stack({
+      worktrees: {},
+      notes: [
+        { seq: 1, kind: "note", author: "mural", at: "", text: LAUNCH },
+        { seq: 2, kind: "review", author: "mural", at: "", text: joinText() },
+      ],
+    });
+    const orig = s.f.mu.readTaskDetail;
+    let n = 0;
+    s.f.mu.readTaskDetail = async (ws, id) => {
+      n++;
+      if (n === 2)
+        s.notes.push({
+          seq: 3,
+          kind: "review",
+          author: "mural",
+          at: "",
+          text: joinText({ verdict: "drop", supersedes: 2 }),
+        });
+      return orig(ws, id);
+    };
+    const mine = joinText({ verdict: "keep", supersedes: 2 }).replace(
+      "rationale: r",
+      "rationale: mine",
+    );
+    const r = await s.post("join", { workstream: "w", task: "g", text: mine });
+    expect(r).toMatchObject({ ok: false, code: "refused" });
+    expect(r.message).toContain("#3");
+    expect(s.writes()).toEqual([]);
+    s.projector.close();
+  });
+});
+
+describe("fix2 server 6: label matching is always scoped to the set's own wave", () => {
+  it("one other wave present: its judge-1 never confirms a slot of a differently labelled set", () => {
+    const g = mk({
+      launch: wave("new-wave", ["delegate:judge-1"]),
+      delegates: [call("c-old", "old-wave", "judge-1")],
+    });
+    expect(g?.sets?.[0]?.slots[0]).toEqual({ ref: "delegate:judge-1", observed: false });
+  });
+
+  it("a wave at a different (known) source turn does not match even with the set's label", () => {
+    const g = buildGoal({
+      graph: goalGraph,
+      id: "root",
+      delegates: [call("c1", "w1", "judge-1")] as never,
+      agents: [],
+      linksOf: () => ({ calls: [{ callId: "c1", callerTurnId: "e9:0" }] }) as never,
+      forkOf: () => undefined,
+      hasEntry: () => true,
+      notes: [{ seq: 1, kind: "note", author: "mural", text: wave("w1", ["delegate:judge-1"]) }],
+    });
+    expect(g?.sets?.[0]?.slots[0]?.observed).toBe(false);
+  });
+
+  it("an explicit wave: slot aggregates every call: a mixed done/running wave is not done", () => {
+    const running = { ...call("c2", "w1", "judge-2"), state: "running", verdict: null };
+    const ref = `wave:pi:${SRC}/scratch/w1`;
+    const g = mk({
+      launch: wave("set", [ref], "task:w/root"),
+      delegates: [call("c1", "w1", "judge-1"), running],
+    });
+    const slot = g?.sets?.[0]?.slots[0];
+    expect(slot).toMatchObject({ observed: true, via: "delegate", state: "running" });
+    expect(slot?.callId).toBeUndefined();
+    expect(slot?.verdict).toBeUndefined();
+    const done = mk({
+      launch: wave("set", [ref], "task:w/root"),
+      delegates: [call("c1", "w1", "judge-1"), { ...running, state: "done" }],
+    });
+    expect(done?.sets?.[0]?.slots[0]?.state).toBe("done");
+  });
+});
+
+describe("fix2 client 3.2: fork slots always need parentSession lineage to the LAUNCH", () => {
+  const taskSourced = (slots: string[]) =>
+    [
+      "LAUNCH [v1] set=f1 kind=fork",
+      "source: task:w/root",
+      "checkout: none",
+      ...slots.map((s, i) => `slot ${i + 1}: ${s}`),
+    ].join("\n");
+
+  it("a kind=fork LAUNCH with a task source is not a set (spec §4: forks come from a thread)", () => {
+    const g = mk({
+      launch: taskSourced([`thread:pi:${CHILD}`]),
+      agents: [liveAgent(`pi:${CHILD}`)],
+      forkOf: (k) => (k === `pi:${CHILD}` ? fk(k, `pi:${OTHER}`) : undefined),
+    });
+    expect(g?.sets).toEqual([]);
+  });
+
+  it("a fork slot with no header lineage is never observed via a live agent spawn", () => {
+    const g = mk({
+      launch: forkLaunch([`thread:pi:${CHILD}`]),
+      agents: [liveAgent(`pi:${CHILD}`)],
+    });
+    expect(g?.sets?.[0]?.slots[0]).toEqual({ ref: `thread:pi:${CHILD}`, observed: false });
+  });
+
+  it("a fork of another arm the LAUNCH names is lineage; a stranger parent is not", () => {
+    const C2 = "31a216a7-30ad-71c7-a551-ffc2af6e74de";
+    const g = mk({
+      launch: forkLaunch([`thread:pi:${CHILD}`, `thread:pi:${C2}`, `thread:pi:${OTHER}`]),
+      forkOf: (k) =>
+        k === `pi:${CHILD}`
+          ? fk(k)
+          : k === `pi:${C2}`
+            ? fk(k, `pi:${CHILD}`, "x")
+            : k === `pi:${OTHER}`
+              ? fk(k, "pi:41a216a7-30ad-71c7-a551-ffc2af6e74de")
+              : undefined,
+    });
+    expect(g?.sets?.[0]?.slots.map((s) => s.observed)).toEqual([true, true, false]);
+    expect(g?.forks.map((f) => f.childSessionKey)).not.toContain(`pi:${OTHER}`);
+  });
+});

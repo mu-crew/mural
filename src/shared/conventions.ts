@@ -50,6 +50,8 @@ export function formatLaunch(l: Launch): string {
   if (!SET_RE.test(l.set)) throw new Error(`bad set id: ${l.set}`);
   for (const r of [l.source, ...l.slots]) if (!isRef(r)) throw new Error(`bad ref: ${r}`);
   if (l.slots.length === 0) throw new Error("a set needs at least one slot");
+  if (l.kind === "fork" && !l.source.startsWith("thread:"))
+    throw new Error("a fork set's source must be a thread ref");
   return [
     `LAUNCH [v1] set=${l.set} kind=${l.kind}`,
     `source: ${l.source}`,
@@ -70,6 +72,8 @@ export function parseLaunch(n: NoteLike, resolves: (ref: string) => boolean): La
   const source = /^source: (\S+)$/.exec(l[1] as string)?.[1];
   const co = CHECKOUT.exec(l[2] as string);
   if (!source || !co || !isRef(source) || !resolves(source)) return null;
+  // Spec §4: a fork set is forked from a thread turn; a task source cannot vouch for lineage.
+  if (head[2] === "fork" && !source.startsWith("thread:")) return null;
   const slots: string[] = [];
   for (let i = 3; i < l.length; i++) {
     const ref = new RegExp(`^slot ${i - 2}: (\\S+)$`).exec(l[i] as string)?.[1];

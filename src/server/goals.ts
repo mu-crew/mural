@@ -134,6 +134,9 @@ const RET_RECEIPT: Record<NonNullable<CallLink["returnKind"]>, Receipt> = {
   branch_summary: { source: "pi-jsonl:branch_summary", precision: "entry", durability: "durable" },
 };
 
+/** Delegate call states that will not change on their own. */
+const SETTLED = new Set(["done", "failed", "cancelled", "refused", "pruned"]);
+
 const emptyTally = (): GoalWave["tally"] => ({
   confirmed: 0,
   refuted: 0,
@@ -315,20 +318,23 @@ export function buildGoal(i: GoalInputs): GoalData | null {
       slots,
     });
   }
-  // The one wave a set's `delegate:<label>` slots may match: the source's wave, narrowed
-  // to the source turn and then to the set's own label. Ambiguity observes nothing.
+  // The one wave a set's `delegate:<label>` slots may match, always scoped to the set's own
+  // identity: the wave its source names, else the wave labelled with the set id (`mural:` too)
+  // from the source session, never at a different known turn. Ambiguity observes nothing.
   function launchWave(l: Launch): GoalWave | undefined {
     if (waveOf.has(l.set)) return waveOf.get(l.set);
     let cand = [...waves.values()];
     const st = threadRef(l.source);
     if (l.source.startsWith("wave:"))
       cand = cand.filter((w) => w.id.replaceAll("|", "/") === l.source.slice(5));
-    else if (st) {
-      cand = cand.filter((w) => w.callerSessionKey?.toLowerCase() === st.key);
-      const atTurn = cand.filter((w) => w.callerTurnId?.split(":")[0] === st.entry);
-      if (cand.length > 1 && atTurn.length > 0) cand = atTurn;
+    else {
+      cand = cand.filter((w) => w.wave === l.set || w.wave === `mural:${l.set}`);
+      if (st) {
+        cand = cand.filter((w) => w.callerSessionKey?.toLowerCase() === st.key);
+        const turn = (w: GoalWave) => w.callerTurnId?.split(":")[0];
+        if (st.entry) cand = cand.filter((w) => turn(w) === undefined || turn(w) === st.entry);
+      }
     }
-    if (cand.length > 1) cand = cand.filter((w) => w.wave === l.set || w.wave === `mural:${l.set}`);
     const w = cand.length === 1 ? cand[0] : undefined;
     waveOf.set(l.set, w);
     return w;
@@ -341,18 +347,19 @@ export function buildGoal(i: GoalInputs): GoalData | null {
       if (!entryExists(thread)) return requested;
       const src = threadRef(l.source);
       const f = i.forkOf(key);
-      // A thread source demands matching lineage (session, and the exact fork entry when
-      // the source names one); nothing else, a live agent included, can stand in for it.
+      // Header lineage to the LAUNCH: the source session (at the exact entry when the source
+      // names one), or another arm this LAUNCH names. Nothing else, a live agent included,
+      // stands in for it; a fork slot is only ever observed this way.
+      const parent = f?.parentSessionKey.toLowerCase();
+      const named = l.slots.some((r) => r !== ref && threadRef(r)?.key === parent);
       const lineage =
         !!f &&
-        (!src ||
-          (f.parentSessionKey.toLowerCase() === src.key &&
-            (!src.entry || f.originEntryId === src.entry)));
+        ((!!src && parent === src.key && (!src.entry || f.originEntryId === src.entry)) || named);
       if (f && lineage) {
         if (!forks.some((x) => x.childSessionKey === f.childSessionKey)) forks.push(f);
         return { ref, observed: true, via: "parentSession", sessionKey: key, state: "forked" };
       }
-      if (src || f) return requested;
+      if (l.kind === "fork" || src || f) return requested;
       const a = i.agents.find((x) => x.sessionKey?.toLowerCase() === key);
       if (a)
         return {
@@ -381,9 +388,10 @@ export function buildGoal(i: GoalInputs): GoalData | null {
     const want = ref.slice(ref.indexOf(":") + 1);
     const all = [...waves.values()];
     let match: GoalWave["calls"][number] | undefined;
-    if (ref.startsWith("wave:"))
-      match = all.find((w) => w.id.replaceAll("|", "/") === want)?.calls[0];
-    else {
+    if (ref.startsWith("wave:")) {
+      const w = all.find((x) => x.id.replaceAll("|", "/") === want);
+      return w ? waveSlot(ref, w) : requested;
+    } else {
       // A durable call id is exact anywhere; a label only within the set's own wave, once.
       match = all.flatMap((w) => w.calls).find((c) => c.callId === want);
       if (!match) {
@@ -409,23 +417,30 @@ export function buildGoal(i: GoalInputs): GoalData | null {
       ...(c.offBranchDelivery ? { offBranchDelivery: true } : {}),
     };
   }
-  // Latest complete JOIN per set wins, and only as a review-kind mural note naming the
-  // decision it supersedes (none for the first); partial or foreign JOINs stay plain prose.
-  for (const n of notes) {
-    const set = sets.find((s) => s.id === /^JOIN \[v1\] set=(\S+)/.exec(n.text)?.[1]);
-    if (!set || n.author !== MURAL_AUTHOR || n.kind !== "review") continue;
-    const refs = new Set(set.slots.map((s) => s.ref));
-    const j = parseJoin(n, (r) => refs.has(r));
-    if (!j || j.set !== set.id || j.entries.length !== refs.size) continue;
-    if (!j.entries.every((e) => refs.has(e.ref))) continue;
-    if (j.supersedes !== set.decision?.seq) continue;
-    const d: GoalDecision = {
-      seq: n.seq,
-      entries: j.entries,
-      rationale: j.rationale,
-      receipt: "mural-convention:review-note",
+  /** A `wave:` slot is the whole wave: done only when every live call is done. */
+  function waveSlot(ref: string, w: GoalWave): SetSlot {
+    const live = w.calls.filter((c) => !c.pruned);
+    const active = live.some((c) => !SETTLED.has(c.state));
+    const state =
+      live.length > 0 && live.every((c) => c.state === "done")
+        ? "done"
+        : active || live.length === 0
+          ? "running"
+          : "incomplete";
+    const returned =
+      live.length > 0 && live.every((c) => returns.some((r) => r.callId === c.callId));
+    return {
+      ref,
+      observed: true,
+      via: "delegate",
+      label: `${w.wave || "wave"} · ${live.length} calls`,
+      state,
+      ...(returned ? { returned: true } : {}),
     };
-    set.decision = d;
+  }
+  for (const set of sets) {
+    const d = currentDecision(notes, set);
+    if (d) set.decision = d;
   }
   const acceptances = notes.filter((n) => n.text.startsWith("ACCEPT:"));
 
@@ -457,4 +472,32 @@ export function buildGoal(i: GoalInputs): GoalData | null {
     provenance: (i.provenance ?? []).filter((p) => cone.has(p.taskKey)),
     liveOwners,
   };
+}
+
+/**
+ * The set's current decision from the Goal's notes (oldest first): the latest complete JOIN
+ * that is a review-kind mural note naming the decision it supersedes (none for the first).
+ * Partial or foreign JOINs stay plain prose. The JOIN route validates on the same read.
+ */
+export function currentDecision(
+  notes: readonly { seq: number; author: string; kind?: string; text: string }[],
+  set: Pick<GoalSet, "id" | "slots">,
+): GoalDecision | undefined {
+  const refs = new Set(set.slots.map((s) => s.ref));
+  let cur: GoalDecision | undefined;
+  for (const n of notes) {
+    if (/^JOIN \[v1\] set=(\S+)/.exec(n.text)?.[1] !== set.id) continue;
+    if (n.author !== MURAL_AUTHOR || n.kind !== "review") continue;
+    const j = parseJoin(n, (r) => refs.has(r));
+    if (!j || j.set !== set.id || j.entries.length !== refs.size) continue;
+    if (!j.entries.every((e) => refs.has(e.ref))) continue;
+    if (j.supersedes !== cur?.seq) continue;
+    cur = {
+      seq: n.seq,
+      entries: j.entries,
+      rationale: j.rationale,
+      receipt: "mural-convention:review-note",
+    };
+  }
+  return cur;
 }

@@ -48,7 +48,7 @@ import {
   resolveSessionByUuid,
 } from "./adapters/session/resolve.js";
 import { denied, isTooBroadRoot } from "./files.js";
-import { buildGoal, type GoalCandidate, rankGoals } from "./goals.js";
+import { buildGoal, currentDecision, type GoalCandidate, rankGoals } from "./goals.js";
 import { MURAL_AUTHOR } from "./identity.js";
 import type { Landed, WorktreeFact } from "./landing.js";
 import { classifyRole } from "./roles.js";
@@ -930,7 +930,12 @@ export function createProjector(o: ProjectorOptions): Projector {
     set: NonNullable<GoalData["sets"]>[number],
     checkout: (path: string) => Promise<"clean" | "dirty" | "unknown">,
   ): Promise<string | null> {
-    const agents = (await ensure()).snapshot.agents;
+    // A fresh read of mu's agent inventory: unreadable means "could not check", never
+    // "no agents, so no worktree".
+    const snap = await tick();
+    if (snap.health.mu.status !== "ok")
+      return "could not check the candidates' worktrees: mu's agent inventory is unreadable";
+    const agents = snap.agents;
     const owners = new Map<string, string>(); // "ws/agent" -> slot ref
     for (const s of set.slots) {
       const taskKey = s.taskKey ?? (s.ref.startsWith("task:") ? s.ref.slice(5) : undefined);
@@ -1390,7 +1395,9 @@ export function createProjector(o: ProjectorOptions): Projector {
         // The dedupe read must succeed: an unread note list cannot prove this is no retry.
         const nd = (await o.mu.readTaskDetail(ws, id)).data;
         if (!nd) return refuse(`cannot read the notes of ${ws}/${id}; not writing`);
-        const cur = set.decision;
+        // The current decision and supersedes are validated on this same (latest) read, so a
+        // JOIN appended by anyone since the Goal read is seen: no duplicate, no stale predecessor.
+        const cur = currentDecision(nd.notes, set);
         if (cur && nd.notes.find((n) => n.seq === cur.seq)?.text === text)
           return { ok: true, code: "ok", message: "already recorded" };
         if (j.supersedes !== cur?.seq)

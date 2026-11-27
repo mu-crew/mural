@@ -62,7 +62,7 @@ const wave1 = (): GoalSet => ({
 const forks = (): GoalSet => ({
   id: "forks",
   kind: "fork",
-  source: "task:w/g",
+  source: `thread:${FORK(9)}@e1`,
   noteSeq: 2,
   receipt: "mural-convention:launch-note",
   slots: Array.from({ length: 5 }, (_, i) => ({

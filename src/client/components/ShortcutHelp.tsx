@@ -8,7 +8,7 @@ export const SHORTCUT_SECTIONS: ShortcutSection[] = [
       ["⌘K / Ctrl+K", "Command palette (↑↓ / Ctrl+N/P move, Enter run, Esc close)"],
       ["?", "Toggle this help"],
       ["Alt+[ / Alt+]", "History back / forward"],
-      ["Esc", "Peel off: menu → help/palette → drawer/preview → peek → thread/task"],
+      ["Esc", "Peel off: menu → help/palette → drawer/preview → peek → join review → thread/task"],
     ],
   },
   {
@@ -47,11 +47,11 @@ export const SHORTCUT_SECTIONS: ShortcutSection[] = [
       ["v / J", "Join review of a candidate set"],
       [
         "y / n / d · p · [ / ] · r · a · v",
-        "In a join review: keep / drop / defer, pin a preview, page, rationale, record, next set",
+        "In a join review: keep / drop / defer, pin a preview, page, rationale, record, next set (Esc the review first for L / C)",
       ],
-      ["L", "Attest landing of the selected task"],
-      ["C", "Close the Goal (client-side landing guard)"],
-      ["Esc", "Close peek, then bundle"],
+      ["L", "Attest landing of the selected task (Goal board, not inside a join review)"],
+      ["C", "Close the Goal (client-side landing guard; not inside a join review)"],
+      ["Esc", "Close peek, then join review, then bundle"],
     ],
   },
   {
