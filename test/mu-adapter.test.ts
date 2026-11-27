@@ -169,6 +169,25 @@ describe("mu adapter", () => {
   });
 });
 
+describe("readOrchestrators", () => {
+  it("maps sessions that issued orchestration intents to their workstreams", async () => {
+    ensureWorkstream(db, "v");
+    withOpContext(db, { actor: "me", actorSession: "pi:orch" }, () =>
+      addTask(db, { localId: "x", workstream: "v", title: "X" }),
+    );
+    add("a");
+    // A worker's note is not an orchestration intent.
+    withOpContext(db, { actor: "worker-1", actorSession: "pi:work" }, () =>
+      addNote(db, "a", "hello", { workstream: "w" }),
+    );
+    const a = createMuAdapter({ dbPath: path });
+    const r = await a.readOrchestrators?.();
+    a.close();
+    expect(r?.data?.["pi:orch"]).toEqual(["v"]);
+    expect(r?.data?.["pi:work"]).toBeUndefined();
+  });
+});
+
 describe("readProvenance", () => {
   it("exposes exact session/turn of ops, skipping ops without a session", async () => {
     add("a");
