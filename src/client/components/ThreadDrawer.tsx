@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import type { ActionResult, TaskDetail, WorkGraph } from "../../shared/types";
 import type { ArtifactRef } from "../lib/artifacts";
 import { buildLineage, type LineageNode, splitKey } from "../lib/dag-context";
@@ -424,7 +424,8 @@ export function ThreadActionsMenu({
 }) {
   const [open, setOpen] = useState(defaultOpen);
   const [write, setWrite] = useState<WriteKind | null>(null);
-  // Capture phase: Esc closes only the menu, before ThreadView/App handlers see it.
+  const root = useRef<HTMLDivElement>(null);
+  // Capture phase: Esc or clicking outside closes only the menu.
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
@@ -432,11 +433,20 @@ export function ThreadActionsMenu({
       e.stopImmediatePropagation();
       setOpen(false);
     };
+    const onDown = (e: PointerEvent) => {
+      if (root.current && e.target instanceof Node && !root.current.contains(e.target)) {
+        setOpen(false);
+      }
+    };
     window.addEventListener("keydown", onKey, true);
-    return () => window.removeEventListener("keydown", onKey, true);
+    window.addEventListener("pointerdown", onDown, true);
+    return () => {
+      window.removeEventListener("keydown", onKey, true);
+      window.removeEventListener("pointerdown", onDown, true);
+    };
   }, [open]);
   return (
-    <div className="relative" data-thread-actions>
+    <div ref={root} className="relative" data-thread-actions>
       <button
         type="button"
         aria-label="Thread actions"

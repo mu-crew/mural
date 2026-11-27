@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { ConversationTree, TurnNode } from "../../shared/types";
 import { useEscapeCapture } from "../lib/useEscapeCapture";
 
@@ -85,11 +85,22 @@ interface Props {
 /** Read-only `/tree` branch switcher: lists unique branches by their diverging user prompt. */
 export function BranchSwitcher({ tree, viewLeafId, onSelect, defaultOpen = false }: Props) {
   const [open, setOpen] = useState(defaultOpen);
+  const root = useRef<HTMLDivElement>(null);
   useEscapeCapture(open, () => setOpen(false));
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: PointerEvent) => {
+      if (root.current && e.target instanceof Node && !root.current.contains(e.target)) {
+        setOpen(false);
+      }
+    };
+    window.addEventListener("pointerdown", onDown, true);
+    return () => window.removeEventListener("pointerdown", onDown, true);
+  }, [open]);
   const opts = branchOptions(tree, viewLeafId);
   if (opts.length < 2) return null;
   return (
-    <div className="relative" data-branch-switcher>
+    <div ref={root} className="relative" data-branch-switcher>
       <button
         type="button"
         aria-expanded={open}
