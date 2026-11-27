@@ -131,6 +131,8 @@ interface Props {
   post?: (path: string, body: unknown) => Promise<ActionResult>;
   /** Live agent telemetry: the current model/effort shown in the selector. */
   telemetry?: AgentTelemetry | undefined;
+  /** Compact inline activity indicator (running tool / Working… spinner) rendered in the footer bar. */
+  activity?: React.ReactNode;
   /** Test seam for `GET /api/models`. */
   models?: ModelsResponse | undefined;
   /** Test/initial-state hooks. */
@@ -167,6 +169,7 @@ export function Composer({
   initialTrayOpen = false,
   agentState,
   telemetry,
+  activity,
   models,
 }: Props) {
   const [text, setText] = useState("");
@@ -387,6 +390,7 @@ export function Composer({
               post={post}
               disabled={locked || historical || busy}
             />
+            {activity}
             <span className="ml-auto flex items-center gap-1.5">
               <button
                 type="button"

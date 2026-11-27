@@ -1131,51 +1131,6 @@ function ThreadBody({
                 )}
               </div>
 
-              {(runningTool ||
-                (agentState && /^(busy|working|running|starting)$/i.test(agentState))) &&
-                !historical && (
-                  <div
-                    data-running-bar
-                    aria-live="polite"
-                    className="flex items-center gap-2 border-t border-zinc-800 bg-zinc-900 px-3 py-1.5 text-xs text-sky-300"
-                  >
-                    <svg
-                      aria-hidden="true"
-                      viewBox="0 0 16 16"
-                      className="h-3.5 w-3.5 shrink-0 animate-spin text-sky-400"
-                      fill="none"
-                    >
-                      <circle
-                        cx="8"
-                        cy="8"
-                        r="6"
-                        stroke="currentColor"
-                        strokeOpacity="0.25"
-                        strokeWidth="2"
-                      />
-                      <path
-                        d="M14 8a6 6 0 0 0-6-6"
-                        stroke="currentColor"
-                        strokeWidth="2"
-                        strokeLinecap="round"
-                      />
-                    </svg>
-                    {runningTool ? (
-                      <RunningToolPill
-                        tool={{
-                          ...runningTool,
-                          elapsedMs:
-                            (runningTool.elapsedMs ?? 0) + Math.max(0, now - (receivedAt || now)),
-                        }}
-                      />
-                    ) : (
-                      <span data-thinking-spinner className="font-medium text-sky-200">
-                        Working…
-                      </span>
-                    )}
-                  </div>
-                )}
-
               <Composer
                 target={target}
                 jumpTarget={jumpTarget}
@@ -1188,7 +1143,53 @@ function ThreadBody({
                 onMarkSent={markSent}
                 diffPill={pill ?? undefined}
                 onOpenDiff={() => openTab("diff")}
-                telemetry={telemetry}
+                telemetry={strip}
+                activity={
+                  (runningTool ||
+                    (agentState && /^(busy|working|running|starting)$/i.test(agentState))) &&
+                  !historical ? (
+                    <span
+                      data-running-bar
+                      aria-live="polite"
+                      className="inline-flex items-center gap-1.5 text-xs text-sky-300"
+                    >
+                      <svg
+                        aria-hidden="true"
+                        viewBox="0 0 16 16"
+                        className="h-3.5 w-3.5 shrink-0 animate-spin text-sky-400"
+                        fill="none"
+                      >
+                        <circle
+                          cx="8"
+                          cy="8"
+                          r="6"
+                          stroke="currentColor"
+                          strokeOpacity="0.25"
+                          strokeWidth="2"
+                        />
+                        <path
+                          d="M14 8a6 6 0 0 0-6-6"
+                          stroke="currentColor"
+                          strokeWidth="2"
+                          strokeLinecap="round"
+                        />
+                      </svg>
+                      {runningTool ? (
+                        <RunningToolPill
+                          tool={{
+                            ...runningTool,
+                            elapsedMs:
+                              (runningTool.elapsedMs ?? 0) + Math.max(0, now - (receivedAt || now)),
+                          }}
+                        />
+                      ) : (
+                        <span data-thinking-spinner className="font-medium text-sky-200">
+                          Working…
+                        </span>
+                      )}
+                    </span>
+                  ) : undefined
+                }
               />
             </div>
             {tree.capability !== "pane_only" && (
