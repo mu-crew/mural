@@ -111,7 +111,10 @@ export function TopBar({
               aria-label="Workstream filter"
               title="Workstream filter"
               value={wsFilter ?? ""}
-              onChange={(e) => onWsFilter(e.target.value || null)}
+              onChange={(e) => {
+                onWsFilter(e.target.value || null);
+                e.currentTarget.blur();
+              }}
               className={`rounded-full border bg-transparent px-2 py-0.5 ${wsFilter ? "border-blue-400 text-blue-300" : "border-zinc-700 text-zinc-400"}`}
             >
               <option value="">All workstreams</option>

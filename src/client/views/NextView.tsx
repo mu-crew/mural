@@ -91,6 +91,7 @@ export function NextView({
         e.preventDefault();
         setIndex(n);
       } else if (e.key === "Enter" && shown[sel]) {
+        e.preventDefault();
         onOpen(shown[sel]);
       } else if (e.key === "Escape") {
         setFilter({});
