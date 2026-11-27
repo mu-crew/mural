@@ -1,6 +1,6 @@
 # `mural` Fork / Split / Join: Design Spec
 
-**Status:** Proposed (2026-11-27), awaiting approval.
+**Status:** Approved (2026-11-27).
 **Target:** `v0.5` (Slices 1a and 1b, mural-only) → upstream asks in `mu` and pi (Slices 2–4).
 **Process:** Stage 0 ground truth ([`ground-truth.md`](fsj-tournament/ground-truth.md)) → Stage 1 tournament (5 attempts, 14 cross-family pairwise judgements, [`results.md`](fsj-tournament/results.md)) → Stage 2 refutation (10 refuters, 9 refuted, [`refutations.md`](fsj-tournament/refutations.md)) → Stage 3 council (4 members × 3 rounds, [`council.md`](fsj-tournament/council.md)) → Stage 4 synthesis (this file). Brief and rubric: [`brief.md`](fsj-tournament/brief.md).
 
@@ -92,7 +92,7 @@ Rules: `kept ∪ dropped ∪ deferred` must equal the set's candidates before `a
 
 Rationale: only 4 of 20 actually-landed `mu/*` branches pass `--is-ancestor` on their source tip (r8), so the attest rung is needed for honest closes; nothing unverified is ever drawn solid.
 
-## 7. Upstream asks (ranked; to be added to [`docs/upstream-asks.md`](../upstream-asks.md) as #8–#14 on approval)
+## 7. Upstream asks (ranked; recorded in [`docs/upstream-asks.md`](../upstream-asks.md) as #8–#14)
 
 | # | Repo | Surface | Unlocks |
 |---|---|---|---|

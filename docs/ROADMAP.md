@@ -121,6 +121,14 @@ Shipped from dogfooding v0.4.0 on the `mural-demo` playground and live crews.
     delivers an Escape that pi ignores mid-tool, so mural reports it as unconfirmed
     (upstream ask #7).
 
+## v0.5 (planned): fork / split / join
+
+Approved design: [`docs/design/fork-split-join-spec.md`](design/fork-split-join-spec.md) (tournament, refutations and council in [`design/fsj-tournament/`](design/fsj-tournament/)).
+
+- **Slice 1a (mural only):** actor env scrub; transcript-reader fixes (`⇠` only on the active branch, no wake pointers, `codemode` call ids, `answered ●`); Join Review (paged roster, 2 previews, `JOIN [v1]`); landing ladder + `L` attest; client-side close guard; `LAUNCH [v1]` on the Goal.
+- **Slice 1b (mural only, behind smoke tests):** `f` whole-session fork, `s` waves (`mural:<id>`) and subtasks (worktrees default-on, capped), `p` Promote, `R` relay.
+- **Slices 2–4:** upstream asks #8–#14, then the mural fallbacks they replace.
+
 ## Next: adopt the upstream asks (expected soon)
 
 Each interim workaround in mural is shaped to be deleted, not extended, when its upstream API

@@ -14,7 +14,14 @@ Recorded 2026-11-27, against `mu` 5.7.0 and `murmur` 3.0 in `/Users/mtrojer/hack
 | 4 | mu | `LogRow.workstreamName` returns the raw op key, not the workstream | Bug: contract mismatch | Resolved upstream (mu `ed5c12a8`, `1333a31f`); mural adopts once mu 6 is published |
 | 5 | murmur | A status read that does not write (`localStatus` syncs the store) | Missing read API | Resolved upstream (murmur `027a1b2`); mural adopts once murmur 3.1 is published |
 | 6 | mu | Query ops by actor session / intent / workstream | Missing read API | Resolved by #3's `listSessionRoles` (mu `23d8e0fd`); mural adopts once mu 6 is published |
-| 7 | murmur | `murmur stop` reports success on delivery, not on effect; pi ignores the Escape mid-tool | Bug: false success | Resolved (murmur `5f35283`, `61d4824`); adopted in mural |
+| 7 | murmur | `murmur stop` reports success on delivery, not on effect; pi ignores the Escape mid-tool | Bug: false success |
+| 8 | mu | `mu-run.ts` propagates `MU_ACTOR_SESSION` / `MU_ACTOR_ANCHOR` (fsj U1) | Missing provenance |
+| 9 | mu | `agent.close` / `task.close` persist repo root, target ref, base / head SHA, preserved ref (fsj U2) | Data loss on teardown |
+| 10 | mu | `task close --if-ready` fails on a rejected required blocker; `--why` / `--evidence` read stdin (fsj U3) | Bug: false `done` closes |
+| 11 | mu | Transcript-settle delivery independent of shell `mu wait` cursors; `owed` kept across Esc (fsj U4) | Bug: 26.4% lost returns |
+| 12 | pi | `pi --fork <src> --at-entry / --before-entry <id> --session-id <uuid>`, `originEntryId` in the header, prompt-1 flush (fsj U5) | Missing feature |
+| 13 | mu | Typed action context `{initiator, onBehalfOf, origin, actionId}` on register / spawn / note (fsj U6) | Missing provenance |
+| 14 | mu | Typed `DecisionSet` + per-unit landing receipt, sync v3 (fsj U7) | Missing record | Resolved (murmur `5f35283`, `61d4824`); adopted in mural |
 
 Status updated 2026-11-27 against mu main `a3003d25` and murmur main `61d4824`, neither
 published to npm yet. mural uses the SDKs through `file:` links to the sibling repos and the
@@ -220,3 +227,16 @@ the pane is idle, or `stopped: false` with the state it saw.
 only with `stopped: true`; `not_stopped` (`stopped: false`) and `unconfirmed` (`stopped: null`)
 exit 1. mural (`mapMurmur`) maps them to done / error / unconfirmed. An older murmur's bare exit 0
 (no `stopped` field) is still reported as unconfirmed.
+
+## 8–14. Fork / split / join asks
+
+Recorded from the approved [fork / split / join spec](design/fork-split-join-spec.md) §7, where each has its evidence (refutations r1–r9 in [`fsj-tournament/refutations.md`](design/fsj-tournament/refutations.md)) and the slice it unlocks. In short:
+
+- **#8 (U1) mu provenance from `mu-run.ts`.** `delegate.register` ops carry no `actor_session` (0/44 since capture v7; 75% of post-v7 `NULL` groups) because `mu/extension/mu-run.ts` subprocesses lack `PI_SESSION_ID`. Ask: propagate `MU_ACTOR_SESSION` / `MU_ACTOR_ANCHOR`.
+- **#9 (U2) mu keeps landing metadata on close.** `releaseWorktree` / `deleteAgent` drop `root` / `base`; `agent.close` ops never log them (1,510 worktree closes). Ask: persist `repo_root, target_ref, base_sha, head_sha, preserved_ref` before teardown. mural today: reads what is still live; otherwise shows "landing unverified".
+- **#10 (U3) mu close gate.** `--if-ready` treats any `CLOSED/*` blocker as ready, including `rejected` merges (3 real goals closed `done` over one); `--why -` / `--evidence -` store a literal `-`. Ask: fail on a rejected required blocker; read stdin for both. mural today: a client-side guard, argv for prose.
+- **#11 (U4) mu settle delivery.** 26.4% of delegate calls never settle into the caller transcript: shell `mu wait` consumes `wait_cursors` and Esc wipes `owed`. Ask: decouple the transcript acknowledgement from shell waits and keep `owed` across Esc. mural today: `⇠` only on observed entries.
+- **#12 (U5) pi entry-level fork.** Stock RPC `fork` only cuts before a user message, in its own process, and writes no file for prompt-1 forks. Ask: `pi --fork <src> [--at-entry <id> | --before-entry <id>] --session-id <uuid>`, with `originEntryId` + position in the child header and prompt-1 forks flushed. mural today: whole-session fork only; historical branches read-only.
+- **#13 (U6) mu typed action context.** mural can only pass `--caller mural:<id>` and `--author mural`. Ask: `{initiator, onBehalfOf, origin, actionId}` on register / spawn / note, exposed on the receipt read surface.
+- **#14 (U7) mu typed DecisionSet.** Ask: a validated decision record (`kept ∪ dropped ∪ deferred = candidates`, `supersedes`, per-unit `source_sha → landed_sha`), synced in segment v3. mural today: dashed `JOIN [v1]` / `LANDED [v1]` notes, migrated when it lands.
+
