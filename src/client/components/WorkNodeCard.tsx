@@ -9,6 +9,7 @@ export interface WorkNodeData extends Record<string, unknown> {
   node: WorkNode;
   dimmed: boolean;
   matched: boolean;
+  selected?: boolean;
   umbrella?: { blockedBy: number; blocks: number } | undefined;
   onBranch?: ((n: WorkNode) => void) | undefined;
 }
@@ -103,7 +104,14 @@ function cardSurface(node: WorkNode, matched: boolean): string {
   return "border-zinc-700/80 bg-[#171a21] border-l-4 border-l-zinc-500";
 }
 
-export function WorkNodeCardBody({ node, dimmed, matched, umbrella, onBranch }: WorkNodeData) {
+export function WorkNodeCardBody({
+  node,
+  dimmed,
+  matched,
+  selected = false,
+  umbrella,
+  onBranch,
+}: WorkNodeData) {
   const tally = node.checksTally;
   const binding = node.sessionBindings.find((b) => b.active) ?? node.sessionBindings[0];
   const closed = node.status.toLowerCase() === "closed";
@@ -118,11 +126,12 @@ export function WorkNodeCardBody({ node, dimmed, matched, umbrella, onBranch }: 
       data-node={node.key}
       data-dimmed={dimmed}
       data-matched={matched}
+      data-selected={selected ? "true" : undefined}
       style={{ width: CARD_W, height: CARD_H }}
       className={`overflow-hidden ${node.kind === "delegate" ? "rounded-md" : "rounded-none"} border p-2 text-xs shadow-sm transition-colors ${cardSurface(
         node,
         matched,
-      )} ${dimmed ? "opacity-25" : closed ? "opacity-75" : ""}`}
+      )} ${selected ? "ring-2 ring-blue-400 border-blue-400 shadow-[0_0_0_2px_rgba(96,165,250,0.25)]" : ""} ${dimmed ? "opacity-25" : closed ? "opacity-75" : ""}`}
     >
       <div className="flex items-center gap-1.5">
         {active && (
@@ -211,11 +220,11 @@ export function WorkNodeCardBody({ node, dimmed, matched, umbrella, onBranch }: 
   );
 }
 
-export function WorkNodeCard({ data }: NodeProps) {
+export function WorkNodeCard({ data, selected }: NodeProps) {
   return (
     <>
       <Handle type="target" position={Position.Top} className="!opacity-0" />
-      <WorkNodeCardBody {...(data as WorkNodeData)} />
+      <WorkNodeCardBody {...(data as WorkNodeData)} selected={selected} />
       <Handle type="source" position={Position.Bottom} className="!opacity-0" />
     </>
   );
