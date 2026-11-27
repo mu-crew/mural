@@ -10,7 +10,16 @@ import type { ActionTarget, InlineComment } from "../shared/types.js";
 import type { PromoteSpec } from "./actions.js";
 import { type BeautifyRunner, beautifyTask } from "./beautify.js";
 import { createFiles, type Files } from "./files.js";
-import { defaultGit, type Git, goalLanding, isRef, isSha, verifyAttest } from "./landing.js";
+import {
+  checkoutRoot,
+  defaultGit,
+  type Git,
+  goalLanding,
+  isRef,
+  isSha,
+  resolveTip,
+  verifyAttest,
+} from "./landing.js";
 import { createModels, type Models } from "./models.js";
 import type { Outcome, Projector } from "./projector.js";
 import { createSessionStreams, type SessionStreams } from "./session-stream.js";
@@ -236,14 +245,34 @@ export function createApp(opts: AppOptions): Hono {
       !isString(b.source_sha)
     )
       return bad(c, "need { workstream, task, repo, target, landed_sha, source_sha }");
-    const v = await verifyAttest(git, { repo: b.repo, ref: b.target, landed: b.landed_sha });
-    if (!v.ok) return c.json({ ok: false, code: "refused", message: v.message });
+    const refuse = (message: string) => c.json({ ok: false, code: "refused", message });
     if (!isSha(b.source_sha)) return bad(c, "source_sha must be a hex sha");
+    // Attribute nothing to a path before git says which checkout it is.
+    const repo = b.repo.startsWith("/") ? await checkoutRoot(git, b.repo) : null;
+    if (!repo) return refuse(`${b.repo} is not a readable git checkout`);
+    const v = await verifyAttest(git, { repo, ref: b.target, landed: b.landed_sha });
+    if (!v.ok) return refuse(v.message);
+    // Bind the receipt to the unit's CURRENT source tip, resolved server-side.
+    const t = await projector.task(b.workstream, b.task);
+    if (!t.ok) return refuse(`cannot read ${b.workstream}/${b.task}`);
+    const wt = t.data.owner ? await projector.agentWorktree(b.workstream, t.data.owner) : null;
+    const tip = await resolveTip(git, {
+      repo,
+      worktree: wt,
+      workstream: b.workstream,
+      agent: t.data.owner,
+      notes: t.data.notes,
+    });
+    if (!tip) return refuse(`cannot resolve the source tip of ${b.workstream}/${b.task}`);
+    if (!tip.sha.startsWith(b.source_sha.toLowerCase()))
+      return refuse(
+        `source_sha ${b.source_sha} is not the unit's current tip ${tip.sha.slice(0, 12)}`,
+      );
     return c.json(
       await projector.landed(b.workstream, b.task, {
         unit: `${b.workstream}/${b.task}`,
-        sourceSha: b.source_sha,
-        repo: b.repo,
+        sourceSha: tip.sha,
+        repo,
         ref: b.target,
         landed: b.landed_sha,
         verified: "attested",
@@ -290,20 +319,22 @@ export function createApp(opts: AppOptions): Hono {
     if (!b || !isString(b.workstream) || !isString(b.task) || !NAME.test(b.workstream))
       return bad(c, "need { workstream, task, evidence?, as?, why?, repo?, target? }");
     const strOpt = (v: unknown) => (isString(v) && v.trim() !== "" ? v : undefined);
+    const repoIn = strOpt(b.repo);
+    if (repoIn && !absPath(repoIn)) return bad(c, "repo must be an absolute path");
     const g = await projector.goal(b.workstream, b.task);
-    if (g.ok) {
-      const gl = await goalLanding(git, projector, g.data, {
-        repo: absPath(strOpt(b.repo)),
-        target: strOpt(b.target),
+    // An unreadable goal proves nothing: refuse rather than close unguarded.
+    const reasons = g.ok
+      ? await goalLanding(git, projector, g.data, { repo: repoIn, target: strOpt(b.target) }).then(
+          (gl) => (gl.guard.ok ? [] : gl.guard.reasons),
+        )
+      : [`goal unreadable: ${g.message}`];
+    if (reasons.length)
+      return c.json({
+        ok: false,
+        code: "refused",
+        message: `client-side guard: ${reasons.join("; ")}`,
+        data: { reasons },
       });
-      if (!gl.guard.ok)
-        return c.json({
-          ok: false,
-          code: "refused",
-          message: `client-side guard: ${gl.guard.reasons.join("; ")}`,
-          data: { reasons: gl.guard.reasons },
-        });
-    }
     return c.json(
       await projector.closeTask({
         workstream: b.workstream,

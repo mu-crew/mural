@@ -81,6 +81,40 @@ describe("LandingPanel", () => {
     expect(document.querySelector("[data-write-modal=close] [data-submit]")).toBeNull();
   });
 
+  it("no selected target (empty default) shows landing unknown and blocks C", async () => {
+    const clean = { units: landing.units, detached: [], guard: { ok: true } };
+    vi.stubGlobal("fetch", async () => new Response(JSON.stringify(clean)));
+    await mount();
+    expect(document.querySelector("[data-landing-target]")?.textContent).toContain(
+      "landing unknown",
+    );
+    await key("C");
+    expect(document.querySelector("[data-write-modal=close]")?.textContent).toContain(
+      "landing unknown",
+    );
+    expect(document.querySelector("[data-write-modal=close] [data-submit]")).toBeNull();
+  });
+
+  it("unreadable landing evidence blocks C; a server-selected target is shown and allows it", async () => {
+    vi.stubGlobal("fetch", async () => new Response("{}", { status: 500 }));
+    await mount();
+    await key("C");
+    expect(document.querySelector("[data-write-modal=close] [data-submit]")).toBeNull();
+    act(() => root?.unmount());
+    host?.remove();
+    const ok = {
+      target: { repo: "/r", ref: "main", source: "worktree" },
+      units: [],
+      detached: [],
+      guard: { ok: true },
+    };
+    vi.stubGlobal("fetch", async () => new Response(JSON.stringify(ok)));
+    await mount();
+    expect(document.querySelector("[data-landing-target]")?.textContent).toContain("/r:main");
+    await key("C");
+    expect(document.querySelector("[data-write-modal=close] [data-submit]")).not.toBeNull();
+  });
+
   it("L opens the attest dialog and a refusal is shown", async () => {
     vi.stubGlobal("fetch", async () => new Response(JSON.stringify(landing)));
     const post = vi.fn(async () => ({ ok: false, code: "refused", message: "not an ancestor" }));

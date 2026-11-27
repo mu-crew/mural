@@ -49,7 +49,7 @@ import {
 import { denied, isTooBroadRoot } from "./files.js";
 import { buildGoal, type GoalCandidate, rankGoals } from "./goals.js";
 import { MURAL_AUTHOR } from "./identity.js";
-import type { Landed } from "./landing.js";
+import type { Landed, WorktreeFact } from "./landing.js";
 import { classifyRole } from "./roles.js";
 
 // ---- Public types --------------------------------------------------------
@@ -130,6 +130,8 @@ export interface Projector {
   getRunningTool(key: string): Promise<RunningTool | undefined>;
   /** Verified cwd of a mu agent (`<ws>`, `<agent>`); null when unknown. */
   agentCwd(ws: string, agent: string): Promise<string | null>;
+  /** mu's worktree row (path, root, base) for an agent; null when none or unreadable. */
+  agentWorktree(ws: string, agent: string): Promise<WorktreeFact | null>;
   /** Verified local cwd of a session; null when unknown or remote. */
   sessionCwd(key: string): Promise<string | null>;
   blob(key: string, nodeId: string, n: number): Promise<Outcome<{ mime: string; data: Buffer }>>;
@@ -1061,6 +1063,7 @@ export function createProjector(o: ProjectorOptions): Projector {
         forkOf: (key) => forkOf(c, key),
         delegateSessionKey: delegateSessionKeyOf,
       });
+      if (data && !ov) data.wavesUnreadable = true;
       return data
         ? { ok: true, data }
         : { ok: false, status: 404, message: `no such task: ${ws}/${id}` };
@@ -1098,6 +1101,10 @@ export function createProjector(o: ProjectorOptions): Projector {
       const canonical = current ? (lookup(current, key)?.sessionKey ?? key) : key;
       const tool = current?.snapshot.agents.find((a) => a.sessionKey === canonical)?.runningTool;
       return tool ? { ...tool, elapsedMs: Math.max(0, now() - tool.since) } : undefined;
+    },
+
+    async agentWorktree(ws, agent) {
+      return (await o.mu.readWorktree?.(ws, agent))?.data ?? null;
     },
 
     async agentCwd(ws, agent) {

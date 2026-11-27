@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { writeFileSync } from "node:fs";
+import { realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createCliActions, type ExecOptions } from "../src/server/actions.js";
@@ -34,7 +34,7 @@ let lone: string; // tip on no target
 let base: string;
 
 beforeAll(() => {
-  repo = mkTmp("mural-landing-");
+  repo = realpathSync(mkTmp("mural-landing-"));
   sh("init", "-q", "-b", "main");
   sh("config", "user.email", "t@t");
   sh("config", "user.name", "t");
@@ -42,6 +42,7 @@ beforeAll(() => {
   base = commit("base.txt", "base\n", "base");
   sh("checkout", "-q", "-b", "mu/w/worker-1-x");
   ff = commit("ff.txt", "ff\n", "ff");
+  sh("branch", `mu/w/worker-1-${ff.slice(0, 12)}`, ff);
   sh("checkout", "-q", "main");
   sh("merge", "-q", "--ff-only", "mu/w/worker-1-x");
   sh("checkout", "-q", "-b", "sq", base);
@@ -119,15 +120,15 @@ describe("landing ladder", () => {
 
 describe("tip resolution", () => {
   it("falls back worktree -> mu/<ws>/<agent>-* branch -> report note sha", async () => {
-    const notes = [{ kind: "report", text: `FILES ... tip ${lone.slice(0, 10)}` }];
+    const notes = [{ kind: "report", text: `FILES ... tip: ${lone.slice(0, 10)}` }];
     const wt = await resolveTip(defaultGit, {
       repo,
-      worktree: repo,
+      worktree: { path: repo, root: repo, base },
       workstream: "w",
       agent: "worker-1",
       notes,
     });
-    expect(wt).toEqual({ sha: sh("rev-parse", "HEAD"), source: "worktree" });
+    expect(wt).toEqual({ sha: sh("rev-parse", "HEAD"), source: "worktree", base });
     const br = await resolveTip(defaultGit, { repo, workstream: "w", agent: "worker-1", notes });
     expect(br).toEqual({ sha: ff, source: "branch" });
     const nt = await resolveTip(defaultGit, { repo, workstream: "w", agent: "nobody", notes });
@@ -265,9 +266,10 @@ describe("close guard", () => {
       goal: async () => ({ ok: false as const }),
       task: async () => ({
         ok: true as const,
-        data: { notes: [{ seq: 1, author: "x", kind: "close", text: `tip ${note}` }] },
+        data: { notes: [{ seq: 1, author: "x", kind: "close", text: `tip: ${note}` }] },
       }),
       agentCwd: async () => null,
+      agentWorktree: async () => null,
     });
     const off = await goalLanding(defaultGit, deps(lone), mk("m"), { repo, target: "main" });
     expect(off.detached).toEqual(["w/merge-all"]);

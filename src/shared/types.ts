@@ -545,6 +545,8 @@ export interface GoalData {
   /** Count of downstream open tasks blocked by each node key. */
   blocksDownstream: Record<string, number>;
   waves: GoalWave[];
+  /** mu's overview could not be read: `waves` being empty proves nothing. */
+  wavesUnreadable?: boolean;
   returns: ReturnPort[];
   forks: GoalFork[];
   /** Candidate sets from `LAUNCH [v1]` notes (spec §4). */

@@ -8,6 +8,7 @@ import {
   type Db,
   type DelegateRow,
   defaultDbPath,
+  getWorktreeFor,
   listDelegates,
   listLogs,
   listNotes,
@@ -95,6 +96,11 @@ export interface MuAdapter {
   /** Length of the latest `report` note per delegate task key (`ws/task`); absent when none. */
   readReportLengths?(taskKeys: readonly string[]): Promise<MuResult<Record<string, number>>>;
   readOrchestrators?(): Promise<MuResult<Record<string, string[]>>>;
+  /** mu's worktree registry row for an agent (newest); null data when it has none. */
+  readWorktree?(
+    ws: string,
+    agent: string,
+  ): Promise<MuResult<{ path: string; root: string; base: string } | null>>;
   close(): void;
 }
 
@@ -426,6 +432,12 @@ export function createMuAdapter(options: MuAdapterOptions = {}): MuAdapter {
           });
         }
         return out;
+      }),
+
+    readWorktree: (ws, agent) =>
+      run((d) => {
+        const w = getWorktreeFor(d, ws, agent);
+        return w ? { path: w.path, root: w.root, base: w.base } : null;
       }),
 
     readReportLengths: (taskKeys) =>

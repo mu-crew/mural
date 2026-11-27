@@ -19,8 +19,11 @@ export interface UnitLanding {
   tipSource?: string;
   target?: { repo: string; ref: string };
   landedSha?: string;
+  why?: string;
 }
 export interface GoalLandingData {
+  /** The target the server checked against; null = landing unknown. */
+  target?: { repo: string; ref: string; source: "explicit" | "worktree" } | null;
   units: UnitLanding[];
   detached: string[];
   guard: { ok: true } | { ok: false; reasons: string[] };
@@ -88,7 +91,16 @@ export function LandingPanel({
       localStorage.setItem(storeKey, JSON.stringify(v));
     } catch {}
   };
-  const refused = data && !data.guard.ok ? data.guard.reasons : [];
+  // Never an empty default that silently disables the guard: no data or no selected target
+  // means landing is unknown, and C is refused.
+  const unknown = !data
+    ? "landing unknown: landing evidence not loaded"
+    : !data.target
+      ? "landing unknown: no repo / target ref selected"
+      : null;
+  const refused = data && !data.guard.ok ? [...data.guard.reasons] : [];
+  if (unknown && !refused.some((r) => r.startsWith("landing unknown"))) refused.push(unknown);
+  const effective = data?.target ? { repo: data.target.repo, target: data.target.ref } : explicit;
 
   return (
     <section
@@ -135,6 +147,22 @@ export function LandingPanel({
           Close… (C)
         </button>
       </div>
+      {data?.target ? (
+        <p data-landing-target className="text-zinc-500">
+          checked against{" "}
+          <code>
+            {data.target.repo}:{data.target.ref}
+          </code>{" "}
+          ({data.target.source === "explicit" ? "explicit" : "default from a live worktree"})
+        </p>
+      ) : (
+        <p
+          data-landing-target="unknown"
+          className="inline-block rounded border border-dashed border-zinc-600 px-1.5 text-zinc-400"
+        >
+          landing unknown: set a repo and target ref
+        </p>
+      )}
       {refused.length > 0 && (
         <p data-close-refused role="alert" className="text-red-300">
           Close refused (client-side guard): {refused.join("; ")}
@@ -147,7 +175,12 @@ export function LandingPanel({
               key={u.key}
               data-landing-unit={u.key}
               data-rung={u.rung}
-              title={u.tip ? `tip ${u.tip.slice(0, 12)} (${u.tipSource})` : "no tip resolved"}
+              title={[
+                u.tip ? `tip ${u.tip.slice(0, 12)} (${u.tipSource})` : "no tip resolved",
+                u.why,
+              ]
+                .filter(Boolean)
+                .join(" · ")}
               className={`rounded border px-1.5 py-0.5 font-mono text-[10px] ${
                 u.solid
                   ? "border-emerald-700 text-emerald-300"
@@ -163,7 +196,7 @@ export function LandingPanel({
         <AttestDialog
           workstream={workstream}
           unit={unit}
-          explicit={explicit}
+          explicit={effective}
           post={post}
           onClose={(changed) => {
             setDialog(null);
