@@ -279,6 +279,13 @@ function loadGoal(): GoalPin | null {
     return null;
   }
 }
+function clearSavedGoal() {
+  try {
+    window.localStorage.removeItem(GOAL_KEY);
+  } catch {
+    // storage unavailable
+  }
+}
 function saveGoal(g: GoalPin) {
   try {
     window.localStorage.setItem(GOAL_KEY, JSON.stringify({ workstream: g.workstream, id: g.id }));
@@ -326,6 +333,15 @@ export function App() {
   useEffect(() => {
     if (goal) saveGoal(goal);
   }, [goal]);
+  // Drop a stale pin (goal gone / workstream torn down) or one outside the active
+  // workstream filter, so the Goal tab falls back to the picker instead of a dead board.
+  const goalGone = !!goal && goalRes.state === "error";
+  const goalFiltered = !!goal && !!wsFilter && goal.workstream !== wsFilter;
+  useEffect(() => {
+    if (!goalGone && !goalFiltered) return;
+    clearSavedGoal();
+    setGoal(null);
+  }, [goalGone, goalFiltered]);
   const nav = useRef<NavHistory>(createHistory(route));
   const [, bump] = useState(0);
 
