@@ -340,6 +340,10 @@ export function renderTaskReviewNote(items: OutboxItem[]): string {
 export type Poster = (path: string, body: unknown) => Promise<ActionResult>;
 
 /**
+ * Delivery invariant: an item id is POSTed at most once, except a retry after a definite
+ * failure (`failed`), or after an explicitly confirmed `indeterminate`; and nothing is POSTed
+ * whose `sending` state was not durably saved.
+ *
  * Claim `ids` for one delivery: only items this call moves into `sending` (never ones already
  * `sending` from another in-flight request) are sendable. A failed durable write reverts the
  * in-memory state and reports an error instead of posting.
@@ -352,6 +356,18 @@ function claim(
 ): { sendable: OutboxItem[]; error?: ActionResult } {
   const before = get();
   const inFlight = new Set(before.filter((i) => i.state === "sending").map((i) => i.id));
+  // The durable store is the truth across tabs: another document may have just claimed an
+  // item this view still shows as a draft. Never claim what is stored sending / sent, or
+  // indeterminate without an explicit confirmation.
+  for (const d of rawGet()) {
+    if (!ids.includes(d.id)) continue;
+    if (
+      d.state === "sending" ||
+      d.state === "sent" ||
+      (d.state === "indeterminate" && opts.confirmed !== true)
+    )
+      inFlight.add(d.id);
+  }
   const begun = beginSend(before, ids, opts);
   const sendable = begun.filter(
     (i) => ids.includes(i.id) && i.state === "sending" && !inFlight.has(i.id),

@@ -365,3 +365,52 @@ describe("gate round", () => {
     expect(add.disabled).toBe(true);
   });
 });
+
+describe("gate round 2", () => {
+  it("a stale view (another tab already claimed the item durably) does not POST it again", async () => {
+    // Tab A saved `x` as sending; tab B's cached Outbox still shows it as a draft.
+    mem.setItem(OUTBOX_KEY, JSON.stringify([item("x", { state: "sending" })]));
+    let staleView: OutboxItem[] = [item("x")];
+    let posts = 0;
+    const r = await sendToAgent(
+      () => staleView,
+      (x) => {
+        staleView = x;
+        return true;
+      },
+      ["x"],
+      { target },
+      {
+        post: async () => {
+          posts++;
+          return { ok: true, code: "ok" };
+        },
+      },
+    );
+    expect(posts).toBe(0);
+    expect(r).toBeNull();
+  });
+
+  it("a definite failure may be retried; an unknown one only with confirmation", async () => {
+    let posts = 0;
+    const post = async (): Promise<ActionResult> => {
+      posts++;
+      return { ok: true, code: "ok" };
+    };
+    mem.setItem(OUTBOX_KEY, JSON.stringify([item("f", { state: "failed", error: "x" })]));
+    let v: OutboxItem[] = [item("f", { state: "failed", error: "x" })];
+    const set = (x: OutboxItem[]) => {
+      v = x;
+      mem.setItem(OUTBOX_KEY, JSON.stringify(x));
+      return true;
+    };
+    await sendToAgent(() => v, set, ["f"], { target }, { post });
+    expect(posts).toBe(1);
+    mem.setItem(OUTBOX_KEY, JSON.stringify([item("u", { state: "indeterminate" })]));
+    v = [item("u", { state: "indeterminate" })];
+    await sendToAgent(() => v, set, ["u"], { target }, { post });
+    expect(posts).toBe(1);
+    await sendToAgent(() => v, set, ["u"], { target }, { post, confirmed: true });
+    expect(posts).toBe(2);
+  });
+});
