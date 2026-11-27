@@ -211,7 +211,7 @@ export function createApp(opts: AppOptions): Hono {
   );
   const git = opts.git ?? defaultGit;
   const NAME = /^[a-z0-9_][a-z0-9_-]*$/;
-  const absPath = (v: string | undefined) => (v && v.startsWith("/") ? v : undefined);
+  const absPath = (v: string | undefined) => (v?.startsWith("/") ? v : undefined);
   app.get("/api/goals/:ws/:id/landing", async (c) => {
     const g = await projector.goal(c.req.param("ws"), c.req.param("id"));
     if (!g.ok) return c.json({ error: g.message }, g.status);
