@@ -28,6 +28,7 @@ export const SHORTCUT_SECTIONS: ShortcutSection[] = [
   {
     title: "Graph",
     rows: [
+      ["h / j / k / l / arrows", "Move selection spatially (camera follows)"],
       ["f / 0", "Fit & recenter"],
       ["1", "Reset 100% zoom"],
       ["+ / = / -", "Zoom in / out"],

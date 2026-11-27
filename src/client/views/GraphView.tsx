@@ -7,7 +7,7 @@ import {
   useReactFlow,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { AgentSummary, WorkGraph, WorkNode, WorkstreamSummary } from "../../shared/types";
 import { WorkNodeCard, type WorkNodeData } from "../components/WorkNodeCard";
 import { cardCenter, layoutGraph, searchNodes } from "../lib/graph-layout";
@@ -104,6 +104,66 @@ export function buildFlow(
   return { nodes, edges, layout, matches };
 }
 
+export type SpatialDir = "up" | "down" | "left" | "right";
+
+/**
+ * Pick the nearest visible graph node in the given 2D direction from `currentKey`.
+ * Prefers nodes aligned along the primary axis (`primary + 2.5 * perpendicular`),
+ * and selects the top-leftmost node when nothing is selected yet.
+ */
+export function pickSpatialNeighbor(
+  positions: Map<string, { x: number; y: number }>,
+  currentKey: string | null,
+  dir: SpatialDir,
+): string | null {
+  if (positions.size === 0) return null;
+  const cur = currentKey ? positions.get(currentKey) : undefined;
+  if (!cur) {
+    let best: string | null = null;
+    let bestScore = Number.POSITIVE_INFINITY;
+    for (const [k, p] of positions) {
+      const s = p.y * 2 + p.x;
+      if (s < bestScore) {
+        bestScore = s;
+        best = k;
+      }
+    }
+    return best;
+  }
+  let best: string | null = null;
+  let bestScore = Number.POSITIVE_INFINITY;
+  for (const [k, p] of positions) {
+    if (k === currentKey) continue;
+    const dx = p.x - cur.x;
+    const dy = p.y - cur.y;
+    let primary = 0;
+    let perp = 0;
+    if (dir === "right") {
+      if (dx <= 10) continue;
+      primary = dx;
+      perp = Math.abs(dy);
+    } else if (dir === "left") {
+      if (dx >= -10) continue;
+      primary = -dx;
+      perp = Math.abs(dy);
+    } else if (dir === "down") {
+      if (dy <= 10) continue;
+      primary = dy;
+      perp = Math.abs(dx);
+    } else {
+      if (dy >= -10) continue;
+      primary = -dy;
+      perp = Math.abs(dx);
+    }
+    const score = primary + perp * 2.5;
+    if (score < bestScore) {
+      bestScore = score;
+      best = k;
+    }
+  }
+  return best;
+}
+
 /** Resolve a React Flow node id to its WorkNode and fire the callback. */
 export function selectNodeByKey(
   graph: WorkGraph | null,
@@ -140,10 +200,13 @@ function Canvas(props: GraphViewProps) {
   const graph = loaded?.ws === ws ? loaded.graph : null;
   const error = failed?.ws === ws ? failed.message : null;
   const [selected, setSelectedState] = useState<string | null>(() => graphState.getSelected(ws));
-  const setSelected = (key: string | null) => {
-    graphState.setSelected(ws, key);
-    setSelectedState(key);
-  };
+  const setSelected = useCallback(
+    (key: string | null) => {
+      graphState.setSelected(ws, key);
+      setSelectedState(key);
+    },
+    [ws],
+  );
   // Restore per-workstream selection + viewport when switching workstreams.
   const firstWs = useRef(true);
   // biome-ignore lint/correctness/useExhaustiveDependencies: only react to ws changes
@@ -240,6 +303,36 @@ function Canvas(props: GraphViewProps) {
       } else if (e.key === "-") {
         e.preventDefault();
         zoomOut({ duration: 150 });
+      } else if (
+        e.key === "j" ||
+        e.key === "ArrowDown" ||
+        e.key === "k" ||
+        e.key === "ArrowUp" ||
+        e.key === "h" ||
+        e.key === "ArrowLeft" ||
+        e.key === "l" ||
+        e.key === "ArrowRight"
+      ) {
+        if (!flow) return;
+        const dir: SpatialDir =
+          e.key === "j" || e.key === "ArrowDown"
+            ? "down"
+            : e.key === "k" || e.key === "ArrowUp"
+              ? "up"
+              : e.key === "h" || e.key === "ArrowLeft"
+                ? "left"
+                : "right";
+        const next = pickSpatialNeighbor(flow.layout.positions, selected, dir);
+        if (next) {
+          e.preventDefault();
+          setSelected(next);
+          selectNodeByKey(graph, next, onSelect);
+          const p = flow.layout.positions.get(next);
+          if (p) {
+            const c = cardCenter(p);
+            setCenter(c.x, c.y, { zoom: getViewport().zoom, duration: 180 });
+          }
+        }
       } else if (e.key === "Enter" && selected) {
         e.preventDefault();
         selectNodeByKey(graph, selected, onOpen);
@@ -247,7 +340,21 @@ function Canvas(props: GraphViewProps) {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [keysEnabled, getViewport, fitView, zoomIn, zoomOut, zoomTo, selected, graph, onOpen]);
+  }, [
+    keysEnabled,
+    getViewport,
+    fitView,
+    zoomIn,
+    zoomOut,
+    zoomTo,
+    setCenter,
+    selected,
+    setSelected,
+    flow,
+    graph,
+    onSelect,
+    onOpen,
+  ]);
 
   const onNodeClick: NodeMouseHandler = (_e, n) => {
     setSelected(n.id);
@@ -264,6 +371,7 @@ function Canvas(props: GraphViewProps) {
           onChange={(e) => {
             setWs(e.target.value);
             props.onWorkstreamChange?.(e.target.value);
+            e.currentTarget.blur();
           }}
           className="rounded border border-zinc-700 bg-zinc-900 px-1.5 py-0.5"
         >
