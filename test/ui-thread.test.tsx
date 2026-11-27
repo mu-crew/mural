@@ -276,9 +276,11 @@ describe("Composer", () => {
     expect(describeResult({ ok: true, code: "unconfirmed" }).tone).toBe("warning");
     expect(describeResult({ ok: true, code: "already_idle" }).tone).toBe("note");
     expect(describeResult({ ok: true, code: "ok", client: "c1" }).text).toBe("Jumped (client c1)");
-    expect(describeResult({ ok: false, code: "no_client" }, { jumpTarget: "%3" }).text).toContain(
-      "tmux attach -t %3",
-    );
+    // The opaque j1: jump token is never handed to tmux as a session name.
+    const nc = describeResult({ ok: false, code: "no_client", hint: "run `tmux attach`" }).text;
+    expect(nc).toContain("run `tmux attach`");
+    expect(nc).not.toMatch(/tmux attach -t/);
+    expect(describeResult({ ok: false, code: "no_client" }).text).toBe("No tmux client attached");
   });
 });
 

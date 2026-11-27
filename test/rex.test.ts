@@ -276,7 +276,7 @@ describe("Rex jump / prompt / stop through the murmur CLI", () => {
       refused("no_peer", "shell is a Rex pane on linuxpc, and no peer reaches that host."),
     ).a.jump(jumpTargetOf(remoteRex));
     for (const r of [app, peer]) {
-      const d = describeResult(r, { jumpTarget: "j1:x" });
+      const d = describeResult(r);
       expect(d.tone).toBe("warning");
       expect(d.text).toContain(r.message as string);
       expect(d.text).toContain(r.hint as string);

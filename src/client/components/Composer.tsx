@@ -254,7 +254,7 @@ export function Composer({
     setBusy(true);
     const r = await post(path, body);
     setBusy(false);
-    const d = describeResult(r, jumpTarget ? { jumpTarget } : {});
+    const d = describeResult(r);
     const clients = (r.data as { clients?: string[] } | undefined)?.clients;
     setStatus({ ...d, ...(clients?.length && !r.ok ? { clients } : {}) });
     if (r.ok) after?.(r);
@@ -310,7 +310,6 @@ export function Composer({
     setStatus(
       describeResult(
         r ?? { ok: false, code: "failed", message: "nothing sendable (already in flight?)" },
-        jumpTarget ? { jumpTarget } : {},
       ),
     );
   };

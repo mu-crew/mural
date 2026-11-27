@@ -34,7 +34,9 @@ export type ActionCode =
   | "pane_gone"
   | "not_initialised"
   | "bad_target"
-  | "remote_unsupported_v1";
+  | "peer_unreachable"
+  | "no_tmux"
+  | "rex_host_unset";
 
 export interface ActionResult {
   ok: boolean;

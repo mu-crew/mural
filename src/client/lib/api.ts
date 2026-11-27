@@ -15,11 +15,9 @@ export async function postAction(path: string, body: unknown): Promise<ActionRes
 
 export type Tone = "success" | "warning" | "error" | "note";
 /** Map an ActionResult to how it must be surfaced (undelivered=error, unconfirmed=warning, already_idle=note). */
-export function describeResult(
-  r: ActionResult,
-  ctx: { jumpTarget?: string } = {},
-): { tone: Tone; text: string } {
+export function describeResult(r: ActionResult): { tone: Tone; text: string } {
   const msg = r.message ? `: ${r.message}` : "";
+  const hint = r.hint ? ` — ${r.hint}` : "";
   switch (r.code) {
     case "ok":
       return { tone: "success", text: r.client ? `Jumped (client ${r.client})` : "Done" };
@@ -32,27 +30,28 @@ export function describeResult(
     case "no_client":
       return {
         tone: "warning",
-        text: `No tmux client attached. ${r.hint ?? (ctx.jumpTarget ? `Run: tmux attach -t ${ctx.jumpTarget}` : "")}`.trim(),
+        text: `No tmux client attached${msg}${hint}`,
       };
-    case "remote_unsupported_v1":
-      return {
-        tone: "warning",
-        text: `Remote agents cannot be jumped to in v1. ${r.hint ?? ""}`.trim(),
-      };
+    case "peer_unreachable":
+      return { tone: "warning", text: `Remote host unreachable${msg}${hint}` };
+    case "no_tmux":
+      return { tone: "warning", text: `No tmux server running${msg}${hint}` };
+    case "rex_host_unset":
+      return { tone: "warning", text: `Rex host not set for that peer${msg}${hint}` };
     case "rex_app":
       return {
         tone: "warning",
-        text: `Rex.app could not show the pane${msg}${r.hint ? ` — ${r.hint}` : ""}`,
+        text: `Rex.app could not show the pane${msg}${hint}`,
       };
     case "rex_no_peer":
       return {
         tone: "warning",
-        text: `Remote Rex pane unreachable${msg}${r.hint ? ` — ${r.hint}` : ""}`,
+        text: `Remote Rex pane unreachable${msg}${hint}`,
       };
     default:
       return {
         tone: r.ok ? "success" : "error",
-        text: `${r.code}${msg}${r.hint ? ` — ${r.hint}` : ""}`,
+        text: `${r.code}${msg}${hint}`,
       };
   }
 }

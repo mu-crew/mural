@@ -156,7 +156,7 @@ export function NextView({
     setStatus(null);
     try {
       const r = await onAction?.(item, a);
-      if (r) setStatus({ id: item.id, ...describeResult(r, { jumpTarget: item.jumpTarget }) });
+      if (r) setStatus({ id: item.id, ...describeResult(r) });
     } finally {
       setPending(null);
     }

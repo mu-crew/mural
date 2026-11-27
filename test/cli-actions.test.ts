@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { describeResult } from "../src/client/lib/api.js";
 import { createCliActions, type Exec, type ExecOutcome } from "../src/server/actions.js";
 import { renderFeedback } from "../src/shared/feedback.js";
 import type { ActionTarget, InlineComment } from "../src/shared/types.js";
@@ -238,6 +239,33 @@ describe("jump", () => {
     ["something odd", "failed"],
   ])("exit 1 %s -> %s", async (stderr, code) => {
     expect(await setup(out({ code: 1, stderr })).a.jump(TOKEN)).toMatchObject({ ok: false, code });
+  });
+  const SSH =
+    "cannot reach mac over ssh. Nothing here ever prompts for auth, so check the host is awake and reachable, or connect once by hand to see the real error.";
+  const REMOTE: [string, string][] = [
+    [SSH, "peer_unreachable"],
+    ["No peer configured for host abcd1234. Try: murmur peer add <target>", "peer_unreachable"],
+    ["no peer for linuxpc", "peer_unreachable"],
+    ["mac has no tmux server running, so its agents are gone.", "no_tmux"],
+    [
+      "could not focus shell in Rex on linuxpc (session.focus_block failed). Set its Rex host with `murmur peer set lp --rex-host <label>`.",
+      "rex_host_unset",
+    ],
+  ];
+  it.each(REMOTE)("remote failure %s -> %s on jump, prompt and stop", async (message, code) => {
+    const o = out({ code: 1, stdout: JSON.stringify({ ok: false, message }) });
+    for (const r of [
+      await setup(o).a.jump(TOKEN),
+      await setup(o).a.send(mm, "hi"),
+      await setup(o).a.abort(mm),
+    ]) {
+      expect(r).toMatchObject({ ok: false, code, message });
+      const d = describeResult(r);
+      expect(d.tone).toBe("warning");
+      expect(d.text).toContain(message);
+      if (r.hint) expect(d.text).toContain(r.hint);
+      expect(d.text).not.toMatch(/in v1|cannot be jumped/);
+    }
   });
   it("no_client carries a hint; timeout and ENOENT map", async () => {
     expect((await setup(out({ code: 1, stderr: "not a terminal" })).a.jump(TOKEN)).hint).toMatch(

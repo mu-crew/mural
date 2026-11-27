@@ -154,10 +154,12 @@ function classifyMurmur(text: string): ActionCode {
   if (REX_NO_PEER_RE.test(text)) return "rex_no_peer";
   if (/not a terminal|switch-client failed|no current client|no client/i.test(text))
     return "no_client";
-  if (
-    /No peer configured|no peer reaches|cannot reach .* over ssh|no tmux server running/i.test(text)
-  )
-    return "remote_unsupported_v1";
+  // Remote tmux and Rex panes jump, prompt and stop in murmur 3.x; these are the real
+  // remote failures, and murmur's message already says what to do.
+  if (/Set its Rex host/i.test(text)) return "rex_host_unset";
+  if (/No peer configured|no peer for|cannot reach .* over ssh/i.test(text))
+    return "peer_unreachable";
+  if (/no tmux server running/i.test(text)) return "no_tmux";
   return "failed";
 }
 
@@ -166,6 +168,7 @@ const HINTS: Partial<Record<ActionCode, string>> = {
   rex_app:
     "open Rex.app with Remote Control on (set $REX_CLIENT to name it); for a remote pane, connect its host in Rex.app and `murmur peer set <peer> --rex-host <label>`",
   rex_no_peer: "add a peer for that host: `murmur peer add <target>`",
+  rex_host_unset: "`murmur peer set <peer> --rex-host <label>`",
 };
 
 function mapMurmur(
