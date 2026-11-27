@@ -12,6 +12,7 @@ import {
 import { fuzzyFilter } from "../lib/fuzzy";
 import { modalOpen } from "../lib/keys";
 import { blurStaleButton, isInteractiveTarget, isTypingTarget, navIndex } from "../lib/nav";
+import { escapeLayerOpen } from "../lib/useEscapeCapture";
 import { loadViewState, saveViewState } from "../lib/view-state";
 
 const STATE_TONE: Record<string, string> = {
@@ -115,7 +116,7 @@ export function AgentsView({ agents, onOpen, keysEnabled }: Props) {
   useEffect(() => {
     if (!keysEnabled) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.metaKey || e.ctrlKey || e.altKey || modalOpen()) return;
+      if (e.metaKey || e.ctrlKey || e.altKey || modalOpen() || escapeLayerOpen()) return;
       if (isTypingTarget(e.target)) {
         if (e.key === "Escape") (e.target as HTMLElement).blur();
         return;

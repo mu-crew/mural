@@ -14,6 +14,7 @@ import { cardCenter, layoutGraph, searchNodes } from "../lib/graph-layout";
 import { graphState } from "../lib/history";
 import { modalOpen } from "../lib/keys";
 import { blurStaleButton, isInteractiveTarget, isTypingTarget } from "../lib/nav";
+import { escapeLayerOpen } from "../lib/useEscapeCapture";
 
 export interface GraphViewProps {
   workstreams: WorkstreamSummary[];
@@ -286,7 +287,15 @@ function Canvas(props: GraphViewProps) {
   useEffect(() => {
     if (!keysEnabled) return;
     const onKey = (e: KeyboardEvent) => {
-      if (isTypingTarget(e.target) || e.metaKey || e.ctrlKey || e.altKey || modalOpen()) return;
+      if (
+        isTypingTarget(e.target) ||
+        e.metaKey ||
+        e.ctrlKey ||
+        e.altKey ||
+        modalOpen() ||
+        escapeLayerOpen()
+      )
+        return;
       if (e.key === "/") {
         e.preventDefault();
         savedViewport.current = getViewport();

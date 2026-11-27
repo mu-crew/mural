@@ -64,7 +64,10 @@ export function TopBar({
       aria-label={label}
       title={title}
       disabled={!on}
-      onClick={fn}
+      onClick={(e) => {
+        fn?.();
+        if (e.detail > 0) e.currentTarget.blur(); // mouse: leave Enter to the view
+      }}
       className="rounded px-1.5 py-0.5 text-sm text-zinc-300 enabled:hover:bg-zinc-800 disabled:text-zinc-700"
     >
       {glyph}
@@ -93,7 +96,10 @@ export function TopBar({
       <button
         type="button"
         title="mural (mu-crew)"
-        onClick={() => onView("next")}
+        onClick={(e) => {
+          onView("next");
+          if (e.detail > 0) e.currentTarget.blur();
+        }}
         className="flex shrink-0 items-center gap-1.5 rounded px-1 py-0.5 hover:bg-zinc-800/70"
       >
         <img src="/mu-crew.svg" alt="mu-crew" className="h-6 w-6 rounded" />

@@ -2,7 +2,7 @@
 // @vitest-environment-options {"url":"http://localhost:4317/"}
 // Real-DOM click-throughs for flows that SSR tests cannot reach: the thread side-panel
 // back history, and the Goal peek (steering, artifact takeover, ← back to the thread).
-import { act } from "react";
+import { act, StrictMode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clearViewState, loadViewState, saveViewState } from "../src/client/lib/view-state";
@@ -441,5 +441,89 @@ describe("Back restores where you were", () => {
       main.dispatchEvent(new Event("scroll"));
     });
     expect(loadViewState("next").scrollTop).toBe(40);
+  });
+});
+
+const runTree = (sessionKey: string): ConversationTree => ({
+  sessionKey,
+  harness: "pi",
+  capability: "tree",
+  resolution: "ctl",
+  rootIds: ["u1"],
+  activeLeafId: "a3",
+  nodes: {
+    u1: node("u1", null, { role: "user", text: "do it" }),
+    a1: node("a1", "u1", { text: "", toolCalls: [{ name: "bash" }, { name: "read" }] }),
+    a2: node("a2", "a1", { text: "", toolCalls: [{ name: "edit" }, { name: "bash" }] }),
+    a3: node("a3", "a2", { text: "Done, see `docs/spec.md`." }),
+  },
+  branchPoints: [],
+});
+
+describe("review round 2", () => {
+  beforeEach(() => clearViewState());
+
+  it("with a comment box open, thread keys stand down and Esc closes only the box", async () => {
+    await act(async () => root.render(<ThreadView sessionKey="pi:c1" tree={treeFor("pi:c1")} />));
+    await settle();
+    await key("k");
+    const active = $("[data-item-id][data-active]")?.getAttribute("data-item-id");
+    await key("r"); // comment on the active turn
+    expect($("[data-comment-box]")).toBeTruthy();
+    // focus is on a kind chip, not the textarea
+    ($("[data-comment-box] button") as HTMLElement).focus();
+    await key("k"); // active is the last item: k would move it if the thread still listened
+    expect($("[data-item-id][data-active]")?.getAttribute("data-item-id")).toBe(active);
+    await key("Escape");
+    expect($("[data-comment-box]")).toBeNull();
+    expect($("[data-item-id][data-active]")?.getAttribute("data-item-id")).toBe(active);
+  });
+
+  it("Enter on a focused button is not swallowed even when the active item is a work run", async () => {
+    await act(async () => root.render(<ThreadView sessionKey="pi:w9" tree={runTree("pi:w9")} />));
+    await settle();
+    expect($("[data-work-run]")).toBeTruthy();
+    await key("j");
+    await key("j"); // u1 -> work run
+    expect($("[data-item-id][data-active]")?.getAttribute("data-item-id")).toMatch(/^wr:/);
+    const btn = $('[data-file-link="docs/spec.md"]') as HTMLButtonElement;
+    btn.focus();
+    const ev = new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true });
+    await act(async () => {
+      btn.dispatchEvent(ev);
+    });
+    expect(ev.defaultPrevented).toBe(false);
+  });
+
+  it("StrictMode: Goal keeps its restored selection", async () => {
+    const board = () => (
+      <StrictMode>
+        <GoalBody workstream="ws" id="g" data={goal} agents={[]} />
+      </StrictMode>
+    );
+    await act(async () => root.render(board()));
+    await settle();
+    await key("k");
+    await key("j");
+    const row = $('[data-outline-row][aria-current="true"]')?.getAttribute("data-outline-row");
+    await act(async () => root.render(<div />));
+    await act(async () => root.render(board()));
+    await settle();
+    expect($('[data-outline-row][aria-current="true"]')?.getAttribute("data-outline-row")).toBe(
+      row,
+    );
+  });
+
+  it("StrictMode: a thread keeps its saved scroll over land-at-latest", async () => {
+    saveViewState("thread:pi:sm", { scrollTop: 77 });
+    await act(async () =>
+      root.render(
+        <StrictMode>
+          <ThreadView sessionKey="pi:sm" tree={treeFor("pi:sm")} />
+        </StrictMode>,
+      ),
+    );
+    await settle();
+    expect(($("[data-thread-scroller]") as HTMLElement).scrollTop).toBe(77);
   });
 });

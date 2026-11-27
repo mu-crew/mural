@@ -14,6 +14,7 @@ import { describeResult, type Tone } from "../lib/api";
 import { fuzzyFilter } from "../lib/fuzzy";
 import { modalOpen } from "../lib/keys";
 import { blurStaleButton, isInteractiveTarget, isTypingTarget, navIndex } from "../lib/nav";
+import { escapeLayerOpen } from "../lib/useEscapeCapture";
 import { loadViewState, saveViewState } from "../lib/view-state";
 
 export type NextShape = "task" | "thread" | "combined";
@@ -120,7 +121,7 @@ export function NextView({
   useEffect(() => {
     if (!keysEnabled) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.metaKey || e.ctrlKey || e.altKey || modalOpen()) return;
+      if (e.metaKey || e.ctrlKey || e.altKey || modalOpen() || escapeLayerOpen()) return;
       if (isTypingTarget(e.target)) {
         if (e.key === "Escape") {
           setFilter((f) => ({ ...f, query: "" }));

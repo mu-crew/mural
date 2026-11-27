@@ -76,6 +76,7 @@ import {
   turnMatches,
 } from "../lib/thread";
 import type { ThreadActionContext } from "../lib/thread-actions";
+import { escapeLayerOpen } from "../lib/useEscapeCapture";
 import { useJson } from "../lib/useJson";
 import { loadViewState, saveViewState } from "../lib/view-state";
 import {
@@ -650,8 +651,10 @@ function ThreadBody({
   const scroller = useRef<HTMLDivElement>(null);
   // Read once per thread: re-reading on render would snap back to an older position.
   const [savedScroll] = useState(() => loadViewState(threadStateKey).scrollTop);
-  // On mount with a saved position, the land-at-latest effect must not override it once.
-  const restoring = useRef(savedScroll !== undefined);
+  // On mount with a saved position, the land-at-latest effect must not override it.
+  const restoring = savedScroll !== undefined;
+  // Last (session|branch|capability) we landed for: StrictMode-safe (re-runs see the same key).
+  const landedFor = useRef<string | null>(null);
   const stuck = useRef(savedScroll === undefined);
   const prevCount = useRef(0);
 
@@ -790,10 +793,11 @@ function ThreadBody({
   useEffect(() => {
     const el = scroller.current;
     if (!el) return;
-    if (restoring.current) {
-      restoring.current = false;
-      return;
-    }
+    const landKey = `${sessionKey}|${picked ?? ""}|${tree.capability}`;
+    const first = landedFor.current === null;
+    if (landedFor.current === landKey) return;
+    landedFor.current = landKey;
+    if (first && restoring) return;
     el.scrollTop = el.scrollHeight;
     stuck.current = true;
     setAtBottom(true);
@@ -906,7 +910,16 @@ function ThreadBody({
   // closes only the open overlay before App's (bubble) handler can close the thread.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (isTypingTarget(e.target) || e.metaKey || e.ctrlKey || e.altKey || modalOpen()) return;
+      // Behind an open Esc layer (popup, menu, comment box) every view key stands down.
+      if (
+        isTypingTarget(e.target) ||
+        e.metaKey ||
+        e.ctrlKey ||
+        e.altKey ||
+        modalOpen() ||
+        escapeLayerOpen()
+      )
+        return;
       if (e.key === "Escape") {
         // The actions menu closes itself (its own capture listener); never also close the drawer.
         const menuOpen = !!document.querySelector("[data-thread-actions] [role=menu]");

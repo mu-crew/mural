@@ -3,7 +3,6 @@ import { useEffect, useRef } from "react";
 // One window capture listener for every Esc layer. The most recently opened layer is on top
 // and gets Esc; the event is then hidden from every other handler (views, App).
 const stack: { current: () => void }[] = [];
-let installed = false;
 function onKey(e: KeyboardEvent) {
   if (e.key !== "Escape") return;
   const top = stack[stack.length - 1];
@@ -12,6 +11,9 @@ function onKey(e: KeyboardEvent) {
   e.preventDefault();
   top.current();
 }
+// Installed at module load, before any view mounts its own capture listener, so the topmost
+// Esc layer always runs first (window listeners fire in registration order).
+globalThis.window?.addEventListener("keydown", onKey, true);
 
 /** While `active`, Esc runs `onEscape` if this is the topmost open layer (latest opened). */
 export function useEscapeCapture(active: boolean, onEscape: () => void): void {
@@ -19,10 +21,6 @@ export function useEscapeCapture(active: boolean, onEscape: () => void): void {
   cb.current = onEscape;
   useEffect(() => {
     if (!active) return;
-    if (!installed) {
-      window.addEventListener("keydown", onKey, true);
-      installed = true;
-    }
     const entry = cb;
     stack.push(entry);
     return () => {

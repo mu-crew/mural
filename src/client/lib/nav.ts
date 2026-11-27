@@ -23,6 +23,11 @@ export function isInteractiveTarget(t: EventTarget | null): boolean {
 /** After list navigation, drop focus from a previously clicked control so Enter means "open". */
 export function blurStaleButton(): void {
   const el = document.activeElement;
-  if (el instanceof HTMLElement && el.closest(INTERACTIVE) && !el.closest("[data-composer]"))
+  // SVGElement too: the topology strip's nodes are focusable <g role="button">.
+  if (
+    (el instanceof HTMLElement || el instanceof SVGElement) &&
+    el.closest(INTERACTIVE) &&
+    !el.closest("[data-composer]")
+  )
     el.blur();
 }

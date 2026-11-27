@@ -48,6 +48,7 @@ import {
 import { modalOpen } from "../lib/keys";
 import { blurStaleButton, isInteractiveTarget, isTypingTarget, navIndex } from "../lib/nav";
 import { bandsByTask, buildBands } from "../lib/provenance";
+import { escapeLayerOpen } from "../lib/useEscapeCapture";
 import { useJson } from "../lib/useJson";
 import { loadViewState, saveViewState } from "../lib/view-state";
 import { ThreadView } from "./ThreadView";
@@ -203,7 +204,17 @@ export function GoalPicker({
   const [index, setIndex] = useState(() => loadViewState("goal-picker").index ?? 0);
   const sel = shown.length ? Math.min(index, shown.length - 1) : -1;
   const listRef = useRef<HTMLUListElement>(null);
+  const pickerRef = useRef<HTMLElement>(null);
   const mounted = useRef(false);
+  // <main> is shared with Next/Agents: restore this list's scroll, or start at the top.
+  useEffect(() => {
+    const scroller = pickerRef.current?.closest("main");
+    if (!scroller) return;
+    scroller.scrollTop = loadViewState("goal-picker").scrollTop ?? 0;
+    const onScroll = () => saveViewState("goal-picker", { scrollTop: scroller.scrollTop });
+    scroller.addEventListener("scroll", onScroll, { passive: true });
+    return () => scroller.removeEventListener("scroll", onScroll);
+  }, []);
   useEffect(() => {
     if (sel >= 0) saveViewState("goal-picker", { index: sel });
     if (!mounted.current) {
@@ -217,7 +228,15 @@ export function GoalPicker({
   useEffect(() => {
     if (!keysEnabled) return;
     const onKey = (e: KeyboardEvent) => {
-      if (isTypingTarget(e.target) || e.metaKey || e.ctrlKey || e.altKey || modalOpen()) return;
+      if (
+        isTypingTarget(e.target) ||
+        e.metaKey ||
+        e.ctrlKey ||
+        e.altKey ||
+        modalOpen() ||
+        escapeLayerOpen()
+      )
+        return;
       const n = navIndex(e.key, Math.max(sel, 0), shown.length);
       if (n !== null) {
         e.preventDefault();
@@ -234,7 +253,11 @@ export function GoalPicker({
     return () => window.removeEventListener("keydown", onKey);
   }, [keysEnabled, sel, shown, onPick]);
   return (
-    <section data-goal-picker className="mx-auto max-w-3xl p-4 text-sm text-zinc-300">
+    <section
+      ref={pickerRef}
+      data-goal-picker
+      className="mx-auto max-w-3xl p-4 text-sm text-zinc-300"
+    >
       <h2 className="mb-2 text-zinc-400">Pick a Goal</h2>
       {shown.length === 0 && <p className="text-zinc-500">No goal candidates.</p>}
       <ul ref={listRef} className="flex flex-col gap-1">
@@ -291,13 +314,12 @@ export function GoalBody({
   }, [brushed, goalStateKey]);
   // History (Alt+[ / Alt+]) can change `selected` while mounted: follow it. Skip the mount
   // run, or it would clobber the selection just restored from view state.
-  const syncedSelected = useRef(true);
+  // Compare with the previous value (not a "first run" flag): StrictMode re-runs mount effects.
+  const prevSelected = useRef(selected);
   // biome-ignore lint/correctness/useExhaustiveDependencies: follow `selected` changes only
   useEffect(() => {
-    if (syncedSelected.current) {
-      syncedSelected.current = false;
-      return;
-    }
+    if (prevSelected.current === selected) return;
+    prevSelected.current = selected;
     setBrushed(selected ?? goalKey);
   }, [selected]);
   const [peek, setPeek] = useState<Peek | null>(null);
@@ -409,7 +431,15 @@ export function GoalBody({
   useEffect(() => {
     if (!keysEnabled) return;
     const onKey = (e: KeyboardEvent) => {
-      if (isTypingTarget(e.target) || e.metaKey || e.ctrlKey || e.altKey || modalOpen()) return;
+      if (
+        isTypingTarget(e.target) ||
+        e.metaKey ||
+        e.ctrlKey ||
+        e.altKey ||
+        modalOpen() ||
+        escapeLayerOpen()
+      )
+        return;
       // While a peek is open it owns the keyboard (its ThreadView handles j/k/Enter/…); the
       // board only takes Escape (close the peek) and Backspace (peek ← back). ThreadView
       // consumes both first when they mean something inside it (overlay, side panel).
