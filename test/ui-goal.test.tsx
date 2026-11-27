@@ -388,6 +388,15 @@ describe("Goal orchestrator pill", () => {
   it("is dashed when only goal provenance suggests the role", () => {
     expect(render(lead())).toContain('data-role-inferred="true"');
   });
+  it("a dead workstream-level orchestrator is not shown as active", () => {
+    const d = goalData("ws", "g", [task("ws", "g")], []);
+    const dead = {
+      ...lead({ role: "orchestrator", source: "mu:ops", inferred: true, orchestrates: ["ws"] }),
+      state: "dead",
+    };
+    const h = renderToStaticMarkup(<GoalBody workstream="ws" id="g" data={d} agents={[dead]} />);
+    expect(h).not.toContain('data-orchestrator="pi:lead"');
+  });
   it("is solid when mu/murmur recorded the orchestrator role", () => {
     const h = render(lead({ role: "orchestrator", source: "murmur:@mu_role", inferred: false }));
     expect(h).toContain('data-orchestrator="pi:lead"');

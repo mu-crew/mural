@@ -487,6 +487,7 @@ export function GoalBody({
     if (
       roleOf(a.role) === "orchestrator" &&
       a.role?.orchestrates?.includes(workstream) &&
+      !DEAD.has(a.state.toLowerCase()) &&
       !workerKeys.has(a.sessionKey) &&
       !orchestrators.some((o) => o.agent.id === a.id)
     )
