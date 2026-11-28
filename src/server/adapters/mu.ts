@@ -17,6 +17,7 @@ import {
   listNotes,
   listTasks,
   listWorkstreamEdges,
+  listWorktrees,
   loadDashboard,
   latestSeq as muLatestSeq,
   openDb,
@@ -36,7 +37,7 @@ import type {
   WorkNode,
   WorkstreamSummary,
 } from "../../shared/types.js";
-import type { CloseRecord } from "../landing.js";
+import type { CloseRecord, WorktreeFact } from "../landing.js";
 
 export interface MuResult<T> {
   health: AdapterHealth;
@@ -148,6 +149,11 @@ export interface MuAdapter {
   ): Promise<MuResult<{ path: string; root: string; base: string } | null>>;
   /** The `agent.close` record (mu 6 landing) of the task's last owner; null data when none. */
   readCloseRecord?(ws: string, id: string): Promise<MuResult<CloseRecord | null>>;
+  /** mu's worktree registry row at exactly `path` (SDK `getWorktreeAt`); null data when none. */
+  readWorktreeAt?(path: string): Promise<MuResult<WorktreeFact | null>>;
+  /** The checkouts of every agent that claimed the task (its `task.claim` ops), whether or not
+   *  the task still names it as owner or mu still has its agent row (see the method). */
+  readClaimWorktrees?(ws: string, id: string): Promise<MuResult<WorktreeFact[]>>;
   close(): void;
 }
 
@@ -627,6 +633,43 @@ export function createMuAdapter(options: MuAdapterOptions = {}): MuAdapter {
         const [only] = closes;
         if (closes.length !== 1 || !only?.payload.startsWith("{")) return null;
         return { agent: name, landing: readCloseLanding(only) };
+      }),
+
+    readWorktreeAt: (path) =>
+      run((d) => {
+        const w = getWorktreeAt(d, path);
+        return w ? { path: w.path, root: w.root, base: w.base } : null;
+      }),
+
+    readClaimWorktrees: (ws, id) =>
+      run((d): WorktreeFact[] => {
+        // A claim op names the claimant (`source`) and its incarnation (`owner_id`), not its
+        // workstream. A live incarnation pins the workstream. A reaped one could be in any:
+        // every registry row of that name made at or before the claim (a namesake spawned
+        // later is not it) is probed; over-probing only refuses, it never passes dirty work.
+        const claims = listLogs(d, { workstream: ws }).filter(
+          (r) =>
+            r.key === `${ws}/${id}` &&
+            r.intent === "task.claim" &&
+            jsonField(r.payload, "owner_id") != null,
+        );
+        if (claims.length === 0) return [];
+        const agents = listAgents(d);
+        const rows = listWorktrees(d);
+        const out = new Map<string, WorktreeFact>();
+        for (const c of claims) {
+          const live = agents.find((a) => a.incarnation === jsonField(c.payload, "owner_id"));
+          const newest = new Map<string, (typeof rows)[number]>(); // per workstream
+          for (const w of rows) {
+            if (w.agent !== c.source || w.createdAt > c.createdAt) continue;
+            if (live && w.workstream !== live.workstreamName) continue;
+            const prev = newest.get(w.workstream);
+            if (!prev || w.createdAt >= prev.createdAt) newest.set(w.workstream, w);
+          }
+          for (const w of newest.values())
+            out.set(w.path, { path: w.path, root: w.root, base: w.base });
+        }
+        return [...out.values()];
       }),
 
     readReportLengths: (taskKeys) =>

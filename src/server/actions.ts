@@ -292,7 +292,9 @@ export interface CliActions {
     text: string,
     opts?: { review?: boolean },
   ): Promise<ActionResult>;
-  /** `mu task close` with `--evidence=` / `--why=` argv values (never a bare `-`). */
+  /** `mu task close --if-ready`, the evidence / reason on stdin (`--evidence -` / `--why -`).
+   *  mu refuses a rejected work blocker (exit 4); open blockers are a no-op, mapped to
+   *  `refused` (upstream #10). */
   close(spec: CloseSpec): Promise<ActionResult>;
   /** Write a LANDED [v1] note (spec §4) as mural. */
   landed(workstream: string, task: string, landed: Landed): Promise<ActionResult>;
@@ -378,18 +380,34 @@ export function createCliActions(options: CliActionsOptions = {}): CliActions {
       if (bad) return bad;
       const as = p.as ?? "done";
       if (!/^[a-z]+$/.test(as)) return fail("usage", "invalid closing substate");
-      const args = ["task", "close", p.task, "-w", p.workstream];
-      if (as === "done") {
-        if (blank(p.evidence) || /[\r\n]/.test(p.evidence ?? ""))
-          return fail("usage", "closing as done needs one-line evidence");
-        args.push(`--evidence=${(p.evidence as string).trim()}`);
-      } else {
-        if (blank(p.why) || /[\r\n]/.test(p.why ?? ""))
-          return fail("usage", `closing as ${as} needs a one-line reason`);
-        args.push("--as", as, `--why=${(p.why as string).trim()}`);
-      }
+      const args = ["task", "close", p.task, "-w", p.workstream, "--if-ready"];
+      const prose = as === "done" ? p.evidence : p.why;
+      if (blank(prose))
+        return fail(
+          "usage",
+          as === "done" ? "closing as done needs evidence" : `closing as ${as} needs a reason`,
+        );
+      if (as === "done") args.push("--evidence", "-");
+      else args.push("--as", as, "--why", "-");
       args.push("--json");
-      return mapMu(await run(mu, args, T_WRITE), "write");
+      const r = mapMu(await run(mu, args, T_WRITE, (prose as string).trim()), "write");
+      const d = r.ok ? (r.data as Record<string, unknown> | undefined) : null;
+      if (d?.skipped === "not_ready") {
+        const list = (k: string) => (Array.isArray(d[k]) ? (d[k] as unknown[]) : []);
+        const waits = [
+          ...list("blockingIds").map((b) => `blocker ${String(b)}`),
+          ...list("pendingChecks").map((c) => {
+            const x = c as { task?: unknown; check?: unknown };
+            return `check ${String(x.check)} on ${String(x.task)}`;
+          }),
+        ];
+        return fail(
+          "refused",
+          `mu: ${p.workstream}/${p.task} is not ready; waiting on ${waits.join(", ") || "blockers"}`,
+          { data: d },
+        );
+      }
+      return r;
     },
     landed: (ws, task, l) => taskNote(ws, task, formatLanded(l)),
     async model(target, model, effort) {

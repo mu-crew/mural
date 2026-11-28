@@ -472,7 +472,10 @@ export async function goalLanding(
   };
 }
 
-// ---- Close guard (client-side in Slice 1; upstream ask #10) -----------------
+// ---- Close guard (mural's checks on top of mu's `--if-ready`; upstream ask #10) ----
+// mu now refuses a CLOSED/rejected required work blocker itself (`mu task close --if-ready`,
+// a rejected finding counts as decided), so the guard no longer re-checks it. It keeps what
+// mu cannot see: waves and LAUNCH slots still running, and merge tasks' landing evidence.
 
 export type CloseGuard = { ok: true } | { ok: false; reasons: string[] };
 
@@ -482,15 +485,15 @@ export function closeGuard(
   landingProblems: readonly string[] = [],
 ): CloseGuard {
   const reasons: string[] = [];
+  // A rejected required blocker is mu's to judge (work refuses, a finding is decided): its
+  // "landing unknown" is not mural's reason on top.
   const rejected = new Set<string>();
   const nodeOf = new Map(goal.nodes.map((n) => [n.key, n]));
   for (const e of goal.edges) {
     if (e.kind !== "blocks" || e.to !== goal.goalKey) continue;
     const b = nodeOf.get(e.from);
-    if (b && b.kind === "task" && b.status === "CLOSED" && b.substate === "rejected") {
+    if (b && b.kind === "task" && b.status === "CLOSED" && b.substate === "rejected")
       rejected.add(b.key);
-      reasons.push(`required blocker ${b.key} is closed as rejected`);
-    }
   }
   if (goal.wavesUnreadable) reasons.push("wave state unknown: mu overview unreadable");
   if (goal.setsUnreadable) reasons.push("LAUNCH sets unknown: the Goal's notes are unreadable");

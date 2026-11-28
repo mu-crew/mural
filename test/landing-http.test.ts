@@ -27,19 +27,19 @@ const off = c("c");
 sh("checkout", "-q", "main");
 
 const calls: string[] = [];
-const rejected = {
+const running = {
   goalKey: "w/g",
   workstream: "w",
   id: "g",
   nodes: [
     { key: "w/g", id: "g", kind: "task", status: "OPEN", substate: "ready", owner: null },
-    { key: "w/m", id: "m", kind: "task", status: "CLOSED", substate: "rejected", owner: null },
+    { key: "w/m", id: "m", kind: "task", status: "CLOSED", substate: "done", owner: null },
   ],
   edges: [{ from: "w/m", to: "w/g", kind: "blocks" }],
-  waves: [],
+  waves: [{ id: "x", workstream: "w", wave: "wave-1", calls: [], tally: { pending: 1 } }],
 };
 const projector = {
-  goal: async () => ({ ok: true, data: rejected }),
+  goal: async () => ({ ok: true, data: running }),
   task: async () => ({
     ok: true,
     data: { owner: null, status: "CLOSED", substate: "done", notes: [] },
@@ -83,7 +83,7 @@ describe("landing http", () => {
       await post("/api/actions/close", { workstream: "w", task: "g", evidence: "x" })
     ).json();
     expect(r.code).toBe("refused");
-    expect(r.message).toContain("client-side guard");
+    expect(r.message).toContain("mural guard");
     expect(calls).not.toContain("close");
   });
 

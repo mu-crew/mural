@@ -181,29 +181,37 @@ describe("LANDED [v1] note", () => {
     expect(calls[0]?.input).toBe(text);
   });
 
-  it("close uses --evidence= / --why= argv, never a bare '-'", async () => {
-    const calls: string[][] = [];
+  it("close is --if-ready with the evidence / reason on stdin (`-`), never argv", async () => {
+    const calls: { args: string[]; input: string | undefined }[] = [];
     const a = createCliActions({
-      exec: async (_f, args) => {
-        calls.push(args);
+      exec: async (_f, args, o) => {
+        calls.push({ args, input: o.input });
         return { code: 0, stdout: "{}", stderr: "" };
       },
     });
-    await a.close({ workstream: "w", task: "g", evidence: "-x exit 0" });
+    await a.close({ workstream: "w", task: "g", evidence: "-x exit 0\nline 2" });
     await a.close({ workstream: "w", task: "g", as: "wontfix", why: "-nope" });
     expect((await a.close({ workstream: "w", task: "g" })).ok).toBe(false);
-    expect(calls[0]).toEqual(["task", "close", "g", "-w", "w", "--evidence=-x exit 0", "--json"]);
-    expect(calls[1]).toEqual([
-      "task",
-      "close",
-      "g",
-      "-w",
-      "w",
-      "--as",
-      "wontfix",
-      "--why=-nope",
-      "--json",
-    ]);
+    expect(calls[0]).toEqual({
+      args: ["task", "close", "g", "-w", "w", "--if-ready", "--evidence", "-", "--json"],
+      input: "-x exit 0\nline 2",
+    });
+    expect(calls[1]).toEqual({
+      args: [
+        "task",
+        "close",
+        "g",
+        "-w",
+        "w",
+        "--if-ready",
+        "--as",
+        "wontfix",
+        "--why",
+        "-",
+        "--json",
+      ],
+      input: "-nope",
+    });
     expect(calls).toHaveLength(2);
   });
 });
@@ -246,12 +254,10 @@ const goal = (nodes: WorkNode[], pending = 0): GoalData =>
   }) as unknown as GoalData;
 
 describe("close guard", () => {
-  it("refuses a CLOSED/rejected required blocker (the crew-hill2 merger case)", () => {
+  it("leaves a CLOSED/rejected required blocker (the crew-hill2 merger case) to mu --if-ready", () => {
+    // mu 6 refuses it on close (upstream #10); see test/slice2-close.test.ts.
     const g = closeGuard(goal([node("merge-all", "CLOSED", "rejected")]));
-    expect(g).toEqual({
-      ok: false,
-      reasons: ["required blocker w/merge-all is closed as rejected"],
-    });
+    expect(g).toEqual({ ok: true });
   });
   it("refuses a running wave", () => {
     const g = closeGuard(goal([node("a", "CLOSED", "done")], 2));

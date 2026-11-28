@@ -103,10 +103,18 @@ function resultExists(x: NonNullable<GoalData["sets"]>[number]["slots"][number])
   return false;
 }
 
-/** Everything the landing guard reads from the Goal: node state/owner, edges, waves, sets. */
-function goalRevision(d: GoalData): string {
+/** Everything the landing guard reads from the Goal: node state/owner (its exact incarnation),
+ *  edges, waves, sets (and whether they could be read). */
+export function goalRevision(d: GoalData): string {
   return JSON.stringify([
-    d.nodes.map((n) => [n.key, n.status, n.substate, n.owner]),
+    d.nodes.map((n) => [
+      n.key,
+      n.status,
+      n.substate,
+      n.owner,
+      n.ownerWorkstream,
+      n.ownerIncarnation,
+    ]),
     d.edges.map((e) => [e.from, e.to, e.kind]),
     d.wavesUnreadable ?? false,
     d.waves.map((w) => [
@@ -114,10 +122,11 @@ function goalRevision(d: GoalData): string {
       w.tally,
       w.calls.map((c) => [c.callId, c.state, c.verdict, c.pruned]),
     ]),
+    d.setsUnreadable ?? false,
     (d.sets ?? []).map((s) => [
       s.id,
       s.decision?.seq,
-      s.slots.map((x) => [x.ref, x.observed, x.state]),
+      s.slots.map((x) => [x.ref, x.observed, x.state, x.unknown]),
     ]),
   ]);
 }

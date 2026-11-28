@@ -350,7 +350,7 @@ export function createApp(opts: AppOptions): Hono {
       return c.json({
         ok: false,
         code: "refused",
-        message: `client-side guard: ${reasons.join("; ")}`,
+        message: `mural guard: ${reasons.join("; ")}`,
         data: { reasons },
       });
     return c.json(

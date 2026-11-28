@@ -17,7 +17,7 @@ Recorded 2026-11-27, against `mu` 5.7.0 and `murmur` 3.0 in `/Users/mtrojer/hack
 | 7 | murmur | `murmur stop` reports success on delivery, not on effect; pi ignores the Escape mid-tool | Bug: false success | Resolved (murmur `5f35283`, `61d4824`); adopted in mural |
 | 8 | mu | `mu-run.ts` propagates `MU_ACTOR_SESSION` / `MU_ACTOR_ANCHOR` (fsj U1) | Missing provenance | Resolved in mu 6.0.0 (`162b96ab`, `ae928186`) |
 | 9 | mu | `agent.close` / `task.close` persist repo root, target ref, base / head SHA, preserved ref (fsj U2) | Data loss on teardown | Resolved in mu 6.0.0 (`25330e8d`, `b1a693e5`); mural reads it (`dd52ed9`, `readCloseLanding`) |
-| 10 | mu | `task close --if-ready` fails on a rejected required blocker; `--why` / `--evidence` read stdin (fsj U3) | Bug: false `done` closes | Resolved in mu 6.0.0 (`68d7c999`..`13344230`, durable finding mark); mural adopts in Slice 2 |
+| 10 | mu | `task close --if-ready` fails on a rejected required blocker; `--why` / `--evidence` read stdin (fsj U3) | Bug: false `done` closes | Resolved in mu 6.0.0 (`68d7c999`..`13344230`, durable finding mark); **adopted (Slice 2)**: mural's Close is `mu task close --if-ready` with `--evidence -` / `--why -` on stdin; mural's guard no longer re-checks a rejected required blocker (`src/server/actions.ts`, `src/server/landing.ts`) |
 | 11 | mu | Transcript-settle delivery independent of shell `mu wait` cursors; `owed` kept across Esc (fsj U4) | Bug: 26.4% lost returns | Resolved in mu 6.0.0 (settle lane, `MU_WAIT_SETTLE`; changelog in `5b3b2d39`) |
 | 12 | pi | `pi --fork <src> --at-entry / --before-entry <id> --session-id <uuid>`, `originEntryId` in the header, prompt-1 flush (fsj U5) | Missing feature | Forwarded to pi as an external ask, with the requirement that a fork emits its own OSC 7577 resume record (Rex / vtmux restore) |
 | 13 | mu | Typed action context `{initiator, onBehalfOf, origin, actionId}` on register / spawn / note (fsj U6) | Missing provenance | Needs a design first (sync v3, shared with #14) |
@@ -27,6 +27,7 @@ Recorded 2026-11-27, against `mu` 5.7.0 and `murmur` 3.0 in `/Users/mtrojer/hack
 | 17 | mu | `agent.close` op payload names the agent's workstream and incarnation (agent id) | Ambiguity: a namesake close in another workstream can't be told apart | Open |
 | 18 | mu | Every `markDelegate` state change (`queued→refused`, `refused→queued`, `starting→running`) moves a workstream's `latestSeq` | Missing signal: snapshot readers can't see these transitions | Open |
 | 19 | mu | `listSessionRoles` also reports sessions whose ops carry no `actor_role` (`role: null`) | Missing read API: "no role recorded" needs a payload-loading `listLogs` scan | Open |
+| 20 | mu | `task.claim` op payload names the claimant's workstream | Ambiguity: a reaped claimant's worktree can't be pinned to one workstream | Open; mural probes every registry row of the claimant's name made at or before the claim (refuses more, never less) |
 
 Status updated 2026-11-27 against mu main `a3003d25` and murmur main `61d4824`, neither
 published to npm yet. mural uses the SDKs through `file:` links to the sibling repos and the
@@ -254,7 +255,7 @@ Recorded from the approved [fork / split / join spec](design/fork-split-join-spe
 
 - **#8 (U1) mu provenance from `mu-run.ts`.** `delegate.register` ops carry no `actor_session` (0/44 since capture v7; 75% of post-v7 `NULL` groups) because `mu/extension/mu-run.ts` subprocesses lack `PI_SESSION_ID`. Ask: propagate `MU_ACTOR_SESSION` / `MU_ACTOR_ANCHOR`.
 - **#9 (U2) mu keeps landing metadata on close.** `releaseWorktree` / `deleteAgent` drop `root` / `base`; `agent.close` ops never log them (1,510 worktree closes). Ask: persist `repo_root, target_ref, base_sha, head_sha, preserved_ref` before teardown. mural today: reads what is still live; otherwise shows "landing unverified".
-- **#10 (U3) mu close gate.** `--if-ready` treats any `CLOSED/*` blocker as ready, including `rejected` merges (3 real goals closed `done` over one); `--why -` / `--evidence -` store a literal `-`. Ask: fail on a rejected required blocker; read stdin for both. mural today: a client-side guard, argv for prose.
+- **#10 (U3) mu close gate.** `--if-ready` treats any `CLOSED/*` blocker as ready, including `rejected` merges (3 real goals closed `done` over one); `--why -` / `--evidence -` store a literal `-`. Ask: fail on a rejected required blocker; read stdin for both. **Adopted in Slice 2:** Close runs `--if-ready` (a not-ready no-op is reported as refused), prose on stdin; mural keeps only the checks mu can't make (waves, LAUNCH slots, merge landing).
 - **#11 (U4) mu settle delivery.** 26.4% of delegate calls never settle into the caller transcript: shell `mu wait` consumes `wait_cursors` and Esc wipes `owed`. Ask: decouple the transcript acknowledgement from shell waits and keep `owed` across Esc. mural today: `⇠` only on observed entries.
 - **#12 (U5) pi entry-level fork.** Stock RPC `fork` only cuts before a user message, in its own process, and writes no file for prompt-1 forks. Ask: `pi --fork <src> [--at-entry <id> | --before-entry <id>] --session-id <uuid>`, with `originEntryId` + position in the child header and prompt-1 forks flushed. mural today: whole-session fork only; historical branches read-only.
 - **#13 (U6) mu typed action context.** mural can only pass `--caller mural:<id>` and `--author mural`. Ask: `{initiator, onBehalfOf, origin, actionId}` on register / spawn / note, exposed on the receipt read surface.
@@ -309,3 +310,13 @@ Recorded from the approved [fork / split / join spec](design/fork-split-join-spe
 **Ask.** Return the null-role triples too (`role: ActorRole | null`), or add a flag, so one payload-free aggregate answers both questions.
 
 **Verify.** On a DB with a pre-rev-8 op from `pi:old`, `listSessionRoles(db)` includes `{ actorSession: "pi:old", role: null }`.
+
+## 20. mu: `task.claim` names the claimant, not its workstream
+
+**What breaks.** A `task.claim` op records the claimant's name (`source`) and incarnation (`owner_id`), not the workstream its agent row lives in (`claimTask --agent-workstream` may differ from the task's). Once mu reaps that row (ghost-reap), nothing ties the incarnation to a workstream, and the worktree registry is keyed by `(workstream, agent)`.
+
+**mural today** (Slice 2, `readClaimWorktrees` in `src/server/adapters/mu.ts`). JOIN probes the checkouts of every agent that claimed a candidate task: a live incarnation pins its workstream; for a reaped one, every registry row of that name made at or before the claim, in any workstream. A namesake's checkout can make JOIN refuse; dirty work is never passed.
+
+**Ask.** Add the claimant's `workstream` to the `task.claim` payload (or keep a durable incarnation → workstream record past reap).
+
+**Verify.** `claimTask(t, {agentName: "worker-1", agentWorkstream: "x"})` writes a claim op that names `x`.

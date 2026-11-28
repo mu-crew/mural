@@ -990,6 +990,29 @@ export function createProjector(o: ProjectorOptions): Projector {
           own(a.workstream, a.name, ref);
     }
     const paths = new Map<string, string>(); // checkout path -> slot ref
+    // By path too, so a checkout whose agent row is gone (ghost-reaped) or whose task lost
+    // its owner (`mu task release`) is still probed: a task's claimants' worktrees, and the
+    // registered worktree at a session's cwd (a fork arm's).
+    const seenTasks = new Set<string>();
+    const seenSessions = new Set<string>();
+    for (const { ref, taskKey, sessionKey } of identities) {
+      const t = taskKey ? split(taskKey) : null;
+      if (t && taskKey && !seenTasks.has(taskKey)) {
+        seenTasks.add(taskKey);
+        const r = await o.mu.readClaimWorktrees?.(t.ws, t.task);
+        if (r && r.health.status !== "ok")
+          return `could not check the worktrees of ${taskKey}'s claimants (${ref}): mu's records are unreadable`;
+        for (const w of r?.data ?? []) if (!paths.has(w.path)) paths.set(w.path, ref);
+      }
+      if (sessionKey && !seenSessions.has(sessionKey)) {
+        seenSessions.add(sessionKey);
+        const cwd = await api.sessionCwd(sessionKey);
+        const r = cwd ? await o.mu.readWorktreeAt?.(cwd) : undefined;
+        if (r && r.health.status !== "ok")
+          return `could not check the worktree at ${cwd} (${ref}): mu's worktree record is unreadable`;
+        if (r?.data && !paths.has(r.data.path)) paths.set(r.data.path, ref);
+      }
+    }
     for (const [key, ref] of owners) {
       const [aws, agent] = [key.slice(0, key.indexOf("/")), key.slice(key.indexOf("/") + 1)];
       const r = await o.mu.readWorktree?.(aws, agent);
