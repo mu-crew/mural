@@ -502,7 +502,7 @@ export function createProjector(o: ProjectorOptions): Projector {
 
   async function compute(): Promise<Computed> {
     const muRes = await o.mu.readOverview();
-    const orchestrators = (await o.mu.readOrchestrators?.())?.data ?? {};
+    const sessionRoles = (await o.mu.readSessionRoles?.())?.data ?? {};
     const mm = await o.murmur.readStatus();
     const ov = muRes.data;
     const panes = mm.status?.panes ?? [];
@@ -664,7 +664,7 @@ export function createProjector(o: ProjectorOptions): Projector {
         muAgent: a.source !== "murmur",
         paneRole: paneOfAgent.get(a.id)?.role,
         delegateTask: file ? delegateTaskOfFile(delegateRoot, file) : undefined,
-        orchestrates: a.sessionKey ? orchestrators[a.sessionKey] : undefined,
+        ops: a.sessionKey ? sessionRoles[a.sessionKey] : undefined,
       });
     }
 

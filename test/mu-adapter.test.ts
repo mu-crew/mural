@@ -171,8 +171,8 @@ describe("mu adapter", () => {
 
 // Explicit roles need the scope's `workstream`: mu re-resolves the role in the SDK's own nested
 // scope when the target workstream differs from the outer one.
-describe("readOrchestrators (recorded actor_role, mu 6)", () => {
-  it("maps sessions mu recorded as orchestrator to their workstreams, by recorded role only", async () => {
+describe("readSessionRoles (recorded actor_role, mu 6)", () => {
+  it("maps sessions to mu's recorded roles and orchestrated workstreams, by recorded role only", async () => {
     ensureWorkstream(db, "v");
     // Recorded orchestrator on a non-orchestration intent: inference would have missed it.
     withOpContext(
@@ -193,9 +193,17 @@ describe("readOrchestrators (recorded actor_role, mu 6)", () => {
       () => addTask(db, { localId: "y", workstream: "w", title: "Y" }),
     );
     const a = createMuAdapter({ dbPath: path });
-    const r = await a.readOrchestrators?.();
-    expect(r?.data?.["pi:orch"]).toEqual(["v", "w"]);
-    expect(r?.data?.["pi:work"]).toBeUndefined();
+    const r = await a.readSessionRoles?.();
+    expect(r?.data?.["pi:orch"]).toEqual({
+      orchestrates: ["v", "w"],
+      recorded: ["orchestrator"],
+      unrecorded: false,
+    });
+    expect(r?.data?.["pi:work"]).toEqual({
+      orchestrates: [],
+      recorded: ["worker"],
+      unrecorded: false,
+    });
     // Incremental: a later read picks up only new ops and keeps earlier ones.
     ensureWorkstream(db, "u");
     withOpContext(
@@ -203,7 +211,36 @@ describe("readOrchestrators (recorded actor_role, mu 6)", () => {
       { actor: "me", actorSession: "pi:orch", actorRole: "orchestrator", workstream: "u" },
       () => addTask(db, { localId: "z", workstream: "u", title: "Z" }),
     );
-    expect((await a.readOrchestrators?.())?.data?.["pi:orch"]).toEqual(["u", "v", "w"]);
+    expect((await a.readSessionRoles?.())?.data?.["pi:orch"]?.orchestrates).toEqual([
+      "u",
+      "v",
+      "w",
+    ]);
+    a.close();
+  });
+
+  it("keeps a session whose ops carry no actor_role apart: mu recorded no role, not standalone", async () => {
+    add("a");
+    // A plain note from another session: mu resolves no role (as for every pre-rev-8 op).
+    withOpContext(db, { actor: "old", actorSession: "pi:old" }, () =>
+      addNote(db, "a", "pre-role note", { workstream: "w" }),
+    );
+    const a = createMuAdapter({ dbPath: path });
+    const r = await a.readSessionRoles?.();
+    expect(r?.data?.["pi:old"]).toEqual({ orchestrates: [], recorded: [], unrecorded: true });
+    // A session with no mu ops at all is absent.
+    expect(r?.data?.["pi:never"]).toBeUndefined();
+    // A later recorded role joins the untagged history.
+    withOpContext(
+      db,
+      { actor: "old", actorSession: "pi:old", actorRole: "orchestrator", workstream: "w" },
+      () => addNote(db, "a", "steer", { workstream: "w" }),
+    );
+    expect((await a.readSessionRoles?.())?.data?.["pi:old"]).toEqual({
+      orchestrates: ["w"],
+      recorded: ["orchestrator"],
+      unrecorded: true,
+    });
     a.close();
   });
 });

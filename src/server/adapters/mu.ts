@@ -3,6 +3,7 @@
 
 import { existsSync } from "node:fs";
 import {
+  type ActorRole,
   type DashboardAttention,
   type DashboardHumanNeed,
   type Db,
@@ -14,7 +15,6 @@ import {
   listDelegates,
   listLogs,
   listNotes,
-  listSessionRoles,
   listTasks,
   listWorkstreamEdges,
   loadDashboard,
@@ -110,6 +110,16 @@ function jsonField(payload: string, k: string): unknown {
   }
 }
 
+/** What mu's ops record about one session's capacity (`ops.actor_role`). */
+export interface SessionOpsRoles {
+  /** Workstreams of ops mu recorded as `orchestrator` (sorted). */
+  orchestrates: string[];
+  /** Distinct roles mu recorded on the session's ops (sorted). */
+  recorded: ActorRole[];
+  /** Some op of the session carries no role (pre-rev-8 ops, or one mu did not tag). */
+  unrecorded: boolean;
+}
+
 export interface MuAdapterOptions {
   /** Defaults to mu's own resolution (MU_DB_PATH > state dir). */
   dbPath?: string;
@@ -125,8 +135,8 @@ export interface MuAdapter {
   readProvenance(ws: string): Promise<MuResult<Provenance[]>>;
   /** Length of the latest `report` note per delegate task key (`ws/task`); absent when none. */
   readReportLengths?(taskKeys: readonly string[]): Promise<MuResult<Record<string, number>>>;
-  /** Sessions mu recorded as orchestrator (ops `actor_role`) -> those workstreams. */
-  readOrchestrators?(): Promise<MuResult<Record<string, string[]>>>;
+  /** Every session with mu ops (`actor_session`) -> the roles those ops record. */
+  readSessionRoles?(): Promise<MuResult<Record<string, SessionOpsRoles>>>;
   /** mu's worktree registry row for an agent (newest for the name); null data when it has
    *  none. With `incarnation`, only the checkout that live incarnation's own agent row names
    *  (its cwd and base, as `mu agent close` resolves it): an orphan left by an earlier
@@ -299,7 +309,10 @@ export function createMuAdapter(options: MuAdapterOptions = {}): MuAdapter {
     }
   }
 
-  const orch = { seq: 0, by: new Map<string, Set<string>>() };
+  const roles = {
+    seq: 0,
+    by: new Map<string, { ws: Set<string>; recorded: Set<ActorRole>; unrecorded: boolean }>(),
+  };
   return {
     readOverview: () =>
       run(async (d): Promise<MuOverview> => {
@@ -500,17 +513,32 @@ export function createMuAdapter(options: MuAdapterOptions = {}): MuAdapter {
         };
       }),
 
-    readOrchestrators: () =>
-      run((d): Record<string, string[]> => {
-        // mu's recorded roles, one aggregate query without payloads; later reads only new ops.
-        for (const r of listSessionRoles(d, { since: orch.seq })) {
-          if (r.lastSeq > orch.seq) orch.seq = r.lastSeq;
-          if (r.role !== "orchestrator" || !r.workstream) continue;
-          const set = orch.by.get(r.actorSession) ?? new Set<string>();
-          set.add(r.workstream);
-          orch.by.set(r.actorSession, set);
+    readSessionRoles: () =>
+      run((d): Record<string, SessionOpsRoles> => {
+        // listSessionRoles skips ops with a null actor_role, so it cannot tell "mu recorded no
+        // role" from "no mu ops" (upstream ask #8); read the ops, later reads only new ones.
+        for (const r of listLogs(d, { since: roles.seq })) {
+          if (r.seq > roles.seq) roles.seq = r.seq;
+          if (!r.actorSession) continue;
+          let s = roles.by.get(r.actorSession);
+          if (!s) {
+            s = { ws: new Set(), recorded: new Set(), unrecorded: false };
+            roles.by.set(r.actorSession, s);
+          }
+          if (!r.actorRole) s.unrecorded = true;
+          else s.recorded.add(r.actorRole);
+          if (r.actorRole === "orchestrator" && r.workstreamName) s.ws.add(r.workstreamName);
         }
-        return Object.fromEntries([...orch.by].map(([k, v]) => [k, [...v].sort()]));
+        return Object.fromEntries(
+          [...roles.by].map(([k, v]) => [
+            k,
+            {
+              orchestrates: [...v.ws].sort(),
+              recorded: [...v.recorded].sort(),
+              unrecorded: v.unrecorded,
+            },
+          ]),
+        );
       }),
 
     readProvenance: (ws) =>

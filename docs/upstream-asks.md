@@ -26,6 +26,7 @@ Recorded 2026-11-27, against `mu` 5.7.0 and `murmur` 3.0 in `/Users/mtrojer/hack
 | 16 | pi | Code mode records each nested tool's result id (e.g. `mu_delegate`'s `call_id`) in `details.calls[]` | Missing record: code-mode-issued calls have no caller turn | Open |
 | 17 | mu | `agent.close` op payload names the agent's workstream and incarnation (agent id) | Ambiguity: a namesake close in another workstream can't be told apart | Open |
 | 18 | mu | Every `markDelegate` state change (`queued→refused`, `refused→queued`, `starting→running`) moves a workstream's `latestSeq` | Missing signal: snapshot readers can't see these transitions | Open |
+| 19 | mu | `listSessionRoles` also reports sessions whose ops carry no `actor_role` (`role: null`) | Missing read API: "no role recorded" needs a payload-loading `listLogs` scan | Open |
 
 Status updated 2026-11-27 against mu main `a3003d25` and murmur main `61d4824`, neither
 published to npm yet. mural uses the SDKs through `file:` links to the sibling repos and the
@@ -135,8 +136,9 @@ returns `{ actorSession, workstream, role, lastSeq }` without payloads. **Adopte
 `classifyRole` reports them as recorded (solid badge, source `mu:ops`). `readProvenance()`
 carries each op's `actorRole`, and the Goal orchestrator pill counts only goal ops mu recorded
 as `orchestrator`. mural's `ORCHESTRATION_INTENTS` copy and its inference are deleted. A session
-whose ops all predate `actor_role` (capture revision < 8) has no recorded role and shows as
-standalone: mural does not guess.
+whose ops all predate `actor_role` (capture revision < 8), or that mu never tagged, has no
+recorded role: mural shows it as `unrecorded` (dashed, "role not recorded by mu"), not
+standalone, and does not guess. Standalone means the session has no mu ops at all (see #19).
 
 ## 4. mu: `LogRow.workstreamName` is the raw op key
 
@@ -298,3 +300,12 @@ Recorded from the approved [fork / split / join spec](design/fork-split-join-spe
 
 **Verify.** `markDelegate(c, "refused")` on a queued call advances the call's workstream `latestSeq`.
 
+## 19. mu: `listSessionRoles` skips ops without a role
+
+**What breaks.** `listSessionRoles` (`src/logs.ts`) filters `actor_role IS NOT NULL`. A session whose ops all predate `actor_role` (capture revision < 8), or whose ops mu did not tag (a plain note from a human-started session), is missing from the result, the same as a session with no mu ops. Those are different claims: the first is a mu actor whose role mu did not record, the second is not a mu actor.
+
+**mural today** (`roles_unrecorded`). `readSessionRoles` (`src/server/adapters/mu.ts`) reads `listLogs` incrementally (`since` = last seq) and aggregates per `actorSession`: recorded roles, orchestrated workstreams, and whether any op has no role. The first read loads every op with its payload (about 100 ms on a 77,000-op DB); later reads see only new ops.
+
+**Ask.** Return the null-role triples too (`role: ActorRole | null`), or add a flag, so one payload-free aggregate answers both questions.
+
+**Verify.** On a DB with a pre-rev-8 op from `pi:old`, `listSessionRoles(db)` includes `{ actorSession: "pi:old", role: null }`.

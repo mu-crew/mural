@@ -842,7 +842,7 @@ export function GoalBody({
                 const role: AgentRoleInfo =
                   agent.role?.role === "orchestrator"
                     ? agent.role
-                    : { role: "orchestrator", source: "mu:ops", inferred: false };
+                    : { role: "orchestrator", source: "mu:ops" };
                 return (
                   <button
                     key={`orch:${agent.sessionKey ?? agent.id}`}

@@ -127,15 +127,17 @@ export interface AgentTelemetry {
   costTotal?: number;
 }
 
-/** What kind of agent this is. Orchestrators first, workers last in agent lists. */
-export type AgentRole = "orchestrator" | "worker" | "delegate" | "standalone";
+/**
+ * What kind of agent this is. Orchestrators first, workers last in agent lists. "unrecorded":
+ * the session has mu ops but mu recorded no role on them; "standalone": no mu ops at all.
+ */
+export type AgentRole = "orchestrator" | "worker" | "delegate" | "standalone" | "unrecorded";
 
 export interface AgentRoleInfo {
   role: AgentRole;
-  /** Where the role came from: recorded by mu / murmur, or inferred from mu ops provenance. */
+  /** Where the role came from: recorded by mu / murmur, or mu's ops (`actor_role`). */
   source: "mu:agents" | "murmur:@mu_role" | "mu:ops" | "delegate-sessions" | "none";
-  inferred: boolean;
-  /** Orchestrator: workstreams it issued orchestration ops in (task.add, agent.spawn, …). */
+  /** Orchestrator: workstreams of the ops mu recorded it as orchestrator on. */
   orchestrates?: string[];
 }
 

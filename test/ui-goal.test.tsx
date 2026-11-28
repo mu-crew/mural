@@ -418,7 +418,7 @@ describe("Goal orchestrator pill", () => {
   it("a dead workstream-level orchestrator is not shown as active", () => {
     const d = goalData("ws", "g", [task("ws", "g")], []);
     const dead = {
-      ...lead({ role: "orchestrator", source: "mu:ops", inferred: false, orchestrates: ["ws"] }),
+      ...lead({ role: "orchestrator", source: "mu:ops", orchestrates: ["ws"] }),
       state: "dead",
     };
     const h = renderToStaticMarkup(<GoalBody workstream="ws" id="g" data={d} agents={[dead]} />);
@@ -431,9 +431,7 @@ describe("Goal orchestrator pill", () => {
         workstream="ws"
         id="g"
         data={d}
-        agents={[
-          lead({ role: "orchestrator", source: "mu:ops", inferred: false, orchestrates: ["ws"] }),
-        ]}
+        agents={[lead({ role: "orchestrator", source: "mu:ops", orchestrates: ["ws"] })]}
       />,
     );
     expect(h).toContain('data-orchestrator="pi:lead"');

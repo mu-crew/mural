@@ -371,7 +371,7 @@ export function GlyphLegend({
           {(Object.keys(ROLE_STYLE) as AgentRole[]).map((r) => (
             <li key={r} className="flex items-center gap-2">
               <span
-                className={`inline-flex w-24 shrink-0 items-center justify-center gap-1 rounded-full border px-1 text-[10px] font-semibold uppercase ${ROLE_STYLE[r].badge}`}
+                className={`inline-flex min-w-24 shrink-0 items-center justify-center gap-1 rounded-full border px-1 text-[10px] font-semibold uppercase ${ROLE_STYLE[r].badge}`}
               >
                 {ROLE_STYLE[r].glyph} {ROLE_STYLE[r].label}
               </span>
@@ -412,6 +412,13 @@ export const ROLE_STYLE: Record<
     badge: "border-slate-500/70 bg-slate-700/60 text-slate-100",
     pill: "border border-slate-500/60 bg-slate-800/60 text-slate-100",
   },
+  unrecorded: {
+    label: "role not recorded by mu",
+    glyph: "◌",
+    card: "border-dashed border-zinc-700 bg-[#14161b]",
+    badge: "border-dashed border-zinc-500 bg-transparent text-zinc-400",
+    pill: "border border-dashed border-zinc-500 bg-zinc-900 text-zinc-300",
+  },
   standalone: {
     label: "standalone",
     glyph: "○",
@@ -427,6 +434,7 @@ export const roleOf = (r: AgentRoleInfo | undefined): AgentRole => r?.role ?? "s
 export const ROLE_RANK: Record<AgentRole, number> = {
   orchestrator: 0,
   standalone: 1,
+  unrecorded: 1,
   delegate: 2,
   worker: 3,
 };
@@ -439,7 +447,7 @@ const ROLE_SOURCE: Record<AgentRoleInfo["source"], string> = {
   none: "no role recorded",
 };
 
-/** Role badge. Every role is recorded (mu / murmur), so the border is always solid. */
+/** Role badge: solid when mu / murmur recorded the role, dashed when mu recorded none. */
 export function RoleBadge({
   role,
   hideStandalone = true,
@@ -450,7 +458,12 @@ export function RoleBadge({
   const r = roleOf(role);
   if (r === "standalone" && hideStandalone) return null;
   const st = ROLE_STYLE[r];
-  const why = role ? ROLE_SOURCE[role.source] : ROLE_SOURCE.none;
+  const why =
+    r === "unrecorded"
+      ? "mu ops carry no actor_role (pre-rev-8 or untagged)"
+      : role
+        ? ROLE_SOURCE[role.source]
+        : ROLE_SOURCE.none;
   const ws = role?.orchestrates?.length ? ` · ${role.orchestrates.join(", ")}` : "";
   return (
     <span

@@ -215,7 +215,7 @@ const worker: AgentSummary = {
   state: "busy",
   workstream: "ws",
   taskKey: "ws/t",
-  role: { role: "worker", source: "mu:agents", inferred: false },
+  role: { role: "worker", source: "mu:agents" },
   updatedAt: "2026-11-26T08:00:00Z",
 };
 
