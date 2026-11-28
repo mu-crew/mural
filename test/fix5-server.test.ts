@@ -213,7 +213,13 @@ function attestApp(o: { owner?: string; wt?: WorktreeFact | null; close?: CloseR
   const projector = {
     task: async () => ({
       ok: true,
-      data: { owner: o.owner ?? null, status: "CLOSED", substate: "done", notes: [] },
+      data: {
+        owner: o.owner ?? null,
+        ...(o.owner ? { ownerWorkstream: "w" } : {}),
+        status: "CLOSED",
+        substate: "done",
+        notes: [],
+      },
     }),
     agentWorktree: async () => o.wt ?? null,
     closeRecord: async () => o.close ?? null,
@@ -509,14 +515,15 @@ const joinWave = (o: { supersedes?: number; verdict?: "keep" | "drop" } = {}) =>
     rationale: "r",
   });
 type Note = TaskDetail["notes"][number];
+// The real adapter's shapes for a finished delegate: the call row names its agent; the agent
+// (kept registered, e.g. its worktree is dirty) has no task, since finishDelegate closed it.
 const judge: AgentSummary = {
   id: "mu:scratch/judge",
   name: "judge",
   source: "mu",
   harness: "pi",
-  state: "running",
+  state: "idle",
   workstream: "scratch",
-  taskKey: "scratch/d-c2",
   updatedAt: "",
 };
 
@@ -526,7 +533,10 @@ function joinStack(worktree: string | null) {
       agents: [judge],
       delegates: [
         call("c1", "w1"),
-        call("c2", "w1", { record: { workstream: "w", task: "elsewhere", label: null } }),
+        call("c2", "w1", {
+          agent: "judge",
+          record: { workstream: "w", task: "elsewhere", label: null },
+        }),
       ] as never,
     }),
   });
@@ -558,7 +568,10 @@ function joinStack(worktree: string | null) {
     probes.push(`${ws}/${agent}`);
     return {
       health: OK,
-      data: worktree ? { path: worktree, root: worktree, base: "0".repeat(40) } : null,
+      data:
+        worktree && `${ws}/${agent}` === "scratch/judge"
+          ? { path: worktree, root: worktree, base: "0".repeat(40) }
+          : null,
     };
   };
   f.actions.taskNote = async (ws, id, text, opt) => {
@@ -599,7 +612,7 @@ describe("server 3: JOIN for a wave: slot checks every member's worktree", () =>
     writeFileSync(join(dirty, "wip"), "x");
     const s = joinStack(dirty);
     const r = await s.post({ workstream: "w", task: "root", text: joinWave() });
-    expect(s.probes).toEqual(["scratch/judge"]);
+    expect(s.probes).toContain("scratch/judge");
     expect(r).toMatchObject({ ok: false, code: "refused" });
     expect(r.message).toContain(`dirty worktree: ${dirty}`);
     expect(s.writes()).toEqual([]);
@@ -777,7 +790,7 @@ describe("fix6 D: JOIN refuses when the wave membership could not be read", () =
       rationale: "r",
     });
     const r = await s.post({ workstream: "w", task: "root", text });
-    expect(s.probes).toEqual(["scratch/judge"]);
+    expect(s.probes).toContain("scratch/judge");
     expect(r).toMatchObject({ ok: false, code: "refused" });
     expect(s.writes()).toEqual([]);
     s.projector.close();

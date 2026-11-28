@@ -924,9 +924,11 @@ export function createProjector(o: ProjectorOptions): Projector {
     };
   }
   /**
-   * Worktrees of the candidates' agents (live agents bound to the slot's task or session,
-   * and the task's mu owner), read from mu. "No worktree" passes; a worktree that could not
-   * be checked, or is dirty, is the refusal message.
+   * The candidates' checkouts, resolved from mu's own registry by exact identity: a delegate
+   * call's agent and its task (a mux-free delegate's checkout is keyed by its task), in the
+   * call's workstream; a task slot's owner by its incarnation's workstream; live agents bound
+   * to the slot's task or session. Each checkout is probed once. "No worktree" passes; one
+   * that could not be checked, an owner of unknown identity, or a dirty one is the refusal.
    */
   async function candidateCheckouts(
     goal: GoalData,
@@ -941,43 +943,63 @@ export function createProjector(o: ProjectorOptions): Projector {
     const snap = await tick();
     if (snap.health.mu.status !== "ok")
       return "could not check the candidates' worktrees: mu's agent inventory is unreadable";
-    const agents = snap.agents;
     const owners = new Map<string, string>(); // "ws/agent" -> slot ref
+    const own = (ws: string, agent: string, ref: string) => {
+      if (!owners.has(`${ws}/${agent}`)) owners.set(`${ws}/${agent}`, ref);
+    };
+    const split = (taskKey: string) => {
+      const i = taskKey.indexOf("/");
+      return i > 0 ? { ws: taskKey.slice(0, i), task: taskKey.slice(i + 1) } : null;
+    };
     // Every identity of a slot: its own, and each member call of a `wave:` slot.
     const identities = set.slots.flatMap((s) => [
       {
         ref: s.ref,
         taskKey: s.taskKey ?? (s.ref.startsWith("task:") ? s.ref.slice(5) : undefined),
+        agent: s.agent,
         sessionKey:
-          s.sessionKey ?? /^thread:(pi:[^@]+)/i.exec(s.ref)?.[1]?.toLowerCase() ?? undefined,
+          s.sessionKey ?? /^thread:(pi:[^@]+)/.exec(s.ref)?.[1]?.toLowerCase() ?? undefined,
       },
       ...(s.members ?? []).map((m) => ({
         ref: s.ref,
         taskKey: m.taskKey,
+        agent: m.agent,
         sessionKey: m.sessionKey?.toLowerCase(),
       })),
     ]);
-    for (const { ref, taskKey, sessionKey } of identities) {
-      for (const a of agents)
+    for (const { ref, taskKey, agent, sessionKey } of identities) {
+      const t = taskKey ? split(taskKey) : null;
+      if (t) {
+        own(t.ws, t.task, ref); // a mux-free delegate's checkout is registered under its task
+        if (agent) own(t.ws, agent, ref); // a delegate call's agent lives in its workstream
+        const node = goal.nodes.find((n) => n.key === taskKey);
+        if (node?.owner) {
+          if (!node.ownerWorkstream)
+            return `could not check the worktree of ${taskKey}'s owner ${node.owner} (${ref}): its exact identity is unknown`;
+          own(node.ownerWorkstream, node.owner, ref);
+        }
+      }
+      for (const a of snap.agents)
         if (
           a.workstream &&
           a.source !== "murmur" &&
           ((taskKey && a.taskKey === taskKey) ||
             (sessionKey && a.sessionKey?.toLowerCase() === sessionKey))
         )
-          owners.set(`${a.workstream}/${a.name}`, ref);
-      const owner = taskKey ? goal.nodes.find((n) => n.key === taskKey)?.owner : null;
-      if (taskKey && owner) owners.set(`${taskKey.slice(0, taskKey.indexOf("/"))}/${owner}`, ref);
+          own(a.workstream, a.name, ref);
     }
+    const paths = new Map<string, string>(); // checkout path -> slot ref
     for (const [key, ref] of owners) {
       const [aws, agent] = [key.slice(0, key.indexOf("/")), key.slice(key.indexOf("/") + 1)];
       const r = await o.mu.readWorktree?.(aws, agent);
       if (r?.health.status !== "ok")
         return `could not check the worktree of ${key} (${ref}): mu's worktree record is unreadable`;
-      if (!r.data) continue; // no worktree: nothing to be dirty
-      const st = await checkout(r.data.path);
-      if (st === "unknown") return `could not check worktree ${r.data.path} (${ref})`;
-      if (st === "dirty") return `dirty worktree: ${r.data.path} (${ref})`;
+      if (r.data && !paths.has(r.data.path)) paths.set(r.data.path, ref);
+    }
+    for (const [path, ref] of paths) {
+      const st = await checkout(path);
+      if (st === "unknown") return `could not check worktree ${path} (${ref})`;
+      if (st === "dirty") return `dirty worktree: ${path} (${ref})`;
     }
     return null;
   }
@@ -1119,7 +1141,8 @@ export function createProjector(o: ProjectorOptions): Projector {
               .map((c) => `${c.workstream}/${c.task}`),
           )
         )?.data ?? {};
-      const notes = (await o.mu.readTaskDetail(ws, id)).data?.notes;
+      const nr = await o.mu.readTaskDetail(ws, id);
+      const notes = nr.health.status === "ok" ? nr.data?.notes : undefined;
       const data = buildGoal({
         provenance,
         ...(notes ? { notes } : {}),
@@ -1143,6 +1166,8 @@ export function createProjector(o: ProjectorOptions): Projector {
         },
         delegateSessionKey: delegateSessionKeyOf,
       });
+      // No note list: which LAUNCH sets exist (and what they name) is unknown, never "none".
+      if (data && !notes) data.setsUnreadable = true;
       if (data && !ov) {
         data.wavesUnreadable = true;
         // No call rows: what a wave:/delegate: slot names (its state, members) is unknown.
@@ -1414,6 +1439,8 @@ export function createProjector(o: ProjectorOptions): Projector {
         const text = canonicalNote(raw);
         const g = await api.goal(ws, id);
         if (!g.ok) return refuse(`cannot read goal ${ws}/${id}: ${g.message}`);
+        if (g.data.setsUnreadable)
+          return refuse(`cannot read the notes of ${ws}/${id}: its sets are unknown`);
         const set = g.data.sets?.find((s) => s.id === /^JOIN \[v1\] set=(\S+)/.exec(text)?.[1]);
         const refs = new Set(set?.slots.map((s) => s.ref));
         const j = parseJoin({ author: MURAL_AUTHOR, text }, (r) => refs.has(r));

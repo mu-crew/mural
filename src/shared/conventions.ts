@@ -10,11 +10,11 @@ interface NoteLike {
   text: string;
 }
 
-const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
+// Schemes and names are lowercase only (`TASK:` is not a ref); only uuid hex takes either case.
+const UUID = "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}";
 const NAME = "[a-z0-9_][a-z0-9_-]*";
 const REF_RE = new RegExp(
   `^(?:thread:pi:${UUID}(?:@[A-Za-z0-9_-]+)?|task:${NAME}/${NAME}|delegate:\\S+|wave:\\S+)$`,
-  "i",
 );
 const SET_RE = /^[A-Za-z0-9_-]+$/;
 const SHA = "[0-9a-f]{7,40}";

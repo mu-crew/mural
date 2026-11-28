@@ -60,7 +60,7 @@ const PI_SESSION = /^pi:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]
 
 /** `thread:pi:<uuid>[@<entryId>]` -> lower-cased session key and the exact entry, if any. */
 function threadRef(ref: string): { key: string; entry?: string } | undefined {
-  const m = /^thread:(pi:[^@]+)(?:@(.+))?$/i.exec(ref);
+  const m = /^thread:(pi:[^@]+)(?:@(.+))?$/.exec(ref);
   if (!m) return undefined;
   return { key: (m[1] as string).toLowerCase(), ...(m[2] ? { entry: m[2] } : {}) };
 }
@@ -387,27 +387,31 @@ export function buildGoal(i: GoalInputs): GoalData | null {
       return more.length ? { ...requested, unknown: `${ids.size} waves match ${ref}` } : requested;
     }
     // A call judging the cone carries its transcript facts; any other call is read from mu.
-    const match = all.flatMap((w) => w.calls).find((c) => c.callId === want);
-    if (match) return delegateSlot(ref, match);
     const rows = i.delegates.filter((c) => c.callId === want);
     if (rows.length > 1)
       return { ...requested, unknown: `call id ${want} names ${rows.length} calls` };
     const [row] = rows;
+    const match = all.flatMap((w) => w.calls).find((c) => c.callId === want);
+    if (match) return delegateSlot(ref, match, row?.agent);
     if (!row) return requested;
     const taskKey = `${row.workstream}/${row.task}`;
     const sessionKey = i.delegateSessionKey?.(taskKey);
     const reportLength = i.reportLengthOf?.(taskKey);
-    return delegateSlot(ref, {
-      callId: row.callId,
-      taskKey,
-      state: row.state,
-      ...(row.verdict ? { verdict: row.verdict } : {}),
-      ...(row.request.label ? { label: row.request.label } : {}),
-      ...(reportLength !== undefined ? { reportLength } : {}),
-      ...(sessionKey ? { sessionKey } : {}),
-    });
+    return delegateSlot(
+      ref,
+      {
+        callId: row.callId,
+        taskKey,
+        state: row.state,
+        ...(row.verdict ? { verdict: row.verdict } : {}),
+        ...(row.request.label ? { label: row.request.label } : {}),
+        ...(reportLength !== undefined ? { reportLength } : {}),
+        ...(sessionKey ? { sessionKey } : {}),
+      },
+      row.agent,
+    );
   }
-  function delegateSlot(ref: string, c: GoalWave["calls"][number]): SetSlot {
+  function delegateSlot(ref: string, c: GoalWave["calls"][number], agent?: string | null): SetSlot {
     const ret = returns.find((r) => r.callId === c.callId);
     return {
       ref,
@@ -420,6 +424,7 @@ export function buildGoal(i: GoalInputs): GoalData | null {
       ...(c.label ? { label: c.label } : {}),
       ...(c.reportLength !== undefined ? { reportLength: c.reportLength } : {}),
       ...(c.sessionKey ? { sessionKey: c.sessionKey } : {}),
+      ...(agent ? { agent } : {}),
       ...(ret ? { returned: true } : {}),
       ...(c.offBranchDelivery ? { offBranchDelivery: true } : {}),
     };
@@ -435,7 +440,12 @@ export function buildGoal(i: GoalInputs): GoalData | null {
     const members = live.map((c) => {
       const taskKey = `${c.workstream}/${c.task}`;
       const sessionKey = i.delegateSessionKey?.(taskKey);
-      return { callId: c.callId, taskKey, ...(sessionKey ? { sessionKey } : {}) };
+      return {
+        callId: c.callId,
+        taskKey,
+        ...(c.agent ? { agent: c.agent } : {}),
+        ...(sessionKey ? { sessionKey } : {}),
+      };
     });
     return {
       ref,

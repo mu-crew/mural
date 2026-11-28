@@ -353,7 +353,9 @@ export interface GoalLanding {
 }
 
 /** Why a CLOSED/done unit has no tip: a live owner without a worktree, or no close record. */
-function noTipReason(owner: string | null, close: CloseRecord | null) {
+function noTipReason(owner: string | null, close: CloseRecord | null, known = true) {
+  if (owner && !known)
+    return { why: "the owner's exact identity is unknown", label: UNVERIFIED_LABEL };
   if (owner) return { why: "the owner has no live worktree", label: UNVERIFIED_LABEL };
   if (close) return { why: "mu recorded no worktree head at close", label: UNVERIFIED_LABEL };
   return {
@@ -402,10 +404,16 @@ export async function goalLanding(
   const relevant = goal.nodes.filter(
     (n) => n.kind === "task" && n.key !== goal.goalKey && (done(n) || isMerge(n)),
   );
+  // The owner is its exact incarnation's `<workstream>/<name>`, never the bare name read in
+  // the Goal's workstream (a namesake elsewhere would supply the tip); unknown = no tip.
+  const ownerKey = (n: WorkNode) =>
+    n.owner && n.ownerWorkstream ? `${n.ownerWorkstream}/${n.owner}` : null;
   const worktrees = new Map<string, WorktreeFact | null>();
-  for (const n of relevant)
-    if (n.owner && !worktrees.has(n.owner))
-      worktrees.set(n.owner, await deps.agentWorktree(goal.workstream, n.owner));
+  for (const n of relevant) {
+    const k = ownerKey(n);
+    if (k && n.owner && n.ownerWorkstream && !worktrees.has(k))
+      worktrees.set(k, await deps.agentWorktree(n.ownerWorkstream, n.owner));
+  }
   const sel = await selectTarget(git, explicit, worktrees.values());
   const target = "target" in sel ? sel.target : null;
   const units: UnitLanding[] = [];
@@ -427,9 +435,10 @@ export async function goalLanding(
       return l && l.verified === "attested" && l.unit === n.key ? [l] : [];
     });
     const close = n.owner ? null : await deps.closeRecord(goal.workstream, n.id);
-    const worktree = n.owner ? worktrees.get(n.owner) : null;
+    const k = ownerKey(n);
+    const worktree = k ? worktrees.get(k) : null;
     const tip = await resolveTip(git, { worktree, close });
-    const noTip = noTipReason(n.owner, close);
+    const noTip = noTipReason(n.owner, close, k !== null);
     const base = unitBase(tip, { worktree, close });
     const ev = t.ok
       ? await ladder(git, { target: target ?? undefined, tip, attested, noTip, base })
@@ -478,6 +487,7 @@ export function closeGuard(
     }
   }
   if (goal.wavesUnreadable) reasons.push("wave state unknown: mu overview unreadable");
+  if (goal.setsUnreadable) reasons.push("LAUNCH sets unknown: the Goal's notes are unreadable");
   for (const w of goal.waves)
     if (w.tally.pending > 0) reasons.push(`wave ${w.wave} is still running (${w.tally.pending})`);
   // LAUNCH wave:/delegate: slots: the whole wave or exact call, wherever its calls record.

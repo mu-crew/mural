@@ -39,6 +39,7 @@ const tnode = (id: string, owner: string | null = null): WorkNode => ({
   status: "IN_PROGRESS",
   substate: "",
   owner,
+  ownerWorkstream: owner ? "w" : null,
   model: null,
   unblocksCount: 0,
   sessionBindings: [],

@@ -184,6 +184,9 @@ export interface WorkNode {
   status: string;
   substate: string;
   owner: string | null;
+  /** The owner's own workstream, from its exact incarnation (`tasks.owner_id`); null when
+   *  mu's agent rows cannot name it (an owner of unknown identity). */
+  ownerWorkstream?: string | null;
   model: string | null;
   unblocksCount: number;
   checksTally?: { confirmed: number; refuted: number; pending: number; refused: number };
@@ -214,6 +217,8 @@ export interface TaskDetail {
   status: string;
   substate: string;
   owner: string | null;
+  /** See WorkNode.ownerWorkstream. */
+  ownerWorkstream?: string | null;
   notes: { seq: number; author: string; at: string; kind: string; text: string }[];
   verdicts: { delegate: string; verdict: string; summary: string }[];
   delegates: { callId: string; agent?: string; status: string }[];
@@ -484,10 +489,12 @@ export interface SetSlot {
   callId?: string;
   taskKey?: string;
   sessionKey?: string;
+  /** A delegate call's agent (mu `delegate_calls.agent`, in the call's workstream). */
+  agent?: string;
   returned?: boolean;
   offBranchDelivery?: boolean;
   /** A `wave:` slot's calls (every call of the wave in mu): identities the JOIN checks. */
-  members?: { callId: string; taskKey: string; sessionKey?: string }[];
+  members?: { callId: string; taskKey: string; agent?: string; sessionKey?: string }[];
   /** Why the slot's calls could not be read (unreadable mu, ambiguous identity): C and JOIN refuse. */
   unknown?: string;
 }
@@ -551,6 +558,8 @@ export interface GoalData {
   waves: GoalWave[];
   /** mu's overview could not be read: `waves` being empty proves nothing. */
   wavesUnreadable?: boolean;
+  /** The Goal's notes could not be read: its LAUNCH sets are unknown (C and JOIN refuse). */
+  setsUnreadable?: boolean;
   returns: ReturnPort[];
   forks: GoalFork[];
   /** Candidate sets from `LAUNCH [v1]` notes (spec §4). */

@@ -177,6 +177,8 @@ export interface StackTask {
   status: string;
   substate?: string;
   owner?: string | null;
+  /** The owner's own workstream (mu: from its incarnation); defaults to `w`. */
+  ownerWorkstream?: string | null;
   notes?: Note[];
 }
 
@@ -229,6 +231,9 @@ export function stack(o: {
     status: t.status,
     substate: t.substate ?? "",
     owner: t.owner ?? null,
+    ...(t.owner
+      ? { ownerWorkstream: t.ownerWorkstream === undefined ? "w" : t.ownerWorkstream }
+      : {}),
     model: null,
     unblocksCount: 0,
     sessionBindings: [],
@@ -259,6 +264,9 @@ export function stack(o: {
             status: t.status,
             substate: t.substate ?? "",
             owner: t.owner ?? null,
+            ...(t.owner
+              ? { ownerWorkstream: t.ownerWorkstream === undefined ? "w" : t.ownerWorkstream }
+              : {}),
             notes: t.notes.map((n) => ({ ...n })),
             verdicts: [],
             delegates: [],

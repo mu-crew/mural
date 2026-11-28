@@ -182,6 +182,20 @@ function classify(err: unknown): AdapterHealth {
 
 const OK: AdapterHealth = { status: "ok" };
 
+/** The owner's own workstream from its exact incarnation (`tasks.owner_id` -> agents row);
+ *  null when the task has an owner mu's agent rows cannot name exactly. */
+function ownerWorkstreamOf(d: Db): (t: TaskRow) => string | null {
+  let rows: Map<number, { name: string; ws: string }> | undefined;
+  return (t) => {
+    if (t.ownerId == null || !t.ownerName) return null;
+    rows ??= new Map(
+      listAgents(d).map((a) => [a.incarnation, { name: a.name, ws: a.workstreamName }]),
+    );
+    const a = rows.get(t.ownerId);
+    return a && a.name === t.ownerName ? a.ws : null;
+  };
+}
+
 function parseJudges(judges: string | null | undefined): { ws: string; id: string } | null {
   if (!judges) return null;
   const i = judges.indexOf("/");
@@ -310,6 +324,7 @@ export function createMuAdapter(options: MuAdapterOptions = {}): MuAdapter {
           rawEdges,
         );
         const byTask = new Map(own.map((c) => [c.task, c]));
+        const ownerWs = ownerWorkstreamOf(d);
         const judgedBy = new Map<string, DelegateRow[]>();
         const edges: WorkEdge[] = rawEdges.map((e) => ({
           from: key(e.from),
@@ -336,6 +351,7 @@ export function createMuAdapter(options: MuAdapterOptions = {}): MuAdapter {
             status: t.status,
             substate: t.substate,
             owner: t.ownerName,
+            ...(t.ownerName ? { ownerWorkstream: ownerWs(t) } : {}),
             model: call?.request.model ?? null,
             unblocksCount: unblocks.get(t.name) ?? 0,
             ...(judging ? { checksTally: tally(judging) } : {}),
@@ -370,6 +386,7 @@ export function createMuAdapter(options: MuAdapterOptions = {}): MuAdapter {
               status: DELEGATE_STATUS[c.state] ?? "OPEN",
               substate: c.verdict ?? c.state,
               owner: c.agent,
+              ...(c.agent ? { ownerWorkstream: c.workstream } : {}),
               model: c.request.model ?? null,
               unblocksCount: 0,
               sessionBindings: [],
@@ -408,6 +425,7 @@ export function createMuAdapter(options: MuAdapterOptions = {}): MuAdapter {
           status: t.status,
           substate: t.substate,
           owner: t.ownerName,
+          ...(t.ownerName ? { ownerWorkstream: ownerWorkstreamOf(d)(t) } : {}),
           notes: listNotes(d, id, ws).map((n) => ({
             seq: n.n,
             author: n.author ?? "",

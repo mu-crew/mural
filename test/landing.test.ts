@@ -219,6 +219,7 @@ const node = (id: string, status: string, substate: string, owner: string | null
     status,
     substate,
     owner,
+    ownerWorkstream: owner ? "w" : null,
     model: null,
     unblocksCount: 0,
     sessionBindings: [],

@@ -261,7 +261,12 @@ export function createApp(opts: AppOptions): Hono {
     if (!t.ok) return refuse(`cannot read ${b.workstream}/${b.task}`);
     if (t.data.status !== "CLOSED" || t.data.substate !== "done")
       return refuse(`${b.workstream}/${b.task} is not closed done (${t.data.status})`);
-    const wt = t.data.owner ? await projector.agentWorktree(b.workstream, t.data.owner) : null;
+    // The live owner by exact incarnation (its own workstream), never a namesake here.
+    const ownerWs = t.data.ownerWorkstream;
+    if (t.data.owner && !ownerWs)
+      return refuse(`the owner ${t.data.owner} of ${b.workstream}/${b.task} has no exact identity`);
+    const wt =
+      t.data.owner && ownerWs ? await projector.agentWorktree(ownerWs, t.data.owner) : null;
     const close = t.data.owner ? null : await projector.closeRecord(b.workstream, b.task);
     const tip = await resolveTip(git, { worktree: wt, close });
     const named = b.source_sha.toLowerCase();
