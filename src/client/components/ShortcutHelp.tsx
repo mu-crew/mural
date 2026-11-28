@@ -57,7 +57,7 @@ export const SHORTCUT_SECTIONS: ShortcutSection[] = [
       ],
       ["R", "In a join review: relay the kept rows (else the focused one) to the asking thread"],
       ["L", "Attest landing of the selected task; inside a join review, of the focused row's unit"],
-      ["C", "Close the Goal (client-side landing guard; not inside a join review)"],
+      ["C", "Close the Goal (mural landing guard + mu --if-ready; not inside a join review)"],
       ["Esc", "Close peek, then join review, then bundle"],
     ],
   },

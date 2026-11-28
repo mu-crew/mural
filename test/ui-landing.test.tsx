@@ -78,9 +78,7 @@ describe("LandingPanel", () => {
     expect(unitEl("w/b").className).toContain("border-dashed");
     expect(unitEl("w/c").className).toContain("border-dashed");
     expect(unitEl("w/c").textContent).toContain("landing unverified");
-    expect(document.querySelector("[data-close-refused]")?.textContent).toContain(
-      "client-side guard",
-    );
+    expect(document.querySelector("[data-close-refused]")?.textContent).toContain("mural guard");
     await key("C");
     expect(document.querySelector("[data-write-modal=close]")).not.toBeNull();
     expect(document.querySelector("[data-write-modal=close] [data-submit]")).toBeNull();

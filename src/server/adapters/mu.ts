@@ -522,7 +522,7 @@ export function createMuAdapter(options: MuAdapterOptions = {}): MuAdapter {
     readSessionRoles: () =>
       run((d): Record<string, SessionOpsRoles> => {
         // listSessionRoles skips ops with a null actor_role, so it cannot tell "mu recorded no
-        // role" from "no mu ops" (upstream ask #8); read the ops, later reads only new ones.
+        // role" from "no mu ops" (upstream ask #19); read the ops, later reads only new ones.
         for (const r of listLogs(d, { since: roles.seq })) {
           if (r.seq > roles.seq) roles.seq = r.seq;
           if (!r.actorSession) continue;

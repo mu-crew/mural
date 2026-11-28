@@ -169,7 +169,7 @@ export function LandingPanel({
           data-action="close-goal"
           aria-disabled={refused.length > 0}
           onClick={() => setDialog("close")}
-          title="Close this Goal (C); refusal is a client-side guard (upstream #10)"
+          title="Close this Goal (C): mural checks waves, launched slots and merge landing; mu (--if-ready) checks blockers. The server re-checks both."
           className={`rounded border px-2 py-0.5 hover:bg-zinc-800 ${
             refused.length ? "border-red-900 text-red-300" : "border-zinc-700 text-zinc-300"
           }`}
@@ -195,7 +195,7 @@ export function LandingPanel({
       )}
       {refused.length > 0 && (
         <p data-close-refused role="alert" className="text-red-300">
-          Close refused (client-side guard): {refused.join("; ")}
+          Close refused (mural guard): {refused.join("; ")}
         </p>
       )}
       {data && data.units.length > 0 && (
@@ -435,7 +435,7 @@ function CloseDialog({
     <Shell kind="close" heading={`Close ${workstream}/${id}`} root={first}>
       {blocked ? (
         <p data-close-refused role="alert" className="text-red-300">
-          Refused (client-side guard): {reasons.join("; ")}
+          Refused (mural guard): {reasons.join("; ")}
         </p>
       ) : (
         <input

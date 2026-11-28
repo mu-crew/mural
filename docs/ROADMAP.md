@@ -130,6 +130,7 @@ Approved design: [`docs/design/fork-split-join-spec.md`](design/fork-split-join-
   - ✅ **Fixed in Slice 2.** ~~`goalRevision` (GoalView) leaves out `ownerWorkstream` / `ownerIncarnation` / `setsUnreadable` / `slot.unknown`.~~ All four are in the key now. Round-6 client review 2.3; `test/slice2-revision.test.ts`.
   - **Upstream residuals:** a namesake `agent.close` stays ambiguous (dashed) until mu #17; some delegate transitions move no `latestSeq` (mu #18); code-mode call ids (pi #16).
 - **Slice 1b (mural only, behind smoke tests):** Next set cards + `J`; `L` inside Join Review; `f` whole-session fork, `s` waves (`mural:<id>`) and subtasks (worktrees default-on, capped), `p` Promote, `R` relay.
+- **Slice 2 (done 2026-11-28):** Close runs `mu task close --if-ready` (U3; mu's `skipped: not_ready` is shown as refused); mural's guard keeps waves, launched slots and merge landing, re-run on the server for every close; the Slice 1a known issues are fixed; U2 close landing is read by the ladder; U4/#15 settles are read structurally. U1's op-level `actor_session` needed no mural deletion: mural reads each call's caller turn from transcripts, and the op session adds to that.
 - **Slices 2–4:** upstream asks #8–#14, then the mural fallbacks they replace.
 
 ## Next: adopt the upstream asks (expected soon)
