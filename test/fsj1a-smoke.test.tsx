@@ -1,8 +1,11 @@
 // @vitest-environment happy-dom
 // @vitest-environment-options {"url":"http://localhost:4317/"}
 // smoke_fsj1a: one integrated walk over the Slice 1a seams where round-2 fixes broke their
-// neighbours. Seam 1 is client-only (fixture fetch, as in ui-join-fix2); seams 2-5 run the
-// real projector + Hono app over in-memory mu fakes, a real git repo and (seam 3) a real mu DB.
+// neighbours. Seam 1 is client-only (fixture fetch, as in ui-join-fix2): its peek needs a pi
+// session file the projector resolves from a pane, which the stack has none of (the stacked
+// Esc / v cases are in ui-fix5-client). Seams 2-5 run the real projector + Hono app over
+// in-memory mu fakes, a real git repo and (seam 3) a real mu DB; mu moving is `s.tick()` on
+// the mounted <App/> (a snapshot frame with a new latestSeq), never a remount.
 
 import { addTask, claimTask, emitEvent, ensureWorkstream, insertAgent, openDb } from "@mu-crew/mu";
 import { act } from "react";
@@ -299,12 +302,11 @@ describe("seam 3: merge_* landing across `mu agent close`", () => {
       (await mu.readCloseRecord?.(ws, id)) ?? { health: OK, data: null };
     const t = s.tasks.get("merge_x");
     if (t) t.owner = null;
-    await unmount();
-    await mount(<App />);
-    await until(() => !!unitEl("w/merge_x"));
+    // mu moved: the mounted App's refresh advances (no remount); the landing read follows.
+    await s.tick();
+    await until(() => unitEl("w/merge_x")?.getAttribute("title")?.includes("(close)") === true);
     expect(unitEl("w/merge_x")?.getAttribute("data-rung")).toBe("landed");
     expect(unitEl("w/merge_x")?.className).not.toContain("border-dashed");
-    expect(unitEl("w/merge_x")?.getAttribute("title")).toContain("(close)");
 
     await key("C");
     expect(closeDialog()).not.toBeNull();
@@ -356,6 +358,43 @@ describe("seam 3: merge_* landing across `mu agent close`", () => {
     await key("C");
     expect(closeDialog()?.querySelector("[data-close-refused]")).toBeNull();
     await type("Evidence", "smoke");
+    await click("[data-write-modal=close] [data-submit]");
+    await until(() => !!closeDialog()?.querySelector("[role=status], [role=alert]"));
+    expect(closeDialog()?.querySelector("[role=status]")).not.toBeNull();
+    expect(s.f.calls.filter((c) => c.startsWith("close:"))).toHaveLength(1);
+  });
+});
+
+describe("seam 3b: a wave finishes on the mounted App, then C", () => {
+  it("C is refused while the wave runs, and allowed once the refresh shows it done", async () => {
+    const call = {
+      callId: "c1",
+      task: "d-c1",
+      workstream: "scratch",
+      caller: "pi:00000000-0000-0000-0000-00000000000a",
+      state: "running",
+      wave: "w1",
+      record: { workstream: "w", task: "a", label: null },
+      request: { label: "judge" },
+      verdict: null as string | null,
+    };
+    const s = stack({
+      tasks: [{ id: "a", status: "CLOSED", substate: "done" }],
+      delegates: [call],
+    });
+    closers.push(() => s.projector.close());
+    s.route();
+    await mount(<App />);
+    await until(() => !!q("[data-close-refused]"));
+    expect(q("[data-close-refused]")?.textContent).toContain("wave w1 is still running");
+
+    call.state = "done";
+    call.verdict = "CONFIRMED";
+    await s.tick();
+    await until(() => !q("[data-close-refused]"));
+    await key("C");
+    expect(closeDialog()?.querySelector("[data-close-refused]")).toBeNull();
+    await type("Evidence", "wave done");
     await click("[data-write-modal=close] [data-submit]");
     await until(() => !!closeDialog()?.querySelector("[role=status], [role=alert]"));
     expect(closeDialog()?.querySelector("[role=status]")).not.toBeNull();

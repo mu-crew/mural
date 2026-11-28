@@ -103,6 +103,25 @@ function resultExists(x: NonNullable<GoalData["sets"]>[number]["slots"][number])
   return false;
 }
 
+/** Everything the landing guard reads from the Goal: node state/owner, edges, waves, sets. */
+function goalRevision(d: GoalData): string {
+  return JSON.stringify([
+    d.nodes.map((n) => [n.key, n.status, n.substate, n.owner]),
+    d.edges.map((e) => [e.from, e.to, e.kind]),
+    d.wavesUnreadable ?? false,
+    d.waves.map((w) => [
+      w.id,
+      w.tally,
+      w.calls.map((c) => [c.callId, c.state, c.verdict, c.pruned]),
+    ]),
+    (d.sets ?? []).map((s) => [
+      s.id,
+      s.decision?.seq,
+      s.slots.map((x) => [x.ref, x.observed, x.state]),
+    ]),
+  ]);
+}
+
 /** Thread to peek at for a task: active binding first, then any binding, then a live owner. */
 export function peekFor(node: WorkNode | undefined, data: GoalData): string | undefined {
   if (!node) return undefined;
@@ -203,7 +222,15 @@ export function GoalView(props: GoalViewProps) {
     onChanged?.();
   }, [onChanged]);
   const data = props.data ?? (fetched.state === "ok" ? fetched.data : null);
-  if (data) return <GoalBody {...props} data={data} onChanged={changed} />;
+  if (data)
+    return (
+      <GoalBody
+        {...props}
+        refreshKey={`${props.refreshKey ?? ""}:${localRev}`}
+        data={data}
+        onChanged={changed}
+      />
+    );
   return fetched.state === "error" ? (
     <p role="alert" className="p-4 text-sm text-red-400">
       Could not load goal: {fetched.message}
@@ -319,6 +346,7 @@ export function GoalBody({
   onOpenSession,
   steerFor,
   onChanged,
+  refreshKey,
 }: GoalViewProps & { data: GoalData }) {
   const goalKey = data.goalKey;
   const goalStateKey = `goal:${goalKey}`;
@@ -401,11 +429,8 @@ export function GoalBody({
   const [write, setWrite] = useState<WriteKind | null>(null);
   const sets = data.sets ?? [];
   // One landing read: the Landing panel and the set-row "landed" tally share it.
-  const landing = useGoalLanding(
-    workstream,
-    id,
-    data.nodes.map((n) => `${n.key}:${n.status}`).join(","),
-  );
+  // Re-read when mu moves (refreshKey: latestSeq + local writes) or the Goal data does.
+  const landing = useGoalLanding(workstream, id, `${refreshKey ?? ""}|${goalRevision(data)}`);
   const landedUnits = landing.data?.target
     ? new Set(landing.data.units.filter((u) => u.solid).map((u) => u.key))
     : null;
@@ -522,7 +547,7 @@ export function GoalBody({
         openRow(brushed);
       } else if (e.key === "z") setExpanded((x) => !x);
       else if (e.key === "u") toGoal();
-      else if ((e.key === "v" || e.key === "J") && setsRef.current.length > 0) {
+      else if (e.key === "v" && setsRef.current.length > 0) {
         e.preventDefault();
         setReviewId(nextSet(true));
       } else if (e.key === "/") {
@@ -698,6 +723,11 @@ export function GoalBody({
               {sets.map((s) => {
                 const seen = s.slots.filter((x) => x.observed).length;
                 const available = s.slots.filter(resultExists).length;
+                // A wave that settled without every call done: finished, not pending.
+                const incomplete = s.slots.filter(
+                  (x) => x.observed && slotState(x) === "incomplete",
+                ).length;
+                const pending = seen - available - incomplete;
                 const landed = landedUnits
                   ? s.slots.filter((x) => x.taskKey && landedUnits.has(x.taskKey)).length
                   : null;
@@ -735,13 +765,22 @@ export function GoalBody({
                           {landed} landed
                         </span>
                       )}
-                      {seen > available ? (
+                      {pending > 0 ? (
                         <span
                           data-set-pending
                           title="observed, but no result exists yet (running, open, or a fork arm whose answer is not checked here)"
                           className="ml-1 rounded border border-dashed border-zinc-600 px-1"
                         >
-                          {seen - available} pending
+                          {pending} pending
+                        </span>
+                      ) : null}
+                      {incomplete > 0 ? (
+                        <span
+                          data-set-incomplete
+                          title="a wave settled without every call done (failed, refused or cancelled calls)"
+                          className="ml-1 rounded border border-red-500/40 px-1 text-red-300"
+                        >
+                          {incomplete} incomplete
                         </span>
                       ) : null}
                       {seen < s.slots.length ? (

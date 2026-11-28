@@ -44,7 +44,7 @@ export const SHORTCUT_SECTIONS: ShortcutSection[] = [
       ["z", "Expand / collapse rows"],
       ["u", "Jump to the goal row"],
       ["/", "Focus goal filter"],
-      ["v / J", "Join review of a candidate set"],
+      ["v", "Join review of a candidate set"],
       [
         "y / n / d · p · [ / ] · r · a · v",
         "In a join review: keep / drop / defer, pin a preview, page, rationale, record, next set (Esc the review first for L / C)",

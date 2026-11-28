@@ -12,7 +12,7 @@ import type { CloseRecord, WorktreeFact } from "../src/server/landing.js";
 import { createProjector, type Projector } from "../src/server/projector.js";
 import { formatLanded } from "../src/shared/conventions.js";
 import type { TaskDetail, WorkEdge, WorkNode } from "../src/shared/types.js";
-import { fakes, OK } from "./fakes.js";
+import { fakes, muOverview, OK } from "./fakes.js";
 import { mkTmp } from "./tmp.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -45,21 +45,55 @@ Object.defineProperty(globalThis, "localStorage", { value: new MemStorage(), con
 let root: Root | null = null;
 let host: HTMLElement | null = null;
 
+type Frame = (e: MessageEvent) => void;
+const sources = new Set<{ frames: Set<Frame> }>();
+
+/** A fake EventSource; `emitSnapshot` pushes a frame to every open one (as /api/events would). */
 export function stubEventSource() {
+  sources.clear();
   vi.stubGlobal(
     "EventSource",
     class {
-      addEventListener() {}
-      removeEventListener() {}
-      close() {}
+      frames = new Set<Frame>();
+      onmessage: Frame | null = null;
+      onopen: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      constructor() {
+        sources.add(this);
+      }
+      addEventListener(_t: string, f: Frame) {
+        this.frames.add(f);
+      }
+      removeEventListener(_t: string, f: Frame) {
+        this.frames.delete(f);
+      }
+      close() {
+        sources.delete(this);
+      }
     },
   );
+}
+
+export async function emitSnapshot(s: unknown) {
+  await act(async () => {
+    const e = new MessageEvent("snapshot", { data: JSON.stringify(s) });
+    for (const src of sources) for (const f of src.frames) f(e);
+  });
+  await settle();
 }
 
 export async function mount(el: React.ReactNode) {
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
+  await act(async () => {
+    root?.render(el);
+  });
+  await settle();
+}
+
+/** Re-render the mounted root with new props (no remount). */
+export async function rerender(el: React.ReactNode) {
   await act(async () => {
     root?.render(el);
   });
@@ -155,8 +189,10 @@ export function stack(o: {
   goalNotes?: Note[];
   worktrees?: Record<string, WorktreeFact>;
   closeRecord?: (ws: string, id: string) => Promise<MuResult<CloseRecord | null>>;
+  /** mu delegate_calls rows (the overview's `delegates`): mutate `s.f.state.ov` to move them. */
+  delegates?: unknown[];
 }) {
-  const f = fakes();
+  const f = fakes({ ov: muOverview({ delegates: (o.delegates ?? []) as never }) });
   const tasks = new Map<string, StackTask & { notes: Note[] }>();
   tasks.set("g", { id: "g", status: "IN_PROGRESS", substate: "", notes: o.goalNotes ?? [] });
   for (const t of o.tasks) tasks.set(t.id, { ...t, notes: t.notes ?? [] });
@@ -257,5 +293,14 @@ export function stack(o: {
         body: JSON.stringify(body),
       })
     ).json() as Promise<{ ok: boolean; code: string; message?: string }>;
-  return { f, tasks, projector, app, route, post };
+  /** mu moved: bump the workstream's latestSeq and push a snapshot to the mounted App. */
+  const tick = async () => {
+    seq++;
+    const snap = await projector.snapshot();
+    await emitSnapshot({
+      ...snap,
+      workstreams: [{ name: "w", latestSeq: seq, openTasks: 0, closedTasks: 0 }],
+    });
+  };
+  return { f, tasks, projector, app, route, post, tick };
 }

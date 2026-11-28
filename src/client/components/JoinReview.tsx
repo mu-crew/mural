@@ -29,9 +29,17 @@ const TONE: Record<Verdict, string> = {
   defer: "border-amber-500/60 text-amber-300",
 };
 
+/** Wave slot aggregate states: a whole wave has no single verdict (spec §4 `wave:`). */
+const WAVE_STATE: Record<string, string> = {
+  done: "available",
+  incomplete: "incomplete",
+  running: "running",
+};
+
 /** Roster state label: delegate results use the roster buckets, `●` for answered. */
 export function slotState(s: SetSlot): string {
   if (!s.observed) return "launch requested";
+  if (s.ref.startsWith("wave:")) return WAVE_STATE[s.state ?? ""] ?? "unknown";
   if (s.via === "delegate")
     return BUCKET_LABEL[
       rosterBucket({
@@ -209,9 +217,15 @@ export function JoinReview({
 
   // An Esc layer only while it has the keys: a peek opened over it (keysEnabled false) is
   // above it in the Esc order, and the review's keys are off until the peek closes.
+  // Esc in any text field (the review's or one outside it, e.g. the roster filter) leaves
+  // that field; only Esc outside a field closes the review.
   const isTop = useEscapeCapture(keysEnabled, () => {
     const a = document.activeElement;
-    if (a instanceof HTMLElement && root.current?.contains(a) && a.tagName === "INPUT") a.blur();
+    if (
+      a instanceof HTMLElement &&
+      (["INPUT", "TEXTAREA", "SELECT"].includes(a.tagName) || a.isContentEditable)
+    )
+      a.blur();
     else onClose();
   });
 
