@@ -508,8 +508,20 @@ export interface SetSlot {
   agent?: string;
   returned?: boolean;
   offBranchDelivery?: boolean;
-  /** A `wave:` slot's calls (every call of the wave in mu): identities the JOIN checks. */
-  members?: { callId: string; taskKey: string; agent?: string; sessionKey?: string }[];
+  /** A `wave:` slot's calls (every call of the wave in mu): identities the JOIN checks, and
+   *  each call's state / verdict / report length (evidence that moves when one finishes). */
+  members?: {
+    callId: string;
+    taskKey: string;
+    agent?: string;
+    sessionKey?: string;
+    state?: string;
+    verdict?: string;
+    reportLength?: number;
+  }[];
+  /** A fork arm's own answer once it exists: the latest assistant entry after the fork point
+   *  on the arm's active branch (inherited history is never the arm's answer). */
+  answer?: { entryId: string; length: number };
   /** Why the slot's calls could not be read (unreadable mu, ambiguous identity): C and JOIN refuse. */
   unknown?: string;
 }
@@ -529,6 +541,8 @@ export interface GoalSet {
   kind: "fork" | "wave" | "subtasks";
   source: string;
   noteSeq: number;
+  /** When mu recorded the LAUNCH note (its `created_at`); the Close guard's launch window. */
+  launchedAt?: string;
   receipt: "mural-convention:launch-note";
   slots: SetSlot[];
   decision?: GoalDecision;

@@ -18,7 +18,11 @@ export interface SetCard {
 type Baselines = Record<string, { seq: number; evidence: string }>;
 const STORE = "mural:set-baselines";
 
-/** What counts as evidence on a set: each slot's observed state, verdict, report and return. */
+/**
+ * What counts as evidence on a set: each slot's observed state, verdict, report and return; a
+ * fork arm's own answer (entry and length); each call of a `wave:` slot (state, verdict, report
+ * length), so one call finishing in an incomplete wave moves it.
+ */
 export function evidenceOf(set: GoalSet): string {
   return JSON.stringify(
     set.slots.map((s) => [
@@ -28,7 +32,13 @@ export function evidenceOf(set: GoalSet): string {
       s.verdict ?? null,
       s.reportLength ?? null,
       s.returned ?? false,
-      s.members?.length ?? 0,
+      s.answer ? [s.answer.entryId, s.answer.length] : null,
+      (s.members ?? []).map((m) => [
+        m.callId,
+        m.state ?? null,
+        m.verdict ?? null,
+        m.reportLength ?? null,
+      ]),
     ]),
   );
 }
@@ -80,4 +90,20 @@ export function useSetCards(goal: GoalData | undefined): SetCard[] {
     } catch {}
   }, [goal, seen]);
   return useMemo(() => setCards(goal, seen), [goal, seen]);
+}
+
+/** How often a Goal with fork sets is re-read: an arm's answer is in its transcript, which
+ *  moves no mu state (latestSeq), so nothing else would show it. */
+export const FORK_POLL_MS = 5000;
+
+/** A counter that ticks every FORK_POLL_MS while `goal` has a fork set (else stays put). */
+export function useForkPoll(goal: GoalData | null | undefined): number {
+  const forks = !!goal?.sets?.some((s) => s.kind === "fork");
+  const [n, setN] = useState(0);
+  useEffect(() => {
+    if (!forks) return;
+    const id = setInterval(() => setN((x) => x + 1), FORK_POLL_MS);
+    return () => clearInterval(id);
+  }, [forks]);
+  return n;
 }

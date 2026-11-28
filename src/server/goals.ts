@@ -51,9 +51,11 @@ export interface GoalInputs {
   /** mu ops with exact session provenance for this workstream. */
   provenance?: readonly Provenance[];
   /** Notes on the Goal task itself, oldest first (LAUNCH / JOIN / ACCEPT live here). */
-  notes?: readonly { seq: number; author: string; kind?: string; text: string }[];
+  notes?: readonly { seq: number; author: string; kind?: string; at?: string; text: string }[];
   /** Whether a session's transcript has entry `entryId` (entry-qualified `thread:` refs). */
   hasEntry?(sessionKey: string, entryId: string): boolean;
+  /** A session's own latest answer (after its fork point), when it has one. */
+  answerOf?(sessionKey: string): { entryId: string; length: number } | undefined;
 }
 
 const PI_SESSION = /^pi:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -319,6 +321,7 @@ export function buildGoal(i: GoalInputs): GoalData | null {
       kind: l.kind,
       source: l.source,
       noteSeq: n.seq,
+      ...(n.at !== undefined ? { launchedAt: n.at } : {}),
       receipt: "mural-convention:launch-note",
       slots,
     });
@@ -339,7 +342,15 @@ export function buildGoal(i: GoalInputs): GoalData | null {
         !!f && !!src && parent === src.key && (!src.entry || f.originEntryId === src.entry);
       if (f && lineage) {
         if (!forks.some((x) => x.childSessionKey === f.childSessionKey)) forks.push(f);
-        return { ref, observed: true, via: "parentSession", sessionKey: key, state: "forked" };
+        const answer = i.answerOf?.(key);
+        return {
+          ref,
+          observed: true,
+          via: "parentSession",
+          sessionKey: key,
+          state: "forked",
+          ...(answer ? { answer } : {}),
+        };
       }
       if (l.kind === "fork" || src || f) return requested;
       const a = i.agents.find((x) => x.sessionKey?.toLowerCase() === key);
@@ -440,9 +451,13 @@ export function buildGoal(i: GoalInputs): GoalData | null {
     const members = live.map((c) => {
       const taskKey = `${c.workstream}/${c.task}`;
       const sessionKey = i.delegateSessionKey?.(taskKey);
+      const reportLength = i.reportLengthOf?.(taskKey);
       return {
         callId: c.callId,
         taskKey,
+        state: c.state,
+        ...(c.verdict ? { verdict: c.verdict } : {}),
+        ...(reportLength !== undefined ? { reportLength } : {}),
         ...(c.agent ? { agent: c.agent } : {}),
         ...(sessionKey ? { sessionKey } : {}),
       };

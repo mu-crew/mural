@@ -323,6 +323,8 @@ export interface LandingDeps {
   agentWorktree(ws: string, agent: string, incarnation?: number): Promise<WorktreeFact | null>;
   /** The task's past owner's `agent.close` record (SDK); null when mu has none. */
   closeRecord(ws: string, id: string): Promise<CloseRecord | null>;
+  /** closeRecord for every unit of one landing read at once (one scan of mu's ops). */
+  closeRecords?(ws: string, ids: readonly string[]): Promise<Record<string, CloseRecord | null>>;
 }
 
 export interface UnitLanding extends LandingEvidence {
@@ -406,6 +408,8 @@ export async function goalLanding(
     target?: string | undefined;
     /** Split launches this server has in flight on the Goal (the Close guard's input). */
     launching?: readonly string[] | undefined;
+    /** The guard's clock (ms since epoch); default now. */
+    now?: number | undefined;
   } = {},
 ): Promise<GoalLanding> {
   const done = (n: WorkNode) => n.status === "CLOSED" && n.substate === "done";
@@ -427,6 +431,12 @@ export async function goalLanding(
   const target = "target" in sel ? sel.target : null;
   const units: UnitLanding[] = [];
   const merges: MergeVerdict[] = [];
+  // Every closed unowned unit's close record, in one read when the deps can batch it.
+  const closeIds = relevant.filter((n) => done(n) && !n.owner).map((n) => n.id);
+  const batch =
+    deps.closeRecords && closeIds.length
+      ? await deps.closeRecords(goal.workstream, closeIds)
+      : null;
   for (const n of relevant) {
     if (!done(n)) {
       // Only CLOSED/done units make landing claims. A merge that is still open, or was
@@ -445,7 +455,11 @@ export async function goalLanding(
       const l = x.current === true ? parseLanded(x) : null;
       return l && l.verified === "attested" && l.unit === n.key ? [l] : [];
     });
-    const close = n.owner ? null : await deps.closeRecord(goal.workstream, n.id);
+    const close = n.owner
+      ? null
+      : batch
+        ? (batch[n.id] ?? null)
+        : await deps.closeRecord(goal.workstream, n.id);
     const k = ownerKey(n);
     const worktree = k ? worktrees.get(k) : null;
     const tip = await resolveTip(git, { worktree, close });
@@ -473,7 +487,7 @@ export async function goalLanding(
     units,
     merges,
     detached: merges.filter((m) => m.state === "detached").map((m) => m.key),
-    guard: closeGuard(goal, merges, problems, explicit.launching),
+    guard: closeGuard(goal, merges, problems, explicit.launching, explicit.now),
   };
 }
 
@@ -484,16 +498,41 @@ export async function goalLanding(
 
 export type CloseGuard = { ok: true } | { ok: false; reasons: string[] };
 
+/**
+ * The launch window (spec Amendments 2026-11-28, w2fix2): a LAUNCH [v1] set with a slot not
+ * observed yet refuses Close while its note is younger than this. Every launcher writes LAUNCH
+ * before it registers, adds or spawns (D7), and its slots are observed within seconds (a
+ * register / task add) or within a fork spawn's 120s timeout; past the window an unobserved
+ * slot is a launch that never happened (its first write failed, or mural restarted) and no
+ * longer holds the Goal open.
+ */
+export const LAUNCH_WINDOW_MS = 10 * 60_000;
+
 export function closeGuard(
   goal: GoalData,
   merges: readonly MergeVerdict[] = [],
   landingProblems: readonly string[] = [],
   launching: readonly string[] = [],
+  now: number = Date.now(),
 ): CloseGuard {
   const reasons: string[] = [];
   // A split this server is still launching on the Goal: its LAUNCH slots may have no
   // registration yet, so neither the slots below nor mu's --if-ready can see its calls.
   for (const l of launching) reasons.push(`split ${l} is still launching`);
+  // A LAUNCH set with unobserved slots inside the launch window: a launch (here, in another
+  // mural, or before a restart) may still be registering them. An unreadable note time is
+  // unknown, and refuses.
+  for (const set of goal.sets ?? []) {
+    const unseen = set.slots.filter((s) => !s.observed).length;
+    if (!unseen) continue;
+    const at = Date.parse(set.launchedAt ?? "");
+    if (!Number.isFinite(at))
+      reasons.push(`set ${set.id}: ${unseen} slot(s) not observed, LAUNCH time unknown`);
+    else if (now - at < LAUNCH_WINDOW_MS)
+      reasons.push(
+        `set ${set.id}: ${unseen} slot(s) launched ${Math.max(0, Math.round((now - at) / 1000))}s ago, not observed yet (launch window ${LAUNCH_WINDOW_MS / 60_000} min)`,
+      );
+  }
   // A rejected required blocker is mu's to judge (work refuses, a finding is decided): its
   // "landing unknown" is not mural's reason on top.
   const rejected = new Set<string>();

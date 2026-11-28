@@ -85,6 +85,8 @@ export function splitErrorsFor(
       if (s.callId) mine.add(s.callId);
       if (s.taskKey) mine.add(s.taskKey);
       if (s.ref.startsWith("task:")) mine.add(s.ref.slice(5));
+      // A call the runner failed before mu observed it still names its slot.
+      if (s.ref.startsWith("delegate:")) mine.add(s.ref.slice("delegate:".length));
     }
   const pick = (kind: "wave" | "subtasks", errors: Record<string, string>) =>
     Object.entries(errors)

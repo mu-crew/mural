@@ -239,7 +239,9 @@ export function createApp(opts: AppOptions): Hono {
     const target = c.req.query("target");
     if ((repo && !absPath(repo)) || (target && !isRef(target)))
       return c.json({ error: "repo must be an absolute path and target a plain ref" }, 400);
-    return c.json(await goalLanding(git, projector, g.data, { repo, target }));
+    // The same guard inputs as Close: a split this server is still launching counts.
+    const launching = opts.split?.inFlight(`${c.req.param("ws")}/${c.req.param("id")}`);
+    return c.json(await goalLanding(git, projector, g.data, { repo, target, launching }));
   });
   app.post("/api/actions/attest-landed", async (c) => {
     const b = await body(c);

@@ -8,6 +8,7 @@ import { homedir } from "node:os";
 import { extname, isAbsolute, join, sep } from "node:path";
 import { type PaneView, renderState, type TmuxServer } from "@mu-crew/murmur";
 import { canonicalNote, parseJoin } from "../shared/conventions.js";
+import { latestAnswerNode } from "../shared/relay.js";
 import type {
   ActionResult,
   ActionTarget,
@@ -136,6 +137,8 @@ export interface Projector {
   agentWorktree(ws: string, agent: string, incarnation?: number): Promise<WorktreeFact | null>;
   /** The `agent.close` landing record of a task's last owner (mu 6); null when none. */
   closeRecord(ws: string, id: string): Promise<CloseRecord | null>;
+  /** closeRecord for several tasks of one workstream, in one mu read. */
+  closeRecords(ws: string, ids: readonly string[]): Promise<Record<string, CloseRecord | null>>;
   /** Verified local cwd of a session; null when unknown or remote. */
   sessionCwd(key: string): Promise<string | null>;
   blob(key: string, nodeId: string, n: number): Promise<Outcome<{ mime: string; data: Buffer }>>;
@@ -1188,6 +1191,15 @@ export function createProjector(o: ProjectorOptions): Projector {
             return false;
           }
         },
+        answerOf: (key) => {
+          const src = lookup(c, key);
+          try {
+            const a = src ? latestAnswerNode(o.session.readSession(src)) : null;
+            return a ? { entryId: a.id, length: a.text.length } : undefined;
+          } catch {
+            return undefined;
+          }
+        },
         delegateSessionKey: delegateSessionKeyOf,
       });
       // No note list: which LAUNCH sets exist (and what they name) is unknown, never "none".
@@ -1246,6 +1258,13 @@ export function createProjector(o: ProjectorOptions): Projector {
 
     async closeRecord(ws, id) {
       return (await o.mu.readCloseRecord?.(ws, id))?.data ?? null;
+    },
+
+    async closeRecords(ws, ids) {
+      if (o.mu.readCloseRecords) return (await o.mu.readCloseRecords(ws, ids)).data ?? {};
+      const out: Record<string, CloseRecord | null> = {};
+      for (const id of ids) out[id] = (await o.mu.readCloseRecord?.(ws, id))?.data ?? null;
+      return out;
     },
 
     async agentCwd(ws, agent) {

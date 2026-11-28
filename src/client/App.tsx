@@ -37,7 +37,7 @@ import {
   scopeOutbox,
   useOutbox,
 } from "./lib/outbox";
-import { type SetCard, useSetCards } from "./lib/set-cards";
+import { type SetCard, useForkPoll, useSetCards } from "./lib/set-cards";
 import { escapeLayerOpen, useEscapeCapture } from "./lib/useEscapeCapture";
 import { muSeqKey, useJson } from "./lib/useJson";
 import {
@@ -333,16 +333,20 @@ export function App() {
   // in scratch and elsewhere) or the Goal page wrote to it.
   const [goalRev, setGoalRev] = useState(0);
   const muKey = muSeqKey(snapshot?.workstreams);
+  const [forkTick, setForkTick] = useState(0);
   const goalRes = useJson<GoalData>(
     goal
       ? `/api/goals/${encodeURIComponent(goal.workstream)}/${encodeURIComponent(goal.id)}`
       : null,
-    `${muKey}:${goalRev}`,
+    `${muKey}:${goalRev}:${forkTick}`,
   );
   const goalData =
     goal && goalRes.state === "ok" && goalRes.data.goalKey === `${goal.workstream}/${goal.id}`
       ? goalRes.data
       : undefined;
+  // A fork arm's answer moves no mu state: re-read the pinned Goal while it has fork sets.
+  const forkPoll = useForkPoll(goalData);
+  useEffect(() => setForkTick(forkPoll), [forkPoll]);
   const setCards = useSetCards(goalData);
   const allCandidates = goalPicks.state === "ok" ? goalPicks.data : [];
   const candidates = useMemo(

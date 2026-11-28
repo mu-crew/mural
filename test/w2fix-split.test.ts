@@ -5,11 +5,12 @@
 import {
   addTask,
   closeTask,
+  deleteAgent,
   ensureWorkstream,
   getTask,
   listTasks,
   openDb,
-  setTaskStatus,
+  releaseTask,
 } from "@mu-crew/mu";
 import { afterAll, afterEach, describe, expect, it } from "vitest";
 import {
@@ -25,6 +26,7 @@ import { closeGuard, type Git } from "../src/server/landing.js";
 import { createProjector } from "../src/server/projector.js";
 import { createSplitLauncher, type SplitLauncher } from "../src/server/split.js";
 import { fakes } from "./fakes.js";
+import { taskSpawnPane } from "./mu-pane.js";
 import { cleanupTmp, mkTmp } from "./tmp.js";
 
 const CALLER = "mural:w2fix";
@@ -84,6 +86,7 @@ function world(o: { repo?: string; cap?: number } = {}) {
     gates.set(verb, { resolve, open, release });
     return { reached, release };
   };
+  const paneSpawn = taskSpawnPane(db);
   const exec: Exec = async (file, a, opts) => {
     expect(file).toBe("mu");
     argv.push(a);
@@ -97,15 +100,7 @@ function world(o: { repo?: string; cap?: number } = {}) {
       if ((await Promise.race([g[1].open, aborted])) === "abort")
         return { code: null, stdout: "", stderr: "", errorCode: "ABORT_ERR" };
     }
-    if (a[0] === "agent" && a[1] === "spawn") {
-      // What mu's spawn does to the task: the worker claims it.
-      setTaskStatus(db, a[7] as string, "IN_PROGRESS", { workstream: "w", substate: "active" });
-      return {
-        code: 0,
-        stdout: JSON.stringify({ ok: true, data: { agent: { name: a[2] } } }),
-        stderr: "",
-      };
-    }
+    if (a[0] === "agent" && a[1] === "spawn") return paneSpawn(a);
     if (a[0] === "delegates" && a[1] === "run")
       return new Promise<ExecOutcome>((r) =>
         opts.signal?.addEventListener("abort", () =>
@@ -187,6 +182,55 @@ describe("S1: the subtask runner dispatches mu's ready (OPEN/todo) tasks", () =>
     await again.start();
     await flush();
     expect(w.spawns()).toEqual(["b"]);
+  });
+});
+
+describe("H1 #1: a spawn mu replays without a claim is not re-pumped", () => {
+  it("a live worker releases its task: one replayed spawn, a per-Goal error, no loop; a mu change re-arms it", async () => {
+    const w = world();
+    const l = w.launcher(2);
+    expect(await l.launch(subtasks("g", "s1", ["a", "b"]))).toMatchObject({ ok: true });
+    await flush();
+    expect(w.spawns()).toEqual(["a", "b"]);
+    expect(getTask(w.db, "a", "w")).toMatchObject({ status: "IN_PROGRESS", ownerName: "a" });
+
+    // The worker (its pane still live) hands the task back: mu makes it OPEN/todo, unowned.
+    releaseTask(w.db, "a", { workstream: "w" });
+    expect(getTask(w.db, "a", "w")).toMatchObject({ status: "OPEN", substate: "todo" });
+    await l.pump();
+    await flush();
+    // mu replays manual:a (its agent is live) and claims nothing: mural spawns it once, then
+    // records that it is already running elsewhere instead of spinning.
+    expect(w.spawns()).toEqual(["a", "b", "a"]);
+    expect(getTask(w.db, "a", "w")?.ownerName ?? null).toBeNull();
+    const err = l.status("w/g").subtasks.errors["w/a"];
+    expect(err).toMatch(/already running elsewhere/);
+    expect(err).toMatch(/manual:a/);
+    for (let i = 0; i < 3; i++) await l.pump();
+    await flush();
+    expect(w.spawns()).toEqual(["a", "b", "a"]);
+
+    // mu state changes (the worker's agent is gone, someone parks then unparks the task):
+    // the error is re-armed once, and mu's own answer (exit 4: attempt ended) is recorded.
+    deleteAgent(w.db, "a", "w");
+    const park = (verb: string, extra: string[] = []) =>
+      defaultExec("mu", ["task", verb, "a", "-w", "w", ...extra, "--json"], {
+        timeout: 30_000,
+        maxBuffer: 1 << 20,
+        env: w.env,
+      });
+    expect((await park("park", ["--why", "later"])).code).toBe(0);
+    await l.pump();
+    await flush();
+    expect(w.spawns()).toEqual(["a", "b", "a"]);
+    expect((await park("unpark")).code).toBe(0);
+    await l.pump();
+    await flush();
+    expect(w.spawns()).toEqual(["a", "b", "a", "a"]);
+    expect(l.status("w/g").subtasks.errors["w/a"]).toMatch(/gone|attempt/);
+    await l.pump();
+    await flush();
+    expect(w.spawns()).toEqual(["a", "b", "a", "a"]);
   });
 });
 

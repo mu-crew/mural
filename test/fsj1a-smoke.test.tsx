@@ -9,6 +9,7 @@
 // by `s.bump(ws)` or a real mu DB write), never a remount. Seam 6 moves mu outside w only.
 
 import {
+  addBlockEdge,
   addTask,
   claimTask,
   closeTask,
@@ -424,24 +425,38 @@ describe("seam 3b: a wave finishes on the mounted App, then C", () => {
 
 /** A live (open) mu DB with workstreams w and scratch, and a read-only adapter over it. */
 function muLive() {
-  const path = `${mkTmp("mural-smoke-mu-")}/mu.db`;
+  const dir = mkTmp("mural-smoke-mu-");
+  const path = `${dir}/mu.db`;
   const db = openDb({ path });
   ensureWorkstream(db, "w");
   ensureWorkstream(db, "scratch");
+  addTask(db, { localId: "g", workstream: "w", title: "g" });
   const mu = createMuAdapter({ dbPath: path });
   closers.push(() => {
     mu.close();
     db.close();
   });
-  return { db, mu };
+  const env = {
+    PATH: process.env.PATH,
+    HOME: process.env.HOME,
+    MU_DB_PATH: path,
+    MU_STATE_DIR: dir,
+  };
+  /** Task `id` blocks the Goal w/g. */
+  const blocker = (id: string, title = id) => {
+    addTask(db, { localId: id, workstream: "w", title });
+    addBlockEdge(db, "w", "g", id);
+  };
+  return { db, mu, env, blocker };
 }
 const seqOf = async (mu: ReturnType<typeof createMuAdapter>, ws: string) =>
   (await mu.readOverview()).data?.workstreams.find((w) => w.name === ws)?.latestSeq;
 
 describe("seam 6: mu moves outside the Goal's workstream (real mu DB, mounted <App/>)", () => {
   it("a scratch-only delegate refuse, then finish (--no-record), moves the C guard", async () => {
-    const { db, mu } = muLive();
-    addTask(db, { localId: "a", workstream: "w", title: "a" });
+    const { db, mu, env, blocker } = muLive();
+    blocker("a");
+    closeTask(db, "a", { workstream: "w", evidence: "done" });
     const caller = "pi:00000000-0000-0000-0000-00000000000a";
     const call = (callId: string, wave: string) =>
       registerDelegateCall(db, {
@@ -456,7 +471,7 @@ describe("seam 6: mu moves outside the Goal's workstream (real mu DB, mounted <A
     call("c1", "w1");
     markDelegate(db, "c1", "running");
     call("c2", "w2");
-    const s = stack({ tasks: [{ id: "a", status: "CLOSED", substate: "done" }], mu });
+    const s = stack({ tasks: [], mu, muEnv: env });
     closers.push(() => s.projector.close());
     s.route();
     await mount(<App />);
@@ -486,8 +501,8 @@ describe("seam 6: mu moves outside the Goal's workstream (real mu DB, mounted <A
 
   it("a namesake `agent close` in another workstream turns a solid landed merge_x dashed", async () => {
     const g = landingRepo();
-    const { db, mu } = muLive();
-    addTask(db, { localId: "merge_x", workstream: "w", title: "merge" });
+    const { db, mu, env, blocker } = muLive();
+    blocker("merge_x", "merge");
     insertAgent(db, { name: "merger_1", workstream: "w", paneId: "%1" });
     emitEvent(db, "w", "agent.spawn", "agent spawn merger_1 (cli=pi, pane=%1)", "op"); // mu agent spawn's op
     await claimTask(db, "merge_x", { workstream: "w", agentName: "merger_1" });
@@ -507,10 +522,7 @@ describe("seam 6: mu moves outside the Goal's workstream (real mu DB, mounted <A
       JSON.stringify({ text: "x", name: "merger_1", landing }),
       "system",
     );
-    const s = stack({
-      tasks: [{ id: "merge_x", status: "CLOSED", substate: "done", owner: null }],
-      mu,
-    });
+    const s = stack({ tasks: [], mu, muEnv: env });
     closers.push(() => s.projector.close());
     s.route();
     await mount(<App />);

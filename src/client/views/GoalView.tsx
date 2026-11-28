@@ -51,6 +51,7 @@ import {
 import { modalOpen } from "../lib/keys";
 import { blurStaleButton, isInteractiveTarget, isTypingTarget, navIndex } from "../lib/nav";
 import { bandsByTask, buildBands } from "../lib/provenance";
+import { useForkPoll } from "../lib/set-cards";
 import { escapeLayerOpen } from "../lib/useEscapeCapture";
 import { useJson } from "../lib/useJson";
 import { loadViewState, saveViewState } from "../lib/view-state";
@@ -100,12 +101,13 @@ export interface GoalViewProps {
   onReviewLeft?: () => void;
 }
 
-/** A result exists (spec §2.5 available): a delegate is done, a task is closed. A fork arm's
- *  answer is not checked from the slot, so it is not counted (unknown is not available). */
+/** A result exists (spec §2.5 available): a delegate is done, a task is closed, a fork arm
+ *  has its own answer (after its fork point; inherited history is not one). */
 function resultExists(x: NonNullable<GoalData["sets"]>[number]["slots"][number]): boolean {
   if (!x.observed) return false;
   if (x.via === "delegate") return x.state === "done";
   if (x.via === "task") return x.state === "closed";
+  if (x.via === "parentSession") return !!x.answer;
   return false;
 }
 
@@ -218,12 +220,17 @@ export function orchestratorsOf(
 
 export function GoalView(props: GoalViewProps) {
   const [localRev, setLocalRev] = useState(0);
+  const [forkTick, setForkTick] = useState(0);
   const fetched = useJson<GoalData>(
     props.data
       ? null
       : `/api/goals/${encodeURIComponent(props.workstream)}/${encodeURIComponent(props.id)}`,
-    `${props.refreshKey ?? ""}:${localRev}`,
+    `${props.refreshKey ?? ""}:${localRev}:${forkTick}`,
   );
+  // A fork arm's answer moves no mu state: re-read the Goal (not its landing) while it has
+  // fork sets.
+  const forkPoll = useForkPoll(fetched.state === "ok" ? fetched.data : null);
+  useEffect(() => setForkTick(forkPoll), [forkPoll]);
   const { onChanged } = props;
   const changed = useCallback(() => {
     setLocalRev((n) => n + 1);
@@ -861,7 +868,6 @@ export function GoalBody({
               workstream={workstream}
               goal={id}
               set={reviewSet}
-              waves={data.waves}
               keysEnabled={keysEnabled && !peek}
               landing={landing}
               onClose={() => setReviewId(null)}

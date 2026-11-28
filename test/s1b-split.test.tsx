@@ -1,10 +1,11 @@
 // @vitest-environment happy-dom
 // @vitest-environment-options {"url":"http://localhost:4317/"}
-// s1b_split on the real stack: the mounted <App/>, the real projector + Hono app, and a real mu
-// DB the fake CLI writes through the real SDK (registerDelegateCall / markDelegate /
-// finishDelegate), as `mu` would. `s` on the Goal launches a wave: its set shows at once with a
-// dashed "launch requested" slot (LAUNCH is written before any register), then the slot is
-// observed from mu, runs through mural's bounded runner, and ends available.
+// s1b_split on the real stack: the mounted <App/>, the real projector + Hono app, every mu read
+// from a real mu DB the fake CLI writes through the real SDK (addNote / registerDelegateCall /
+// markDelegate / finishDelegate), as `mu` would. `s` on the Goal launches a wave: its set shows
+// at once with one dashed "launch requested" `delegate:` slot per part (LAUNCH is written
+// before any register), then each slot is observed from mu, runs through mural's bounded
+// runner, and ends available.
 
 import {
   addNote,
@@ -83,7 +84,6 @@ describe("s on the Goal: Split -> wave on the real stack", () => {
     });
     const argv: string[][] = [];
     const running = new Map<string, (o: ExecOutcome) => void>();
-    let s: ReturnType<typeof stack> | null = null;
     const flag = (a: string[], f: string) => a[a.indexOf(f) + 1] as string;
     // The fake `mu` CLI: each verb writes what mu writes, through the real SDK.
     const exec: Exec = async (_file, a, opts) => {
@@ -91,8 +91,6 @@ describe("s on the Goal: Split -> wave on the real stack", () => {
       if (a[0] === "task" && a[1] === "note") {
         const text = (opts.input ?? "").replace(/\n+$/, "");
         addNote(db, a[2] as string, text, { workstream: "w", author: flag(a, "--author") });
-        const g = s?.tasks.get("g");
-        g?.notes.push({ seq: g.notes.length + 1, kind: "note", author: "mural", at: "", text });
         return ok();
       }
       if (a[0] === "delegates" && a[1] === "register") {
@@ -121,7 +119,7 @@ describe("s on the Goal: Split -> wave on the real stack", () => {
       throw new Error(`unexpected mu ${a.join(" ")}`);
     };
     let launcher: SplitLauncher | null = null;
-    s = stack({
+    const st = stack({
       tasks: [],
       mu,
       split: (m) => {
@@ -137,7 +135,6 @@ describe("s on the Goal: Split -> wave on the real stack", () => {
         return launcher;
       },
     });
-    const st = s;
     closers.push(async () => {
       await launcher?.stop();
       st.projector.close();
@@ -154,13 +151,14 @@ describe("s on the Goal: Split -> wave on the real stack", () => {
     await typeArea("Parts", "a: angle A\nb: angle B");
     await click("[data-write-modal=split-launch] [data-submit]");
 
-    // LAUNCH is on the Goal; the registers are still held: the slot is drawn dashed.
+    // LAUNCH is on the Goal; the registers are still held: both slots are drawn dashed.
     await until(() => argv.some((a) => a[1] === "note"));
     await st.tick();
     await until(() => !!q('[data-set="w1"] [data-launch-requested]'));
     const requested = q('[data-set="w1"] [data-launch-requested]');
-    expect(requested?.textContent).toContain("1 launch requested");
+    expect(requested?.textContent).toContain("2 launch requested");
     expect(requested?.className).toContain("border-dashed");
+    expect(q('[data-set="w1"]')?.textContent).toContain("❐ ×2");
     expect((await mu.readOverview()).data?.delegates).toEqual([]);
 
     releaseRegister();
@@ -174,11 +172,13 @@ describe("s on the Goal: Split -> wave on the real stack", () => {
     await key("Escape");
     await st.tick();
     await until(() => !q('[data-set="w1"] [data-launch-requested]'));
-    expect(q('[data-set="w1"] [data-set-pending]')?.textContent).toContain("1 pending");
+    expect(q('[data-set="w1"] [data-set-pending]')?.textContent).toContain("2 pending");
     const g = await st.projector.goal("w", "g");
-    const slot = g.ok ? g.data.sets?.[0]?.slots[0] : undefined;
-    expect(slot).toMatchObject({ ref: `wave:${CALLER}/w/w1`, observed: true, via: "delegate" });
-    expect(slot?.members?.map((m) => m.callId)).toEqual(["w-w1-a", "w-w1-b"]);
+    const slots = g.ok ? g.data.sets?.[0]?.slots : undefined;
+    expect(slots?.map((x) => [x.ref, x.observed, x.via, x.callId])).toEqual([
+      ["delegate:w-w1-a", true, "delegate", "w-w1-a"],
+      ["delegate:w-w1-b", true, "delegate", "w-w1-b"],
+    ]);
 
     // Each answer is recorded by mu; the runner then starts the queued call.
     const finish = (id: string) => {
@@ -195,7 +195,7 @@ describe("s on the Goal: Split -> wave on the real stack", () => {
     finish("w-w1-b");
     await st.tick();
     await until(
-      () => q('[data-set="w1"] [data-set-tally]')?.textContent?.startsWith("1 available") === true,
+      () => q('[data-set="w1"] [data-set-tally]')?.textContent?.startsWith("2 available") === true,
     );
     expect(argv.filter((a) => a[1] === "run").map((a) => a[2])).toEqual(["w-w1-a", "w-w1-b"]);
     expect(argv.find((a) => a[1] === "register")).toContain(CALLER);

@@ -8,6 +8,7 @@
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
+  addNote,
   addTask,
   ensureWorkstream,
   finishDelegate,
@@ -60,34 +61,28 @@ afterEach(async () => {
 const CALLER = "mural:w2fix-test";
 
 function muLive() {
-  const path = `${mkTmp("mural-w2fix-")}/mu.db`;
+  const dir = mkTmp("mural-w2fix-");
+  const path = `${dir}/mu.db`;
   const db = openDb({ path });
   ensureWorkstream(db, "w");
   const mu = createMuAdapter({ dbPath: path });
+  const env = {
+    PATH: process.env.PATH,
+    HOME: process.env.HOME,
+    MU_DB_PATH: path,
+    MU_STATE_DIR: dir,
+  };
   closers.push(() => {
     mu.close();
     db.close();
   });
-  return { db, mu };
+  return { db, mu, env };
 }
 
-/** The stack, with mu task reads outside the Goal's fixtures (delegate tasks) from the real DB. */
-function realStack(mu: ReturnType<typeof createMuAdapter>, goalNotes: string[]) {
-  const s = stack({
-    tasks: [],
-    goalNotes: goalNotes.map((text, i) => ({
-      seq: i + 1,
-      kind: "note",
-      author: "mural",
-      at: "",
-      text,
-    })),
-    mu,
-  });
-  const fixture = s.f.mu.readTaskDetail;
-  s.f.mu.readTaskDetail = (ws, id) =>
-    ws === "w" && s.tasks.has(id) ? fixture(ws, id) : mu.readTaskDetail(ws, id);
-  if (mu.readReportLengths) s.f.mu.readReportLengths = (k) => mu.readReportLengths?.(k) as never;
+/** The stack over the real DB only: the Goal's notes are mural's, written as `mu task note`. */
+function realStack(m: ReturnType<typeof muLive>, goalNotes: string[]) {
+  for (const text of goalNotes) addNote(m.db, "g", text, { workstream: "w", author: "mural" });
+  const s = stack({ tasks: [], mu: m.mu, muEnv: m.env });
   closers.push(() => s.projector.close());
   s.route();
   return s;
@@ -114,49 +109,46 @@ function finishedWave(db: ReturnType<typeof openDb>) {
   }
   return answers;
 }
+/** What `s` writes: one exact delegate: slot per minted call id. */
 const waveLaunch = () =>
   formatLaunch({
     set: "w1",
     kind: "wave",
     source: "task:w/g",
     checkout: { kind: "none" },
-    slots: [`wave:${CALLER}/w/w1`],
+    slots: ["delegate:w-w1-a", "delegate:w-w1-b"],
   });
 
-describe("C2: Join Review renders a wave: slot's members", () => {
-  it("member rows with verdict / no verdict and report length; the preview shows each member's report; evidence per member", async () => {
-    const { db, mu } = muLive();
-    addTask(db, { localId: "g", workstream: "w", title: "g" });
-    const answers = finishedWave(db);
-    const s = realStack(mu, [waveLaunch()]);
+describe("C2 (after w2fix2): a wave: slot from another launcher is one candidate", () => {
+  it("one row with the wave's aggregate state; the preview lists its calls and hashes nothing", async () => {
+    const m = muLive();
+    addTask(m.db, { localId: "g", workstream: "w", title: "g" });
+    finishedWave(m.db);
+    const ref = `wave:${CALLER}/w/w1`;
+    const s = realStack(m, [
+      formatLaunch({
+        set: "w1",
+        kind: "wave",
+        source: "task:w/g",
+        checkout: { kind: "none" },
+        slots: [ref],
+      }),
+    ]);
     await mount(<App />);
     await s.tick();
     await until(() => !!q('[data-set="w1"]'));
     await key("v");
     await until(() => !!q('[data-join-review="w1"]'));
-
-    const ref = `wave:${CALLER}/w/w1`;
-    const member = (id: string) =>
-      q(`[data-join-row="${ref}"] ~ [data-join-member="${id}"]`) ?? q(`[data-join-member="${id}"]`);
-    await until(() => !!member("w-w1-a"));
-    expect(member("w-w1-a")?.querySelector("[data-state]")?.textContent).toBe("confirmed");
-    expect(member("w-w1-b")?.querySelector("[data-verdict-label]")?.textContent).toBe("no verdict");
-    expect(member("w-w1-a")?.querySelector("[data-report-length]")?.textContent).toBe(
-      `${answers["w-w1-a"]?.length} chars`,
-    );
-
-    // Enter pins the wave: each member's own report, never "no source to show".
+    expect(document.querySelectorAll("[data-join-row]")).toHaveLength(1);
+    expect(q(`[data-join-row="${ref}"] [data-state]`)?.textContent).toBe("available");
+    expect(q("[data-join-member]")).toBeNull();
     await key("Enter");
-    await until(
-      () => document.querySelectorAll("[data-member-preview] [data-preview-body]").length === 2,
-    );
+    await until(() => !!q("[data-preview-members]"));
+    expect(q("[data-preview-members]")?.textContent).toContain("w-w1-a");
+    expect(q("[data-preview-members]")?.textContent).toContain("w-w1-b");
     expect(q("[data-preview-missing]")).toBeNull();
-    const bodies = [...document.querySelectorAll("[data-member-preview] [data-preview-body]")].map(
-      (e) => e.textContent,
-    );
-    expect(bodies).toEqual([answers["w-w1-a"], answers["w-w1-b"]]);
 
-    // Record: one evidence line per member shown (under the set's candidate ref).
+    // Record: the JOIN names the wave ref once, with no evidence line (nothing was shown frozen).
     const posted: string[] = [];
     const routed = globalThis.fetch;
     vi.stubGlobal("fetch", async (input: string, init?: RequestInit) => {
@@ -167,18 +159,13 @@ describe("C2: Join Review renders a wave: slot's members", () => {
     await until(() => posted.length === 1);
     const text = JSON.parse(posted[0] as string).text as string;
     const j = parseJoin({ author: "mural", text }, (r) => r === ref);
-    expect(j?.evidence.map((e) => e.ref)).toEqual([ref, ref]);
-    const sha = async (t: string) =>
-      [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(t)))]
-        .map((b) => b.toString(16).padStart(2, "0"))
-        .join("");
-    expect(j?.evidence.map((e) => e.sha256)).toEqual([
-      await sha(answers["w-w1-a"] as string),
-      await sha(answers["w-w1-b"] as string),
-    ]);
+    expect(j?.entries.map((e) => [e.verdict, e.ref])).toEqual([["keep", ref]]);
+    expect(j?.evidence).toEqual([]);
     await until(() => !!q("[data-join-result]"));
     expect(q("[data-join-result]")?.getAttribute("role")).toBe("status");
-    await settle();
+    // Written by the real `mu` CLI: the decision reads back from mu.
+    await s.tick();
+    await until(() => !!q('[data-set="w1"] [data-set-decision]'));
   }, 60_000);
 });
 
@@ -219,11 +206,11 @@ const cancelableKey = async (k: string) => {
 };
 
 async function waveGoal() {
-  const { db, mu } = muLive();
-  addTask(db, { localId: "g", workstream: "w", title: "g" });
-  finishedWave(db);
-  const s = realStack(mu, [waveLaunch()]);
-  return { db, mu, s };
+  const m = muLive();
+  addTask(m.db, { localId: "g", workstream: "w", title: "g" });
+  finishedWave(m.db);
+  const s = realStack(m, [waveLaunch()]);
+  return { ...m, s };
 }
 
 describe("C5: closing Join Review clears the App's goal.review", () => {
@@ -507,7 +494,7 @@ describe("C9: Fork is disabled after a submit; a partial failure retries the fai
 
 describe("C8: GoalView shows the split runner's errors for this Goal", () => {
   it("a wave whose runs exit 71 (nested sandbox) shows the error on the Goal after the modal closes", async () => {
-    const { db, mu } = muLive();
+    const { db, mu, env } = muLive();
     addTask(db, { localId: "g", workstream: "w", title: "g" });
     const REPO = "/tmp/w2fix-repo";
     const git: Git = async (_r, args) =>
@@ -518,7 +505,6 @@ describe("C8: GoalView shows the split runner's errors for this Goal", () => {
       stderr: "",
     });
     const flag = (a: string[], f: string) => a[a.indexOf(f) + 1] as string;
-    let s: ReturnType<typeof stack> | null = null;
     let releaseRun = () => {};
     const runGate = new Promise<void>((r) => {
       releaseRun = r;
@@ -526,8 +512,7 @@ describe("C8: GoalView shows the split runner's errors for this Goal", () => {
     const exec: Exec = async (_file, a, opts) => {
       if (a[0] === "task" && a[1] === "note") {
         const text = (opts.input ?? "").replace(/\n+$/, "");
-        const g = s?.tasks.get("g");
-        g?.notes.push({ seq: g.notes.length + 1, kind: "note", author: "mural", at: "", text });
+        addNote(db, a[2] as string, text, { workstream: "w", author: flag(a, "--author") });
         return ok();
       }
       if (a[0] === "delegates" && a[1] === "register") {
@@ -552,9 +537,10 @@ describe("C8: GoalView shows the split runner's errors for this Goal", () => {
       throw new Error(`unexpected mu ${a.join(" ")}`);
     };
     let launcher: SplitLauncher | null = null;
-    s = stack({
+    const st = stack({
       tasks: [],
       mu,
+      muEnv: env,
       split: (m) => {
         launcher = createSplitLauncher({
           mu: m,
@@ -568,7 +554,6 @@ describe("C8: GoalView shows the split runner's errors for this Goal", () => {
         return launcher;
       },
     });
-    const st = s;
     closers.push(async () => {
       await launcher?.stop();
       st.projector.close();

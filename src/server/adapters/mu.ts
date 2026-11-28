@@ -149,6 +149,11 @@ export interface MuAdapter {
   ): Promise<MuResult<{ path: string; root: string; base: string } | null>>;
   /** The `agent.close` record (mu 6 landing) of the task's last owner; null data when none. */
   readCloseRecord?(ws: string, id: string): Promise<MuResult<CloseRecord | null>>;
+  /** readCloseRecord for several tasks of one workstream in one read (id -> record). */
+  readCloseRecords?(
+    ws: string,
+    ids: readonly string[],
+  ): Promise<MuResult<Record<string, CloseRecord | null>>>;
   /** mu's worktree registry row at `path`: exact (SDK `getWorktreeAt`), else the row whose
    *  realpath is `path`'s realpath (a symlinked MU_STATE_DIR or cwd); null data when none. */
   readWorktreeAt?(path: string): Promise<MuResult<WorktreeFact | null>>;
@@ -276,6 +281,95 @@ function tally(calls: readonly DelegateRow[]): NonNullable<WorkNode["checksTally
     else if (c.state !== "done") t.pending++;
   }
   return t;
+}
+
+/**
+ * The `agent.close` records (mu 6 landing) of tasks' last owners, one read of the workstream's
+ * ops, mu's agent rows and its `agent.spawn` ops for the whole batch (a landing request asks for
+ * every closed unit of a Goal at once).
+ */
+function closeRecords(
+  d: Db,
+  ws: string,
+  ids: readonly string[],
+): Record<string, CloseRecord | null> {
+  const wsOps = listLogs(d, { workstream: ws });
+  const agents = listAgents(d);
+  let homes: Map<string, Set<string | null>> | null = null;
+  /** agent name -> the workstreams mu recorded it spawned in (read once, when first needed). */
+  const spawnHomes = () => {
+    if (homes) return homes;
+    homes = new Map();
+    for (const r of listLogs(d, { intent: "agent.spawn" })) {
+      const name = r.payload.startsWith("{")
+        ? jsonField(r.payload, "name")
+        : /^agent spawn (\S+)(?: |$)/.exec(r.payload)?.[1];
+      if (typeof name !== "string") continue;
+      const set = homes.get(name) ?? new Set<string | null>();
+      set.add(r.workstreamName);
+      homes.set(name, set);
+    }
+    return homes;
+  };
+  const one = (id: string): CloseRecord | null => {
+    // Exact or nothing (spec §6). The claimant is the last worker claim before the task's
+    // close: its actor (name) and owner_id (incarnation). Its record is the one agent.close
+    // of that name after the claim and before the task's next claim/release. The close op
+    // names no workstream or incarnation, so a still-registered incarnation (not closed),
+    // two closes of the name in any workstream, or a prose (pre-mu-6) close is no record.
+    const key = `${ws}/${id}`;
+    const ops = wsOps.filter((r) => r.key === key);
+    const closed = ops.filter((r) => jsonField(r.payload, "status") === "CLOSED").at(-1);
+    if (!closed) return null;
+    const claim = ops
+      .filter(
+        (r) =>
+          r.seq < closed.seq &&
+          r.intent === "task.claim" &&
+          jsonField(r.payload, "owner_id") != null,
+      )
+      .at(-1);
+    if (!claim) return null;
+    // The claimant must hold the task until this close: any owner change or clear
+    // (release, reap, teardown, another claim), any status other than IN_PROGRESS (a
+    // reopen, park, earlier close) or an unreadable op on the task in between ends it.
+    const held = ops.every((r) => {
+      if (r.seq <= claim.seq || r.seq >= closed.seq) return true;
+      if (OWNER_ENDS.has(r.intent ?? "")) return false;
+      const p = jsonObject(r.payload);
+      if (!p || "owner_id" in p) return false;
+      return !("status" in p) || p.status === "IN_PROGRESS";
+    });
+    if (!held) return null;
+    const incarnation = jsonField(claim.payload, "owner_id");
+    if (agents.some((a) => a.incarnation === incarnation)) return null;
+    const end = ops.find(
+      (r) => r.seq > claim.seq && (r.intent === "task.claim" || r.intent === "task.release"),
+    );
+    const name = claim.source;
+    // The close op names no workstream or incarnation (upstream #17): it is this claimant's
+    // only when mu's ops show the name spawned in exactly one workstream, and the close is
+    // in that one. Namesakes in two workstreams, or no recorded spawn, are no record.
+    const spawnedIn = spawnHomes().get(name) ?? new Set<string | null>();
+    const [home] = spawnedIn;
+    if (spawnedIn.size !== 1 || !home) return null;
+    const prose = `agent close ${name}`;
+    const closes = listLogs(d, {
+      intent: "agent.close",
+      since: claim.seq,
+      ...(end ? { upTo: end.seq } : {}),
+    }).filter(
+      (r) =>
+        r.workstreamName === home &&
+        (r.payload.startsWith("{")
+          ? jsonField(r.payload, "name") === name
+          : r.payload === prose || r.payload.startsWith(`${prose} `)),
+    );
+    const [only] = closes;
+    if (closes.length !== 1 || !only?.payload.startsWith("{")) return null;
+    return { agent: name, landing: readCloseLanding(only) };
+  };
+  return Object.fromEntries(ids.map((id) => [id, one(id)]));
 }
 
 export function createMuAdapter(options: MuAdapterOptions = {}): MuAdapter {
@@ -584,74 +678,9 @@ export function createMuAdapter(options: MuAdapterOptions = {}): MuAdapter {
         return w ? { path: w.path, root: w.root, base: w.base } : null;
       }),
 
-    readCloseRecord: (ws, id) =>
-      run((d): CloseRecord | null => {
-        // Exact or nothing (spec §6). The claimant is the last worker claim before the task's
-        // close: its actor (name) and owner_id (incarnation). Its record is the one agent.close
-        // of that name after the claim and before the task's next claim/release. The close op
-        // names no workstream or incarnation, so a still-registered incarnation (not closed),
-        // two closes of the name in any workstream, or a prose (pre-mu-6) close is no record.
-        const key = `${ws}/${id}`;
-        const ops = listLogs(d, { workstream: ws }).filter((r) => r.key === key);
-        const closed = ops.filter((r) => jsonField(r.payload, "status") === "CLOSED").at(-1);
-        if (!closed) return null;
-        const claim = ops
-          .filter(
-            (r) =>
-              r.seq < closed.seq &&
-              r.intent === "task.claim" &&
-              jsonField(r.payload, "owner_id") != null,
-          )
-          .at(-1);
-        if (!claim) return null;
-        // The claimant must hold the task until this close: any owner change or clear
-        // (release, reap, teardown, another claim), any status other than IN_PROGRESS (a
-        // reopen, park, earlier close) or an unreadable op on the task in between ends it.
-        const held = ops.every((r) => {
-          if (r.seq <= claim.seq || r.seq >= closed.seq) return true;
-          if (OWNER_ENDS.has(r.intent ?? "")) return false;
-          const p = jsonObject(r.payload);
-          if (!p || "owner_id" in p) return false;
-          return !("status" in p) || p.status === "IN_PROGRESS";
-        });
-        if (!held) return null;
-        const incarnation = jsonField(claim.payload, "owner_id");
-        if (listAgents(d).some((a) => a.incarnation === incarnation)) return null;
-        const end = ops.find(
-          (r) => r.seq > claim.seq && (r.intent === "task.claim" || r.intent === "task.release"),
-        );
-        const name = claim.source;
-        // The close op names no workstream or incarnation (upstream #17): it is this claimant's
-        // only when mu's ops show the name spawned in exactly one workstream, and the close is
-        // in that one. Namesakes in two workstreams, or no recorded spawn, are no record.
-        const spawnedIn = new Set(
-          listLogs(d, { intent: "agent.spawn" })
-            .filter((r) =>
-              r.payload.startsWith("{")
-                ? jsonField(r.payload, "name") === name
-                : r.payload === `agent spawn ${name}` ||
-                  r.payload.startsWith(`agent spawn ${name} `),
-            )
-            .map((r) => r.workstreamName),
-        );
-        const [home] = spawnedIn;
-        if (spawnedIn.size !== 1 || !home) return null;
-        const prose = `agent close ${name}`;
-        const closes = listLogs(d, {
-          intent: "agent.close",
-          since: claim.seq,
-          ...(end ? { upTo: end.seq } : {}),
-        }).filter(
-          (r) =>
-            r.workstreamName === home &&
-            (r.payload.startsWith("{")
-              ? jsonField(r.payload, "name") === name
-              : r.payload === prose || r.payload.startsWith(`${prose} `)),
-        );
-        const [only] = closes;
-        if (closes.length !== 1 || !only?.payload.startsWith("{")) return null;
-        return { agent: name, landing: readCloseLanding(only) };
-      }),
+    readCloseRecord: (ws, id) => run((d) => closeRecords(d, ws, [id])[id] ?? null),
+
+    readCloseRecords: (ws, ids) => run((d) => closeRecords(d, ws, ids)),
 
     readWorktreeAt: (path) =>
       run((d) => {

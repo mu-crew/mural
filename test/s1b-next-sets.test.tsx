@@ -5,7 +5,10 @@
 // the pinned Goal, `J` opens its Join Review, the card leaves on JOIN and resurfaces when new
 // evidence arrives. Results without a VERDICT line read "no verdict".
 import {
+  addBlockEdge,
+  addNote,
   addTask,
+  closeTask,
   ensureWorkstream,
   finishDelegate,
   markDelegate,
@@ -43,7 +46,8 @@ afterEach(async () => {
 });
 
 function muLive() {
-  const path = `${mkTmp("mural-s1b-next-")}/mu.db`;
+  const dir = mkTmp("mural-s1b-next-");
+  const path = `${dir}/mu.db`;
   const db = openDb({ path });
   ensureWorkstream(db, "w");
   ensureWorkstream(db, "scratch");
@@ -52,7 +56,13 @@ function muLive() {
     mu.close();
     db.close();
   });
-  return { db, mu };
+  const env = {
+    PATH: process.env.PATH,
+    HOME: process.env.HOME,
+    MU_DB_PATH: path,
+    MU_STATE_DIR: dir,
+  };
+  return { db, mu, env };
 }
 
 const card = (id: string) => q(`[data-set-card="${id}"]`);
@@ -64,8 +74,11 @@ const toNext = async () => {
 
 describe("Next set cards on a real mu DB", () => {
   it("appear for an undecided set, J opens its review, leave on JOIN, resurface on new evidence", async () => {
-    const { db, mu } = muLive();
+    const { db, mu, env } = muLive();
+    addTask(db, { localId: "g", workstream: "w", title: "g" });
     addTask(db, { localId: "a", workstream: "w", title: "a" });
+    addBlockEdge(db, "w", "g", "a");
+    closeTask(db, "a", { workstream: "w", evidence: "done" });
     const caller = "pi:00000000-0000-4000-8000-00000000000a";
     for (const callId of ["c1", "c2"])
       registerDelegateCall(db, {
@@ -80,25 +93,19 @@ describe("Next set cards on a real mu DB", () => {
     markDelegate(db, "c1", "running");
     finishDelegate(db, "c1", { outcome: "done", text: "looks fine", author: "d1", record: false });
     markDelegate(db, "c2", "running");
-    const s = stack({
-      tasks: [{ id: "a", status: "CLOSED", substate: "done" }],
-      goalNotes: [
-        {
-          seq: 1,
-          kind: "note",
-          author: "mural",
-          at: "",
-          text: formatLaunch({
-            set: "s1",
-            kind: "wave",
-            source: "task:w/g",
-            checkout: { kind: "none" },
-            slots: ["delegate:c1", "delegate:c2"],
-          }),
-        },
-      ],
-      mu,
-    });
+    addNote(
+      db,
+      "g",
+      formatLaunch({
+        set: "s1",
+        kind: "wave",
+        source: "task:w/g",
+        checkout: { kind: "none" },
+        slots: ["delegate:c1", "delegate:c2"],
+      }),
+      { workstream: "w", author: "mural" },
+    );
+    const s = stack({ tasks: [], mu, muEnv: env });
     closers.push(() => s.projector.close());
     s.route();
     await mount(<App />);

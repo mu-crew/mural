@@ -6,14 +6,15 @@ import { join } from "node:path";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { vi } from "vitest";
+import { type CloseSpec, createCliActions } from "../src/server/actions.js";
 import type { MuAdapter, MuResult } from "../src/server/adapters/mu.js";
 import type { SessionTreeReader } from "../src/server/adapters/session/index.js";
 import { type AppOptions, createApp } from "../src/server/http.js";
-import type { CloseRecord, WorktreeFact } from "../src/server/landing.js";
+import type { CloseRecord, Landed, WorktreeFact } from "../src/server/landing.js";
 import { createProjector, type Projector } from "../src/server/projector.js";
 import type { SplitLauncher } from "../src/server/split.js";
 import { formatLanded } from "../src/shared/conventions.js";
-import type { TaskDetail, WorkEdge, WorkNode } from "../src/shared/types.js";
+import type { ActionResult, TaskDetail, WorkEdge, WorkNode } from "../src/shared/types.js";
 import { fakes, muOverview, OK } from "./fakes.js";
 import { mkTmp } from "./tmp.js";
 
@@ -196,10 +197,14 @@ export function stack(o: {
   /** mu delegate_calls rows (the overview's `delegates`): mutate them, then `s.bump(ws)`. */
   delegates?: unknown[];
   /**
-   * A real mu DB: the overview's workstreams (their real latestSeq) and delegates, and the close
-   * record (unless `closeRecord`), come from it. Tasks of `w` stay in `s.tasks`.
+   * A real mu DB: every mu read (overview, graph, task detail, report lengths, worktrees,
+   * close records) is the real adapter's, with no in-memory fallback, and the Goal w/g and
+   * its tasks must be in that DB (`tasks`, `goalNotes`, `worktrees`, `closeRecord` refuse).
+   * mural's writes (task note, LANDED, close) run the real `mu` CLI with `muEnv`.
    */
   mu?: MuAdapter;
+  /** With `mu`: the env the real `mu` CLI writes that DB with (MU_DB_PATH, MU_STATE_DIR). */
+  muEnv?: NodeJS.ProcessEnv;
   /** The `s` gesture's launcher, built over the stack's mu reads. */
   split?: (mu: MuAdapter) => SplitLauncher;
   /** Real session files: pi uuid -> path (the projector's closed-session lookup). */
@@ -210,23 +215,15 @@ export function stack(o: {
   app?: Omit<AppOptions, "projector">;
 }) {
   const f = fakes({ ov: muOverview({ delegates: (o.delegates ?? []) as never }) });
+  if (o.mu) return realStack(o, o.mu, f);
   const tasks = new Map<string, StackTask & { notes: Note[] }>();
   tasks.set("g", { id: "g", status: "IN_PROGRESS", substate: "", notes: o.goalNotes ?? [] });
   for (const t of o.tasks) tasks.set(t.id, { ...t, notes: t.notes ?? [] });
   let seq = 10;
   // The fake mu's other workstreams (without `o.mu`): their latestSeq, moved by `s.bump(ws)`.
   const seqs = new Map<string, number>();
-  const real = o.mu;
   f.mu.readOverview = async () => {
     const ov = f.state.ov ?? muOverview();
-    if (real) {
-      const r = await real.readOverview();
-      if (!r.data) return { health: r.health, data: null };
-      return {
-        health: OK,
-        data: { ...ov, workstreams: r.data.workstreams, delegates: r.data.delegates },
-      };
-    }
     const workstreams = [
       { name: "w", latestSeq: seq, openTasks: 0, closedTasks: 0 },
       ...[...seqs].map(([name, latestSeq]) => ({ name, latestSeq, openTasks: 0, closedTasks: 0 })),
@@ -292,9 +289,7 @@ export function stack(o: {
     };
   };
   f.mu.readWorktree = async (_ws, agent) => ({ health: OK, data: o.worktrees?.[agent] ?? null });
-  f.mu.readCloseRecord =
-    o.closeRecord ??
-    (async (ws, id) => (await real?.readCloseRecord?.(ws, id)) ?? { health: OK, data: null });
+  f.mu.readCloseRecord = o.closeRecord ?? (async () => ({ health: OK, data: null }));
   const append = (id: string, text: string, kind: string) => {
     const t = tasks.get(id);
     if (!t) throw new Error(`no task ${id}`);
@@ -315,8 +310,21 @@ export function stack(o: {
     f.calls.push(`close:${JSON.stringify(p)}`);
     return { ok: true, code: "ok" };
   };
+  const wired = wire(o, f.mu, f);
+  /** The fake mu moved in `ws` (as a write there would): its latestSeq advances. */
+  const bump = (ws: string) => {
+    if (ws === "w") seq++;
+    else seqs.set(ws, (seqs.get(ws) ?? 0) + 1);
+  };
+  return { f, tasks, ...wired, bump };
+}
+
+type StackOptions = Parameters<typeof stack>[0];
+
+/** The real projector + Hono app over `mu`, with the browser's fetch routed into it. */
+function wire(o: StackOptions, mu: MuAdapter, f: ReturnType<typeof fakes>) {
   const projector: Projector = createProjector({
-    mu: f.mu,
+    mu,
     murmur: f.murmur,
     session: o.session ?? f.session,
     actions: f.actions,
@@ -326,7 +334,7 @@ export function stack(o: {
   const app = createApp({
     ...o.app,
     projector,
-    ...(o.split ? { split: o.split(f.mu) } : {}),
+    ...(o.split ? { split: o.split(mu) } : {}),
   });
   /** The browser's fetch, answered by the real Hono app (same-origin, loopback Host). */
   const request = async (input: string, init?: RequestInit) => {
@@ -348,12 +356,48 @@ export function stack(o: {
         body: JSON.stringify(body),
       })
     ).json() as Promise<{ ok: boolean; code: string; message?: string }>;
-  /** The fake mu moved in `ws` (as a write there would): its latestSeq advances. */
-  const bump = (ws: string) => {
-    if (ws === "w") seq++;
-    else seqs.set(ws, (seqs.get(ws) ?? 0) + 1);
-  };
   /** Push the projector's real snapshot (every workstream's real latestSeq) to the mounted App. */
   const tick = async () => emitSnapshot(await projector.tick());
-  return { f, tasks, projector, app, route, post, tick, bump };
+  return { projector, app, route, post, tick };
+}
+
+/**
+ * The stack over a real mu DB: reads from `real` only; mural's mu writes through the real CLI
+ * on that DB (each one also logged to `f.calls` in the fake's format).
+ */
+function realStack(o: StackOptions, real: MuAdapter, f: ReturnType<typeof fakes>) {
+  if (o.tasks.length || o.goalNotes || o.worktrees || o.closeRecord || o.delegates)
+    throw new Error("stack: with a real mu, tasks / notes / worktrees / calls live in its DB");
+  const env = o.muEnv;
+  const cli = createCliActions(env ? { env } : {});
+  const write =
+    <A extends unknown[]>(name: string, fn: (...a: A) => Promise<ActionResult>) =>
+    (...a: A) => {
+      if (!env) throw new Error(`stack: ${name} on a real mu needs muEnv (MU_DB_PATH)`);
+      return fn(...a);
+    };
+  f.actions.taskNote = write(
+    "taskNote",
+    async (ws: string, id: string, text: string, opt?: { review?: boolean }) => {
+      f.calls.push(`taskNote:${ws}/${id}:${opt?.review ? "review:" : ""}${text}`);
+      return cli.taskNote(ws, id, text, opt);
+    },
+  );
+  f.actions.landed = write("landed", async (ws: string, id: string, l: Landed) => {
+    f.calls.push(`landed:${ws}/${id}`);
+    return cli.landed(ws, id, l);
+  });
+  f.actions.close = write("close", async (p: CloseSpec) => {
+    f.calls.push(`close:${JSON.stringify(p)}`);
+    return cli.close(p);
+  });
+  const wired = wire(o, real, f);
+  return {
+    f,
+    /** Unused with a real mu: its tasks are in the DB. */
+    tasks: new Map<string, StackTask & { notes: Note[] }>(),
+    ...wired,
+    /** A real mu moves its own latestSeq. */
+    bump: (_ws: string) => {},
+  };
 }

@@ -100,7 +100,7 @@ function world() {
               id,
               title: id,
               status: t.status,
-              substate: "",
+              substate: node(t).substate,
               owner: t.owner,
               notes: t.notes,
               verdicts: [],
@@ -233,7 +233,7 @@ const wave = (parts: string[], extra: Record<string, unknown> = {}) => ({
 });
 
 describe("split -> wave", () => {
-  it("writes LAUNCH kind=wave with the mural wave slot BEFORE registering, then one register per part as mural:<id>", async () => {
+  it("writes LAUNCH kind=wave with one delegate: slot per minted call id BEFORE registering, then one register per part as mural:<id>", async () => {
     const w = world();
     const l = launcher(w, { cap: 0 });
     const r = await l.launch(wave(["a", "b"]));
@@ -250,7 +250,7 @@ describe("split -> wave", () => {
       kind: "wave",
       source: "task:w/g",
       checkout: { kind: "none" },
-      slots: [`wave:${CALLER}/w/w1`],
+      slots: ["delegate:w-w1-a", "delegate:w-w1-b"],
     });
     expect(w.argv[1]).toEqual([
       "delegates",

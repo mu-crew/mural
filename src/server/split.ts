@@ -182,6 +182,14 @@ function runFailure(stdout: string, stderr: string, code: number | null, fallbac
 const hasSet = (notes: readonly { text: string }[], set: string) =>
   notes.some((n) => n.text.startsWith(`LAUNCH [v1] set=${set} `));
 
+/** What a spawn error waits on: the task's state in mu (status, substate, owner incarnation). */
+const taskState = (t: {
+  status: string;
+  substate: string;
+  owner: string | null;
+  ownerIncarnation?: number;
+}) => JSON.stringify([t.status, t.substate, t.owner, t.ownerIncarnation ?? null]);
+
 const sameLaunch = (a: Launch, b: Launch | null) => JSON.stringify(a) === JSON.stringify(b);
 
 /** mural's subtask LAUNCH sets on a Goal, strictly parsed against its cone (first per id wins). */
@@ -226,6 +234,12 @@ export function createSplitLauncher(o: SplitLauncherOptions): SplitLauncher {
   const runErrors: Record<string, string> = {};
   const spawns = new Map<string, AbortController>();
   const spawnErrors: Record<string, string> = {};
+  /** The task's mu state when its spawn error was recorded: re-armed once that state moves. */
+  const spawnErrorAt = new Map<string, string>();
+  const spawnFailed = (key: string, message: string, at: string) => {
+    spawnErrors[key] = message;
+    spawnErrorAt.set(key, at);
+  };
   /** Goals (`ws/id`) with a mural subtask split still to drive. Rebuilt from mu by start(). */
   const watched = new Set<string>();
   /** Goals mid-launch: their LAUNCH can name tasks not added yet. */
@@ -285,7 +299,7 @@ export function createSplitLauncher(o: SplitLauncherOptions): SplitLauncher {
     );
   }
 
-  function startSpawn(ws: string, id: string, root: string, base: string) {
+  function startSpawn(ws: string, id: string, root: string, base: string, at: string) {
     const key = `${ws}/${id}`;
     const ac = new AbortController();
     spawns.set(key, ac);
@@ -298,13 +312,35 @@ export function createSplitLauncher(o: SplitLauncherOptions): SplitLauncher {
         env: env(),
         signal: ac.signal,
         killSignal: "SIGINT",
-      }).then((out) => {
-        spawns.delete(key);
-        if (out.errorCode === "ABORT_ERR") return;
-        const r = mapMu(out, "write");
-        if (!r.ok) spawnErrors[key] = r.message ?? "spawn failed";
-        if (!stopped) void pump();
-      }),
+      })
+        .then(async (out) => {
+          if (out.errorCode === "ABORT_ERR") return;
+          const r = mapMu(out, "write");
+          if (!r.ok) return spawnFailed(key, r.message ?? "spawn failed", at);
+          // mu keys the attempt `manual:<id>` (no --attempt): a "sent" receipt whose agent is
+          // still live is REPLAYED (exit 0, task.replay) and claims nothing (mu
+          // src/agents/task-spawn.ts). A task still unowned after the spawn is not ours to
+          // re-spawn: the worker for it runs elsewhere (or released it). Recorded once, and
+          // not spawned again until the task moves in mu.
+          const replay = (r.data as { task?: { replay?: unknown } } | undefined)?.task?.replay;
+          const now = (await o.mu.readTaskDetail(ws, id)).data;
+          const unclaimed = !!now && now.status === "OPEN" && !now.owner;
+          if (replay === true || unclaimed) {
+            const how = replay === true ? "replayed attempt" : "claimed nothing for";
+            const state = now
+              ? `${now.status.toLowerCase()}${now.owner ? "" : ", unowned"}`
+              : "unreadable";
+            spawnFailed(
+              key,
+              `already running elsewhere: mu agent spawn exited 0 but ${how} manual:${id} and ${key} is ${state} (a worker spawned for it is still live, or released it); not spawned again until the task changes in mu`,
+              now ? taskState(now) : at,
+            );
+          }
+        })
+        .finally(() => {
+          spawns.delete(key);
+          if (!stopped) void pump();
+        }),
     );
   }
 
@@ -326,7 +362,14 @@ export function createSplitLauncher(o: SplitLauncherOptions): SplitLauncher {
 
   async function pumpSubtasks() {
     let busy = spawns.size;
-    const ready: { ws: string; id: string; root: string; base: string; goal: string }[] = [];
+    const ready: {
+      ws: string;
+      id: string;
+      root: string;
+      base: string;
+      goal: string;
+      at: string;
+    }[] = [];
     for (const goalKey of [...watched]) {
       if (launching.has(goalKey)) continue;
       const [ws = "", id = ""] = goalKey.split("/");
@@ -350,6 +393,11 @@ export function createSplitLauncher(o: SplitLauncherOptions): SplitLauncher {
           if (!n || n.status === "CLOSED") continue;
           open++;
           if (spawns.has(key)) continue;
+          // A spawn error holds until the task moves in mu (any status, substate or owner).
+          if (key in spawnErrors && spawnErrorAt.get(key) !== taskState(n)) {
+            delete spawnErrors[key];
+            spawnErrorAt.delete(key);
+          }
           if (n.owner || n.status === "IN_PROGRESS") {
             busy++;
             continue;
@@ -362,7 +410,7 @@ export function createSplitLauncher(o: SplitLauncherOptions): SplitLauncher {
           if (n.status !== "OPEN" || n.substate !== "todo" || waiting || key in spawnErrors)
             continue;
           if (!ready.some((r) => `${r.ws}/${r.id}` === key))
-            ready.push({ ws, id: n.id, root, base, goal: goalKey });
+            ready.push({ ws, id: n.id, root, base, goal: goalKey, at: taskState(n) });
         }
       }
       if (sets.length > 0 && open === 0) watched.delete(goalKey);
@@ -370,7 +418,7 @@ export function createSplitLauncher(o: SplitLauncherOptions): SplitLauncher {
     for (const r of ready) {
       if (busy >= cap || stopped) break;
       goalOf.set(`${r.ws}/${r.id}`, r.goal);
-      startSpawn(r.ws, r.id, r.root, r.base);
+      startSpawn(r.ws, r.id, r.root, r.base, r.at);
       busy++;
     }
   }
@@ -383,15 +431,19 @@ export function createSplitLauncher(o: SplitLauncherOptions): SplitLauncher {
       again = true;
       return pumping;
     }
+    // `pumping` clears in the same tick the loop decides to end: a pump() asked for after
+    // that starts a new pass instead of setting `again` on a pass that is already over.
     pumping = (async () => {
-      do {
-        again = false;
-        await pumpWaves().catch(() => {});
-        await pumpSubtasks().catch(() => {});
-      } while (again && !stopped);
-    })().finally(() => {
-      pumping = null;
-    });
+      try {
+        do {
+          again = false;
+          await pumpWaves().catch(() => {});
+          await pumpSubtasks().catch(() => {});
+        } while (again && !stopped);
+      } finally {
+        pumping = null;
+      }
+    })();
     return pumping;
   }
 
@@ -456,12 +508,14 @@ export function createSplitLauncher(o: SplitLauncherOptions): SplitLauncher {
       const ids = s.parts.map((p) => `${s.workstream}-${s.label}-${p.id}`);
       const taken = ids.filter((id) => ov.data?.delegates.some((r) => r.callId === id));
       if (taken.length) return no(fail("conflict", `call ids already in mu: ${taken.join(", ")}`));
+      // mural mints every call id before LAUNCH: one exact `delegate:` slot per part (spec §4),
+      // so each part is kept, dropped, deferred and relayed on its own.
       launch = {
         set: s.label,
         kind: "wave",
         source: `task:${s.workstream}/${s.goal}`,
         checkout: { kind: "none" },
-        slots: [`wave:${o.caller}/${s.workstream}/${s.label}`],
+        slots: ids.map((id) => `delegate:${id}`),
       };
     } else {
       if (!topoOrder(s.parts)) return no(fail("usage", "the parts' after edges form a cycle"));
@@ -506,7 +560,11 @@ export function createSplitLauncher(o: SplitLauncherOptions): SplitLauncher {
   const noteLaunch = (s: SplitLaunchSpec, text: string) =>
     write(["task", "note", s.goal, "-w", s.workstream, "--author", "mural", "--json", "-"], text);
 
-  async function launchWave(s: SplitLaunchSpec, text: string, slot: string): Promise<ActionResult> {
+  async function launchWave(
+    s: SplitLaunchSpec,
+    text: string,
+    slots: readonly string[],
+  ): Promise<ActionResult> {
     const noted = await noteLaunch(s, text);
     if (!noted.ok)
       return { ...noted, message: `LAUNCH not written: ${noted.message ?? noted.code}` };
@@ -514,7 +572,7 @@ export function createSplitLauncher(o: SplitLauncherOptions): SplitLauncher {
     const partial = (r: ActionResult, callId: string) => ({
       ...r,
       message: `registered ${registered.length}/${s.parts.length}; ${callId}: ${r.message ?? r.code}`,
-      data: { set: s.label, slot, registered },
+      data: { set: s.label, slots, registered },
     });
     for (const p of s.parts) {
       const callId = `${s.workstream}-${s.label}-${p.id}`;
@@ -547,7 +605,7 @@ export function createSplitLauncher(o: SplitLauncherOptions): SplitLauncher {
       registered.push(callId);
     }
     void pump();
-    return { ok: true, code: "ok", data: { set: s.label, slot, registered, cap } };
+    return { ok: true, code: "ok", data: { set: s.label, slots, registered, cap } };
   }
 
   async function launchSubtasks(
@@ -627,7 +685,7 @@ export function createSplitLauncher(o: SplitLauncherOptions): SplitLauncher {
         const pre = await preflight(s);
         if (!pre.ok) return pre.r;
         return s.mode === "wave"
-          ? launchWave(s, pre.text, pre.launch.slots[0] as string)
+          ? launchWave(s, pre.text, pre.launch.slots)
           : launchSubtasks(s, pre.text, pre.launch);
       }).finally(() => {
         const left = inFlight.get(goalKey) ?? [];
