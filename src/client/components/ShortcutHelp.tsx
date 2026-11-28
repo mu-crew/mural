@@ -47,6 +47,7 @@ export const SHORTCUT_SECTIONS: ShortcutSection[] = [
       ["/", "Focus goal filter"],
       ["v", "Join review of a candidate set"],
       ["s", "Split the Goal: a wave of delegate calls, or subtasks with workers (capped)"],
+      ["f", "Fork the selected row's thread (whole session, N arms)"],
       [
         "y / n / d · Enter · [ / ] · r · a · v",
         "In a join review: keep / drop / defer, pin a preview, page, rationale, record, next set (Esc the review first for C)",
@@ -78,6 +79,7 @@ export const SHORTCUT_SECTIONS: ShortcutSection[] = [
       ["p", "Promote this arm (at its answer entry) to a task blocking the pinned Goal"],
       ["R", "Relay this thread's latest answer to the thread it was forked from"],
       ["O", "Expand / collapse all work runs"],
+      ["f", "Fork conversation: whole session into N arms (copies full history)"],
       ["Ctrl+Enter / ⌘Enter", "Send message"],
       ["Esc (composer)", "Abort & edit last prompt, else leave the box"],
       ["← / → (panel edge)", "Resize side panel"],

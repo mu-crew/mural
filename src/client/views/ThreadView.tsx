@@ -28,6 +28,7 @@ import { BranchSwitcher } from "../components/BranchSwitcher";
 import { BreadcrumbBar, type Crumbs, DagContextStrip } from "../components/Breadcrumb";
 import { CommentBox, Composer } from "../components/Composer";
 import { DiffViewer } from "../components/DiffViewer";
+import { ForkDialog, ForkShelf } from "../components/ForkDialog";
 import { HtmlArtifactFrame } from "../components/HtmlArtifactFrame";
 import {
   CodeBlock,
@@ -915,6 +916,13 @@ function ThreadBody({
   };
 
   const diffAvailable = !!pill && pill.files > 0;
+  // `f` forks the whole session; the selected entry is the active turn, else the viewed head.
+  const [forkOpen, setForkOpen] = useState(false);
+  const forkEntry = (() => {
+    const it = activeItemIdx >= 0 ? rendered[activeItemIdx] : undefined;
+    const t = it ? (it.kind === "work_run" ? it.turns[it.turns.length - 1] : it.turn) : undefined;
+    return t?.id ?? viewLeaf;
+  })();
   // Re-registered each render so the handler sees current state. Capture phase, so Esc
   // closes only the open overlay before App's (bubble) handler can close the thread.
   useEffect(() => {
@@ -1001,7 +1009,10 @@ function ThreadBody({
       else if (e.key === "3" && taskKey) toggleTab("lineage");
       else if (e.key === "4") toggleTab("artifacts");
       else if (e.key === "d" && diffAvailable) openTab("diff");
-      else if (e.key === "O") {
+      else if (e.key === "f") {
+        e.preventDefault();
+        setForkOpen(true);
+      } else if (e.key === "O") {
         const runs = items.filter((i): i is WorkRun => i.kind === "work_run");
         const anyOpen = runs.some(isExpanded);
         setToggled({});
@@ -1250,8 +1261,25 @@ function ThreadBody({
             >
               ☰
             </button>
+            <button
+              type="button"
+              data-fork-open
+              title="Fork conversation: whole session, N arms (f)"
+              onClick={() => setForkOpen(true)}
+              className="rounded border border-zinc-700 px-1.5 py-0.5 text-xs text-zinc-300 hover:bg-zinc-800"
+            >
+              ⑂
+            </button>
             {actionContext(threadAnchor, { kind: "thread", id: sessionKey })}
           </BreadcrumbBar>
+          {forkOpen && (
+            <ForkDialog
+              sessionKey={sessionKey}
+              entryId={forkEntry}
+              workstream={workstream}
+              onClose={() => setForkOpen(false)}
+            />
+          )}
 
           {strip && (
             <div className="border-b border-zinc-800 px-3 py-1">
@@ -1298,6 +1326,7 @@ function ThreadBody({
               )}
             </div>
           )}
+          <ForkShelf sessionKey={sessionKey} onOpenSession={onOpenSession} />
 
           <ThreadReviewBar sessionKey={sessionKey} tree={tree} goal={goal} />
 

@@ -7,7 +7,8 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { vi } from "vitest";
 import type { MuAdapter, MuResult } from "../src/server/adapters/mu.js";
-import { createApp } from "../src/server/http.js";
+import type { SessionTreeReader } from "../src/server/adapters/session/index.js";
+import { type AppOptions, createApp } from "../src/server/http.js";
 import type { CloseRecord, WorktreeFact } from "../src/server/landing.js";
 import { createProjector, type Projector } from "../src/server/projector.js";
 import type { SplitLauncher } from "../src/server/split.js";
@@ -201,6 +202,12 @@ export function stack(o: {
   mu?: MuAdapter;
   /** The `s` gesture's launcher, built over the stack's mu reads. */
   split?: (mu: MuAdapter) => SplitLauncher;
+  /** Real session files: pi uuid -> path (the projector's closed-session lookup). */
+  resolveSessionFile?: (sessionId: string) => string | undefined;
+  /** A real session reader instead of the pane-only fake. */
+  session?: SessionTreeReader;
+  /** Extra app seams (e.g. the fork route's spawner). */
+  app?: Omit<AppOptions, "projector">;
 }) {
   const f = fakes({ ov: muOverview({ delegates: (o.delegates ?? []) as never }) });
   const tasks = new Map<string, StackTask & { notes: Note[] }>();
@@ -311,11 +318,16 @@ export function stack(o: {
   const projector: Projector = createProjector({
     mu: f.mu,
     murmur: f.murmur,
-    session: f.session,
+    session: o.session ?? f.session,
     actions: f.actions,
     env: {},
+    ...(o.resolveSessionFile ? { resolveSessionFile: o.resolveSessionFile } : {}),
   });
-  const app = createApp({ projector, ...(o.split ? { split: o.split(f.mu) } : {}) });
+  const app = createApp({
+    ...o.app,
+    projector,
+    ...(o.split ? { split: o.split(f.mu) } : {}),
+  });
   /** The browser's fetch, answered by the real Hono app (same-origin, loopback Host). */
   const request = async (input: string, init?: RequestInit) => {
     const { signal: _signal, ...rest } = init ?? {};

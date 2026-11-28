@@ -10,6 +10,7 @@ import type { ActionTarget, InlineComment } from "../shared/types.js";
 import type { PromoteSpec } from "./actions.js";
 import { type BeautifyRunner, beautifyTask } from "./beautify.js";
 import { createFiles, type Files } from "./files.js";
+import { type ForkRouteOptions, registerForkRoutes } from "./fork.js";
 import {
   attestSourceProblem,
   checkoutRoot,
@@ -64,6 +65,8 @@ export interface AppOptions {
   beautifyRunner?: BeautifyRunner;
   /** The Goal's `s` gesture: Split -> wave / subtasks and their bounded runners. */
   split?: SplitLauncher;
+  /** Test seams for the `f` fork route (spawner, git, env). */
+  fork?: Omit<ForkRouteOptions, "projector">;
 }
 
 const isString = (v: unknown): v is string => typeof v === "string";
@@ -658,6 +661,8 @@ export function createApp(opts: AppOptions): Hono {
   });
 
   registerReviewRoutes(app, projector);
+  registerForkRoutes(app, { git, ...opts.fork, projector });
+
   app.all("/api/*", (c) => c.json({ error: "not found" }, 404));
 
   // Static SPA with index.html fallback for client routes.

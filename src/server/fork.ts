@@ -1,0 +1,335 @@
+// `f` whole-session fork (spec docs/design/fork-split-join-spec.md §2.3, §3, §4, §8 Slice 1b;
+// smoke gate: `mu task notes smoke_1b -w mural-v05`). Per arm: pre-mint a pi session uuid;
+// when the thread is pinned to a Goal, write ONE `LAUNCH [v1]` note on it before anything
+// launches (slots `thread:pi:<uuid>`, confirmed later by header lineage in goals.ts); then
+//   mu agent spawn fork -w <ws> --next-free --cli pi
+//     --command "pi --fork '<src file>' --session-id <uuid>"
+//     (--cwd <source cwd> | --worktree --root <repo> --from <sha>) --send - --json
+// with the arm's prompt on stdin. mu's help says --cwd conflicts with --worktree, so a
+// worktree arm names only --root/--from. An unpinned fork writes nothing to mu.
+import { randomUUID } from "node:crypto";
+import type { Hono } from "hono";
+import { formatLaunch, isRef, parseLaunch } from "../shared/conventions.js";
+import {
+  type ForkArmResult,
+  type ForkContext,
+  type ForkRequest,
+  type ForkResultData,
+  goalSessions,
+  MAX_ARMS,
+  MAX_WORKTREE_ARMS,
+} from "../shared/fork.js";
+import type { ActionResult } from "../shared/types.js";
+import { buildEnv, defaultExec, type Exec, mapMu } from "./actions.js";
+import { defaultGit, type Git } from "./landing.js";
+import type { Projector } from "./projector.js";
+
+const NAME_RE = /^[a-z0-9_][a-z0-9_-]*$/;
+const PI_KEY = /^pi:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i;
+const ENTRY_RE = /^[A-Za-z0-9_-]+$/;
+const T_SPAWN = 120_000;
+export const FORK_AGENT = "fork";
+
+export interface ForkSource {
+  sessionKey: string;
+  uuid: string;
+  file: string;
+  cwd: string;
+  activeLeafId: string | null;
+}
+
+export interface SpawnArm {
+  workstream: string;
+  file: string;
+  uuid: string;
+  prompt: string;
+  checkout: { kind: "cwd"; cwd: string } | { kind: "worktree"; root: string; base: string };
+}
+
+export interface ForkDeps {
+  /** The source session, or why it cannot be forked. */
+  source(sessionKey: string): Promise<ForkSource | string>;
+  /** `true` when the Goal's LAUNCH resolves the source thread, else why not. */
+  goalKnows(ws: string, id: string, sessionKey: string): Promise<true | string>;
+  /** Write a note on the Goal as mural (`mu task note … --author mural -`). */
+  note(ws: string, id: string, text: string): Promise<ActionResult>;
+  spawn(arm: SpawnArm): Promise<ActionResult>;
+  git: Git;
+  mux: string;
+  uuid?: () => string;
+  setId?: () => string;
+}
+
+/** Shell-quote for the pane's `--command` string (Rex runs it through its shell wrapper). */
+const sq = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
+
+export function spawnArgs(a: SpawnArm): string[] {
+  const args = ["agent", "spawn", FORK_AGENT, "-w", a.workstream, "--next-free", "--cli", "pi"];
+  args.push("--command", `pi --fork ${sq(a.file)} --session-id ${a.uuid}`);
+  if (a.checkout.kind === "cwd") args.push("--cwd", a.checkout.cwd);
+  else args.push("--worktree", "--root", a.checkout.root, "--from", a.checkout.base);
+  args.push("--send", "-", "--json");
+  return args;
+}
+
+export function createForkSpawner(
+  o: { exec?: Exec; env?: NodeJS.ProcessEnv; muBin?: string } = {},
+): (arm: SpawnArm) => Promise<ActionResult> {
+  const exec = o.exec ?? defaultExec;
+  return async (arm) =>
+    mapMu(
+      await exec(o.muBin ?? "mu", spawnArgs(arm), {
+        timeout: T_SPAWN,
+        maxBuffer: 1024 * 1024,
+        env: buildEnv(o.env ?? process.env),
+        input: arm.prompt,
+      }),
+      "write",
+    );
+}
+
+/** The mux mu will spawn on, by mu's own precedence (mu src/mux/detect.ts) over mural's env. */
+export function forkMux(env: NodeJS.ProcessEnv = process.env): string {
+  if (env.MU_MUX) return `${env.MU_MUX} (MU_MUX)`;
+  if (env.TMUX || env.TMUX_PANE) return "tmux";
+  if ((env.REX_BLOCK || env.REX_SESSION) && env.TERM_PROGRAM === "rex") return "rex";
+  return "tmux or Rex, whichever mu finds available";
+}
+
+const fail = (code: ActionResult["code"], message: string): ActionResult => ({
+  ok: false,
+  code,
+  message,
+});
+
+export async function forkSession(d: ForkDeps, r: ForkRequest): Promise<ActionResult> {
+  if (!NAME_RE.test(r.workstream)) return fail("bad_target", "workstream must match ^[a-z0-9_-]+$");
+  if (r.goal && (!NAME_RE.test(r.goal.workstream) || !NAME_RE.test(r.goal.id)))
+    return fail("bad_target", "goal must be a mu task (^[a-z0-9_-]+$)");
+  if (!ENTRY_RE.test(r.entryId)) return fail("usage", "entryId must be a transcript entry id");
+  if (r.arms.length < 1 || r.arms.length > MAX_ARMS)
+    return fail("usage", `a fork has 1 to ${MAX_ARMS} arms`);
+  if (r.arms.some((a) => a.prompt.trim() === "")) return fail("usage", "every arm needs a prompt");
+  if (r.worktree && r.arms.length > MAX_WORKTREE_ARMS)
+    return fail(
+      "refused",
+      `chat-fork worktrees are capped at ${MAX_WORKTREE_ARMS} arms; fork fewer arms or without worktrees`,
+    );
+
+  const src = await d.source(r.sessionKey);
+  if (typeof src === "string") return fail("unsupported", src);
+  // Whole-session fork copies the session up to its active leaf: any other entry would fork
+  // something the user did not select (entry-level fork waits on pi ask #12).
+  if (src.activeLeafId !== r.entryId)
+    return fail(
+      "refused",
+      `leaf mismatch: ${r.entryId} is not the session's active leaf (${src.activeLeafId ?? "none"}); a whole-session fork copies the leaf`,
+    );
+
+  let checkout: SpawnArm["checkout"] = { kind: "cwd", cwd: src.cwd };
+  if (r.worktree) {
+    const top = await d.git(src.cwd, ["rev-parse", "--show-toplevel"]).catch(() => null);
+    const head = await d.git(src.cwd, ["rev-parse", "--verify", "HEAD"]).catch(() => null);
+    const root = top?.code === 0 ? top.stdout.trim() : "";
+    const base = head?.code === 0 ? head.stdout.trim() : "";
+    if (!root.startsWith("/") || /\s/.test(root) || !/^[0-9a-f]{40}$/.test(base))
+      return fail(
+        "refused",
+        `${src.cwd} is not a git checkout with a HEAD; fork without worktrees`,
+      );
+    checkout = { kind: "worktree", root, base };
+  }
+
+  // Pre-mint every arm's session id before any write: the LAUNCH slots name them.
+  const uuid = d.uuid ?? randomUUID;
+  const uuids = r.arms.map(() => uuid());
+  const set = d.setId?.() ?? `fork-${randomUUID().slice(0, 8)}`;
+  const slots = uuids.map((u) => `thread:pi:${u}`);
+
+  if (r.goal) {
+    const known = await d.goalKnows(r.goal.workstream, r.goal.id, src.sessionKey);
+    if (known !== true) return fail("refused", known);
+    const text = formatLaunch({
+      set,
+      kind: "fork",
+      source: `thread:${src.sessionKey}@${r.entryId}`,
+      checkout:
+        checkout.kind === "cwd"
+          ? { kind: "none" }
+          : { kind: "worktree", root: checkout.root, base: checkout.base },
+      slots,
+    });
+    if (!parseLaunch({ author: "mural", text }, isRef))
+      return fail("failed", "LAUNCH note did not round-trip; nothing launched");
+    const w = await d.note(r.goal.workstream, r.goal.id, text);
+    if (!w.ok)
+      return { ...w, message: `LAUNCH [v1] not written, nothing launched: ${w.message ?? w.code}` };
+  }
+
+  const arms: ForkArmResult[] = [];
+  for (const [index, a] of r.arms.entries()) {
+    const u = uuids[index] as string;
+    const res = await d.spawn({
+      workstream: r.workstream,
+      file: src.file,
+      uuid: u,
+      prompt: a.prompt,
+      checkout,
+    });
+    const base = { index, uuid: u, slot: `thread:pi:${u}` };
+    if (!res.ok) {
+      arms.push({ ...base, status: "failed", message: res.message ?? res.code });
+      continue;
+    }
+    const data = (res.data ?? {}) as {
+      agent?: { name?: unknown };
+      send?: { delivered?: unknown; error?: unknown };
+    };
+    const agent = typeof data.agent?.name === "string" ? data.agent.name : undefined;
+    const delivered = typeof data.send?.delivered === "boolean" ? data.send.delivered : undefined;
+    const err = typeof data.send?.error === "string" ? data.send.error : undefined;
+    arms.push({
+      ...base,
+      status: "spawned",
+      ...(agent ? { agent } : {}),
+      ...(delivered !== undefined ? { delivered } : {}),
+      ...(delivered === false ? { message: err ?? "prompt not delivered" } : {}),
+    });
+  }
+  const failed = arms.filter((a) => a.status === "failed").length;
+  const data: ForkResultData = {
+    set,
+    ...(r.goal ? { launch: { workstream: r.goal.workstream, id: r.goal.id } } : {}),
+    arms,
+    mux: d.mux,
+  };
+  return failed === 0
+    ? { ok: true, code: "ok", data }
+    : { ok: false, code: "failed", message: `${failed} of ${arms.length} arms failed`, data };
+}
+
+// ---- projector-backed deps and routes ----------------------------------------
+
+async function projectorSource(p: Projector, key: string): Promise<ForkSource | string> {
+  const live = await p.liveSession(key, { refresh: true });
+  if (!live.ok) return `cannot read session ${key}: ${live.message}`;
+  const t = live.data.tree;
+  const m = PI_KEY.exec(t.sessionKey);
+  if (t.harness !== "pi" || !m) return `only pi sessions can be forked (this is ${t.harness})`;
+  const file = live.data.sessionFile ?? t.sourceFile;
+  if (!file?.startsWith("/")) return "the session file is not readable here";
+  const cwd = t.cwd ?? (await p.sessionCwd(key));
+  if (!cwd?.startsWith("/")) return "the session records no local cwd";
+  return {
+    sessionKey: t.sessionKey.toLowerCase(),
+    uuid: m[1] as string,
+    file,
+    cwd,
+    activeLeafId: t.activeLeafId,
+  };
+}
+
+async function projectorGoalKnows(
+  p: Projector,
+  ws: string,
+  id: string,
+  key: string,
+): Promise<true | string> {
+  const g = await p.goal(ws, id);
+  if (!g.ok) return `goal ${ws}/${id} is unreadable: ${g.message}`;
+  return goalSessions(g.data).has(key.toLowerCase())
+    ? true
+    : `this thread has no recorded link to goal ${ws}/${id}, so its LAUNCH note would not resolve; unpin the goal to fork without a record`;
+}
+
+export interface ForkRouteOptions {
+  projector: Projector;
+  spawn?: (arm: SpawnArm) => Promise<ActionResult>;
+  git?: Git;
+  env?: NodeJS.ProcessEnv;
+}
+
+const isObj = (v: unknown): v is Record<string, unknown> =>
+  typeof v === "object" && v !== null && !Array.isArray(v);
+const isStr = (v: unknown): v is string => typeof v === "string";
+
+/** `GET /api/fork/context` (dialog facts) and `POST /api/actions/fork`. */
+export function registerForkRoutes(app: Hono, o: ForkRouteOptions): void {
+  const { projector } = o;
+  const env = o.env ?? process.env;
+  const mux = forkMux(env);
+  const spawn = o.spawn ?? createForkSpawner({ env });
+  app.get("/api/fork/context", async (c) => {
+    const key = c.req.query("session") ?? "";
+    const gws = c.req.query("goalWs");
+    const gid = c.req.query("goalId");
+    const src = await projectorSource(projector, key);
+    const live = typeof src === "string" ? await projector.session(key) : null;
+    const ctx: ForkContext = {
+      sessionKey: key,
+      activeLeafId:
+        typeof src === "string" ? (live?.ok ? live.data.activeLeafId : null) : src.activeLeafId,
+      ...(typeof src === "string" ? { unforkable: src } : { cwd: src.cwd }),
+      mux,
+      pinned: false,
+      maxArms: MAX_ARMS,
+      maxWorktreeArms: MAX_WORKTREE_ARMS,
+    };
+    if (gws && gid && typeof src !== "string") {
+      const k = await projectorGoalKnows(projector, gws, gid, src.sessionKey);
+      if (k === true) ctx.pinned = true;
+      else ctx.pinReason = k;
+    }
+    return c.json(ctx);
+  });
+  app.post("/api/actions/fork", async (c) => {
+    let b: unknown;
+    try {
+      b = await c.req.json();
+    } catch {
+      b = null;
+    }
+    const goal = isObj(b) ? b.goal : undefined;
+    const okGoal = goal === undefined || (isObj(goal) && isStr(goal.workstream) && isStr(goal.id));
+    if (
+      !isObj(b) ||
+      !isStr(b.sessionKey) ||
+      !isStr(b.entryId) ||
+      !isStr(b.workstream) ||
+      !Array.isArray(b.arms) ||
+      !b.arms.every((a) => isObj(a) && isStr(a.prompt)) ||
+      !okGoal ||
+      !(b.worktree === undefined || typeof b.worktree === "boolean")
+    )
+      return c.json(
+        {
+          ok: false,
+          code: "usage",
+          message: "need { sessionKey, entryId, workstream, arms: {prompt}[], goal?, worktree? }",
+        },
+        400,
+      );
+    const g = goal as { workstream: string; id: string } | undefined;
+    return c.json(
+      await forkSession(
+        {
+          source: (k) => projectorSource(projector, k),
+          goalKnows: (ws, id, k) => projectorGoalKnows(projector, ws, id, k),
+          // Serialised with every other write on the Goal task.
+          note: (ws, id, text) => projector.taskNote(ws, id, text),
+          spawn,
+          git: o.git ?? defaultGit,
+          mux,
+        },
+        {
+          sessionKey: b.sessionKey,
+          entryId: b.entryId,
+          workstream: b.workstream,
+          arms: (b.arms as { prompt: string }[]).map((a) => ({ prompt: a.prompt })),
+          ...(g ? { goal: { workstream: g.workstream, id: g.id } } : {}),
+          ...(b.worktree ? { worktree: true } : {}),
+        },
+      ),
+    );
+  });
+}

@@ -10,6 +10,7 @@ import type {
 } from "../../shared/types";
 import { ArtifactPreview } from "../components/ArtifactPreview";
 import { FocusBar, type GoalPick } from "../components/FocusBar";
+import { ForkDialog } from "../components/ForkDialog";
 import { GutterSvg } from "../components/GutterSvg";
 import { JoinReview, slotState } from "../components/JoinReview";
 import { LandingPanel, useGoalLanding } from "../components/LandingPanel";
@@ -433,6 +434,9 @@ export function GoalBody({
   const taskBands = useMemo(() => bandsByTask(bands), [bands]);
   const [write, setWrite] = useState<WriteKind | null>(null);
   const [splitOpen, setSplitOpen] = useState(false);
+  // `f`: fork the selected row's thread (whole session, from its active leaf).
+  const [forkKey, setForkKey] = useState<string | null>(null);
+  const forkRow = useRef((_key: string) => {});
   const sets = data.sets ?? [];
   // One landing read: the Landing panel and the set-row "landed" tally share it.
   // Re-read when mu moves (refreshKey: latestSeq + local writes) or the Goal data does.
@@ -498,6 +502,10 @@ export function GoalBody({
     },
     [nodeByKey, data, onSelect, onOpenTask, openPeek],
   );
+  forkRow.current = (key) => {
+    const s = peekFor(nodeByKey.get(key), data);
+    if (s) setForkKey(s);
+  };
   const toGoal = useCallback(() => {
     setBundle(null);
     brush(goalKey);
@@ -552,6 +560,7 @@ export function GoalBody({
         e.preventDefault();
         openRow(brushed);
       } else if (e.key === "z") setExpanded((x) => !x);
+      else if (e.key === "f") forkRow.current(brushed);
       else if (e.key === "u") toGoal();
       else if (e.key === "s") {
         e.preventDefault();
@@ -1224,6 +1233,14 @@ export function GoalBody({
             </ul>
           </section>
         </div>
+        {forkKey && (
+          <ForkDialog
+            sessionKey={forkKey}
+            entryId={null}
+            workstream={workstream}
+            onClose={() => setForkKey(null)}
+          />
+        )}
         {write && (
           <WriteModal
             kind={write}
