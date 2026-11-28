@@ -129,35 +129,37 @@ describe("LAUNCH [v1] indexing", () => {
 });
 
 describe("wave slots", () => {
-  it("a delegate slot is observed by label, carries verdict and report length; missing ones stay requested", () => {
-    const row = {
-      callId: "c1",
-      task: "d1",
-      workstream: "scratch",
-      caller: `pi:${SRC}`,
-      state: "done",
-      wave: "w1",
-      record: { workstream: "w", task: "a", label: null },
-      request: { label: "judge-1" },
-      verdict: null,
-    };
-    const g = buildGoal({
+  const row = (callId: string, label: string, state = "done") => ({
+    callId,
+    task: `d-${callId}`,
+    workstream: "scratch",
+    caller: `pi:${SRC}`,
+    state,
+    wave: "w1",
+    record: { workstream: "w", task: "a", label: null },
+    request: { label },
+    verdict: null,
+  });
+  const run = (slots: string[], rows: unknown[]) =>
+    buildGoal({
       graph,
       id: "root",
-      delegates: [row] as never,
+      delegates: rows as never,
       agents: [],
       linksOf: () => undefined,
       forkOf: () => undefined,
       hasEntry: () => true,
       reportLengthOf: () => 28254,
-      notes: [
-        {
-          seq: 1,
-          author: "mural",
-          text: launch("w1", ["delegate:judge-1", "delegate:judge-2"], "wave"),
-        },
-      ],
+      notes: [{ seq: 1, author: "mural", text: launch("w1", slots, "wave") }],
     });
+
+  it("a delegate:<label> slot is never observed, even when its own wave has a call with that label", () => {
+    const g = run(["delegate:judge-1"], [row("c1", "judge-1")]);
+    expect(g?.sets?.[0]?.slots[0]).toEqual({ ref: "delegate:judge-1", observed: false });
+  });
+
+  it("a delegate:<callId> slot is observed by exact id, with report length; unknown ids stay requested", () => {
+    const g = run(["delegate:c1", "delegate:c9"], [row("c1", "judge-1")]);
     const [a, b] = g?.sets?.[0]?.slots ?? [];
     expect(a).toMatchObject({
       observed: true,
@@ -167,6 +169,17 @@ describe("wave slots", () => {
       reportLength: 28254,
     });
     expect(a?.verdict).toBeUndefined();
-    expect(b).toEqual({ ref: "delegate:judge-2", observed: false });
+    expect(b).toEqual({ ref: "delegate:c9", observed: false });
+  });
+
+  it("a wave: slot aggregates all its calls", () => {
+    const ref = `wave:pi:${SRC}/scratch/w1`;
+    const g = run([ref], [row("c1", "judge-1"), row("c2", "judge-2", "running")]);
+    expect(g?.sets?.[0]?.slots[0]).toMatchObject({
+      observed: true,
+      via: "delegate",
+      label: "w1 · 2 calls",
+      state: "running",
+    });
   });
 });

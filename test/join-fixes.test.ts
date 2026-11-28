@@ -378,35 +378,13 @@ const liveAgent = (sessionKey: string): AgentSummary => ({
 });
 
 describe("finding 6: LAUNCH slot observation is exact", () => {
-  it("a delegate label matches only inside the set's uniquely evidenced wave", () => {
+  it("a delegate slot matches a durable call id in any wave, never a label", () => {
     const g = mk({
-      launch: wave("new-wave", ["delegate:judge-1", "delegate:judge-2"]),
-      delegates: [call("c-old", "old-wave", "judge-1"), call("c-new", "new-wave", "judge-2")],
+      launch: wave("new-wave", ["delegate:judge-1", "delegate:c-old"]),
+      delegates: [call("c-new", "new-wave", "judge-1"), call("c-old", "old-wave", "x")],
     });
     const [a, b] = g?.sets?.[0]?.slots ?? [];
     expect(a).toEqual({ ref: "delegate:judge-1", observed: false });
-    expect(b).toMatchObject({ observed: true, callId: "c-new" });
-  });
-
-  it("an ambiguous wave (two candidates, neither named by the set) observes no label", () => {
-    const g = mk({
-      launch: wave("s9", ["delegate:judge-1"]),
-      delegates: [call("c1", "wave-a", "judge-1"), call("c2", "wave-b", "judge-1")],
-    });
-    expect(g?.sets?.[0]?.slots[0]).toEqual({ ref: "delegate:judge-1", observed: false });
-  });
-
-  it("a duplicated label inside the wave stays unobserved; a durable call id matches anywhere", () => {
-    const g = mk({
-      launch: wave("w1", ["delegate:judge-1", "delegate:c-old"]),
-      delegates: [
-        call("c1", "w1", "judge-1"),
-        call("c2", "w1", "judge-1"),
-        call("c-old", "other", "x"),
-      ],
-    });
-    const [a, b] = g?.sets?.[0]?.slots ?? [];
-    expect(a?.observed).toBe(false);
     expect(b).toMatchObject({ observed: true, callId: "c-old" });
   });
 
@@ -532,29 +510,7 @@ describe("fix2 server 8: current decision and supersedes come from the dedupe re
   });
 });
 
-describe("fix2 server 6: label matching is always scoped to the set's own wave", () => {
-  it("one other wave present: its judge-1 never confirms a slot of a differently labelled set", () => {
-    const g = mk({
-      launch: wave("new-wave", ["delegate:judge-1"]),
-      delegates: [call("c-old", "old-wave", "judge-1")],
-    });
-    expect(g?.sets?.[0]?.slots[0]).toEqual({ ref: "delegate:judge-1", observed: false });
-  });
-
-  it("a wave at a different (known) source turn does not match even with the set's label", () => {
-    const g = buildGoal({
-      graph: goalGraph,
-      id: "root",
-      delegates: [call("c1", "w1", "judge-1")] as never,
-      agents: [],
-      linksOf: () => ({ calls: [{ callId: "c1", callerTurnId: "e9:0" }] }) as never,
-      forkOf: () => undefined,
-      hasEntry: () => true,
-      notes: [{ seq: 1, kind: "note", author: "mural", text: wave("w1", ["delegate:judge-1"]) }],
-    });
-    expect(g?.sets?.[0]?.slots[0]?.observed).toBe(false);
-  });
-
+describe("fix2 server 6: wave: slots", () => {
   it("an explicit wave: slot aggregates every call: a mixed done/running wave is not done", () => {
     const running = { ...call("c2", "w1", "judge-2"), state: "running", verdict: null };
     const ref = `wave:pi:${SRC}/scratch/w1`;

@@ -302,7 +302,6 @@ export function buildGoal(i: GoalInputs): GoalData | null {
     return !!t && knownSessions.has(t.key) && entryExists(t);
   };
   const sets: GoalSet[] = [];
-  const waveOf = new Map<string, GoalWave | undefined>();
   const launches = new Map<string, Launch>();
   for (const n of notes) {
     const l = parseLaunch(n, resolves);
@@ -317,27 +316,6 @@ export function buildGoal(i: GoalInputs): GoalData | null {
       receipt: "mural-convention:launch-note",
       slots,
     });
-  }
-  // The one wave a set's `delegate:<label>` slots may match, always scoped to the set's own
-  // identity: the wave its source names, else the wave labelled with the set id (`mural:` too)
-  // from the source session, never at a different known turn. Ambiguity observes nothing.
-  function launchWave(l: Launch): GoalWave | undefined {
-    if (waveOf.has(l.set)) return waveOf.get(l.set);
-    let cand = [...waves.values()];
-    const st = threadRef(l.source);
-    if (l.source.startsWith("wave:"))
-      cand = cand.filter((w) => w.id.replaceAll("|", "/") === l.source.slice(5));
-    else {
-      cand = cand.filter((w) => w.wave === l.set || w.wave === `mural:${l.set}`);
-      if (st) {
-        cand = cand.filter((w) => w.callerSessionKey?.toLowerCase() === st.key);
-        const turn = (w: GoalWave) => w.callerTurnId?.split(":")[0];
-        if (st.entry) cand = cand.filter((w) => turn(w) === undefined || turn(w) === st.entry);
-      }
-    }
-    const w = cand.length === 1 ? cand[0] : undefined;
-    waveOf.set(l.set, w);
-    return w;
   }
   function observeSlot(ref: string, l: Launch): SetSlot {
     const requested: SetSlot = { ref, observed: false };
@@ -385,20 +363,15 @@ export function buildGoal(i: GoalInputs): GoalData | null {
           }
         : requested;
     }
+    // Exact only: a `wave:` slot by wave identity, a `delegate:` slot by durable call id.
+    // Labels are never matched to calls (spec §4, amended 2026-11-28).
     const want = ref.slice(ref.indexOf(":") + 1);
     const all = [...waves.values()];
-    let match: GoalWave["calls"][number] | undefined;
     if (ref.startsWith("wave:")) {
       const w = all.find((x) => x.id.replaceAll("|", "/") === want);
       return w ? waveSlot(ref, w) : requested;
-    } else {
-      // A durable call id is exact anywhere; a label only within the set's own wave, once.
-      match = all.flatMap((w) => w.calls).find((c) => c.callId === want);
-      if (!match) {
-        const byLabel = launchWave(l)?.calls.filter((c) => c.label === want) ?? [];
-        if (byLabel.length === 1) match = byLabel[0];
-      }
     }
+    const match = all.flatMap((w) => w.calls).find((c) => c.callId === want);
     if (!match) return requested;
     const c = match;
     const ret = returns.find((r) => r.callId === c.callId);
