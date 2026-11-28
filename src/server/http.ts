@@ -26,6 +26,7 @@ import {
 import { createModels, type Models } from "./models.js";
 import type { Outcome, Projector } from "./projector.js";
 import { createSessionStreams, type SessionStreams } from "./session-stream.js";
+import type { SplitLauncher } from "./split.js";
 import { readWorktreeDiff } from "./worktree-diff.js";
 
 export const HOST = "127.0.0.1";
@@ -60,6 +61,8 @@ export interface AppOptions {
   models?: Models;
   /** Test seam for the `pi --print` beautifier. */
   beautifyRunner?: BeautifyRunner;
+  /** The Goal's `s` gesture: Split -> wave / subtasks and their bounded runners. */
+  split?: SplitLauncher;
 }
 
 const isString = (v: unknown): v is string => typeof v === "string";
@@ -598,8 +601,19 @@ export function createApp(opts: AppOptions): Hono {
       }),
     );
   });
+  app.get("/api/split/status", (c) =>
+    opts.split
+      ? c.json(opts.split.status())
+      : c.json({ error: "split runner not configured" }, 503),
+  );
   app.post("/api/actions/split", async (c) => {
     const b = await body(c);
+    if (b?.mode === "wave" || b?.mode === "subtasks")
+      return c.json(
+        opts.split
+          ? await opts.split.launch(b)
+          : { ok: false, code: "unsupported", message: "split runner not configured" },
+      );
     const ok =
       b &&
       str(b.workstream) &&

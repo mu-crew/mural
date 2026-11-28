@@ -45,6 +45,7 @@ export const SHORTCUT_SECTIONS: ShortcutSection[] = [
       ["u", "Jump to the goal row"],
       ["/", "Focus goal filter"],
       ["v", "Join review of a candidate set"],
+      ["s", "Split the Goal: a wave of delegate calls, or subtasks with workers (capped)"],
       [
         "y / n / d · p · [ / ] · r · a · v",
         "In a join review: keep / drop / defer, pin a preview, page, rationale, record, next set (Esc the review first for L / C)",

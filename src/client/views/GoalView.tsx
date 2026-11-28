@@ -16,6 +16,7 @@ import { LandingPanel, useGoalLanding } from "../components/LandingPanel";
 import { FileLinksContext } from "../components/Markdown";
 import { ProvenanceBands } from "../components/ProvenanceBands";
 import { ResizablePanel } from "../components/ResizablePanel";
+import { SplitLaunchModal } from "../components/SplitLaunchModal";
 import { TopologyStrip } from "../components/TopologyStrip";
 import {
   CheckChip,
@@ -419,6 +420,7 @@ export function GoalBody({
   const bands = useMemo(() => buildBands(data.provenance), [data.provenance]);
   const taskBands = useMemo(() => bandsByTask(bands), [bands]);
   const [write, setWrite] = useState<WriteKind | null>(null);
+  const [splitOpen, setSplitOpen] = useState(false);
   const sets = data.sets ?? [];
   // One landing read: the Landing panel and the set-row "landed" tally share it.
   // Re-read when mu moves (refreshKey: latestSeq + local writes) or the Goal data does.
@@ -539,7 +541,10 @@ export function GoalBody({
         openRow(brushed);
       } else if (e.key === "z") setExpanded((x) => !x);
       else if (e.key === "u") toGoal();
-      else if (e.key === "v" && setsRef.current.length > 0) {
+      else if (e.key === "s") {
+        e.preventDefault();
+        setSplitOpen(true);
+      } else if (e.key === "v" && setsRef.current.length > 0) {
         e.preventDefault();
         setReviewId(nextSet(true));
       } else if (e.key === "/") {
@@ -690,10 +695,10 @@ export function GoalBody({
                 key={k}
                 type="button"
                 data-write={k}
-                onClick={() => setWrite(k)}
+                onClick={() => (k === "split" ? setSplitOpen(true) : setWrite(k))}
                 className="rounded border border-zinc-700 px-2 py-0.5 text-xs text-zinc-300 hover:bg-zinc-800"
               >
-                {WRITE_LABEL[k]}
+                {k === "split" ? "Split goal (s)…" : WRITE_LABEL[k]}
               </button>
             ))}
           </div>
@@ -1216,6 +1221,14 @@ export function GoalBody({
               parent: nodeByKey.get(brushed)?.id ?? id,
               source: brushed === goalKey ? goalKey : brushed,
             }}
+          />
+        )}
+        {splitOpen && (
+          <SplitLaunchModal
+            workstream={workstream}
+            goal={id}
+            onClose={() => setSplitOpen(false)}
+            {...(onChanged ? { onChanged } : {})}
           />
         )}
         {peek?.preview && (

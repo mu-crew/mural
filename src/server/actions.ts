@@ -11,6 +11,9 @@ export interface ExecOptions {
   maxBuffer: number;
   env: NodeJS.ProcessEnv;
   input?: string;
+  /** Abort the child (long-running verbs such as `mu delegates run`), with `killSignal`. */
+  signal?: AbortSignal;
+  killSignal?: NodeJS.Signals;
 }
 export interface ExecOutcome {
   code: number | null;
@@ -28,10 +31,19 @@ export const defaultExec: Exec = (file, args, opts) =>
       child = nodeExecFile(
         file,
         args,
-        { timeout: opts.timeout, maxBuffer: opts.maxBuffer, env: opts.env, encoding: "utf8" },
+        {
+          timeout: opts.timeout,
+          maxBuffer: opts.maxBuffer,
+          env: opts.env,
+          encoding: "utf8",
+          ...(opts.signal ? { signal: opts.signal } : {}),
+          ...(opts.killSignal ? { killSignal: opts.killSignal } : {}),
+        },
         (err, stdout, stderr) => {
           if (!err) return resolve({ code: 0, stdout, stderr });
           const e = err as NodeJS.ErrnoException & { killed?: boolean; code?: string | number };
+          if (opts.signal?.aborted)
+            return resolve({ code: null, stdout, stderr, errorCode: "ABORT_ERR" });
           if (e.killed || e.code === "ETIMEDOUT")
             return resolve({ code: null, stdout, stderr, errorCode: "ETIMEDOUT" });
           if (typeof e.code === "string")
@@ -104,7 +116,7 @@ function messageOf(o: ExecOutcome, json: Record<string, unknown> | null): string
 }
 
 /** mu exit-code classes (Spike 3). */
-function mapMu(o: ExecOutcome, verb: "send" | "answer" | "abort" | "write"): ActionResult {
+export function mapMu(o: ExecOutcome, verb: "send" | "answer" | "abort" | "write"): ActionResult {
   const tf = transportFailure(o, "mu");
   if (tf) return tf;
   const json = parseJson(o.stdout);

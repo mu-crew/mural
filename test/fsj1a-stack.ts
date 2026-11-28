@@ -10,6 +10,7 @@ import type { MuAdapter, MuResult } from "../src/server/adapters/mu.js";
 import { createApp } from "../src/server/http.js";
 import type { CloseRecord, WorktreeFact } from "../src/server/landing.js";
 import { createProjector, type Projector } from "../src/server/projector.js";
+import type { SplitLauncher } from "../src/server/split.js";
 import { formatLanded } from "../src/shared/conventions.js";
 import type { TaskDetail, WorkEdge, WorkNode } from "../src/shared/types.js";
 import { fakes, muOverview, OK } from "./fakes.js";
@@ -198,6 +199,8 @@ export function stack(o: {
    * record (unless `closeRecord`), come from it. Tasks of `w` stay in `s.tasks`.
    */
   mu?: MuAdapter;
+  /** The `s` gesture's launcher, built over the stack's mu reads. */
+  split?: (mu: MuAdapter) => SplitLauncher;
 }) {
   const f = fakes({ ov: muOverview({ delegates: (o.delegates ?? []) as never }) });
   const tasks = new Map<string, StackTask & { notes: Note[] }>();
@@ -312,7 +315,7 @@ export function stack(o: {
     actions: f.actions,
     env: {},
   });
-  const app = createApp({ projector });
+  const app = createApp({ projector, ...(o.split ? { split: o.split(f.mu) } : {}) });
   /** The browser's fetch, answered by the real Hono app (same-origin, loopback Host). */
   const request = async (input: string, init?: RequestInit) => {
     const { signal: _signal, ...rest } = init ?? {};
