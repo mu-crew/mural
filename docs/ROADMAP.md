@@ -139,7 +139,7 @@ lands (see [upstream-asks.md](upstream-asks.md)):
 
 | Ask | When it lands, mural… |
 |-----|-----------------------|
-| #5 murmur pure status read | drops the `murmur status --json --cached` subprocess poll; reads status in-process on the read-only store (`src/server/adapters/murmur.ts`) |
+| #5 murmur pure status read | ✅ adopted (murmur 3.1): the `murmur status --json --cached` subprocess poll is gone; status is `readStatus` in process on the read-only store (`src/server/adapters/murmur.ts`), proven not to write; `murmur collect` stays on the CLI |
 | #3 recorded orchestrator role / #6 actor-intent query | drops `readOrchestrators` and `ORCHESTRATION_INTENTS` inference; roles become recorded (solid badges); the Goal orchestrator pill uses the recorded role |
 | #4 `workstreamName` | drops the key-prefix parsing in `readOrchestrators` |
 | #2 ctl model switch | flips `MID_STREAM_SWITCH_SUPPORTED` and wires `ModelSelector` to the new `mu agent` verb |

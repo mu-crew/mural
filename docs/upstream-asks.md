@@ -166,8 +166,8 @@ immediate write transaction (`murmur/src/local.ts:422`, `murmur/src/store.ts:838
 writable store, and opening one writable can migrate or reset the store. That breaks mural's
 rule: read through the SDK, write only through the CLI.
 
-**mural today.** It polls `murmur status --json` via `execFile` (80–110 ms per call), so murmur's
-own CLI does its bookkeeping write. The SDK store is opened `{ readonly: true }`, only for the
+**mural before murmur 3.1.** It polled `murmur status --json` via `execFile` (80–110 ms per call), so murmur's
+own CLI did its bookkeeping write. The SDK store was opened `{ readonly: true }`, only for the
 version check and `glance` (`src/server/adapters/murmur.ts`).
 
 **Ask.** A pure read, e.g. `readStatus(store, identity, now)` on a read-only store, using the
@@ -177,12 +177,23 @@ panes not yet recorded can carry `since = now` and a `recorded: false` flag.
 **Verify.** `openStore({ readonly: true })` + the new read returns the same panes as
 `murmur status --json`, and the store file's mtime / WAL stay unchanged.
 
-**Resolved upstream (murmur `027a1b2`).** `readStatus(store, identity, now)` is a pure read on a
-read-only store, with a per-pane `recorded` flag. **mural: pending the murmur 3.1 release.** The
-SDK at `61d4824` needs store schema 15 and refuses the installed 3.0.2 CLI's schema-14 store,
-so the CLI and the SDK must match first. Two open questions for the switch: once mural stops
-running `murmur status`, which writer keeps recording sightings and crashes (only the floored
-`murmur collect`?), and getting a `NodeIdentity` without `loadIdentity`'s legacy migration.
+**Resolved upstream (murmur `027a1b2`), adopted in mural (murmur 3.1).** `readStatus(store,
+identity, now)` is a pure read on a read-only store, with a per-pane `recorded` flag. mural now
+reads status in process: `openStore({ readonly: true })` + `readStatus`, no subprocess on the poll
+path. Tests over a disposable `murmur init` state dir check that it returns the same panes as
+`murmur status --json --cached` and leaves `state.db` bytes / mtime and the WAL unchanged
+(`src/server/adapters/murmur.test.ts`). The two open questions, answered:
+
+- **Who records sightings and crashes now?** `murmur collect --quiet --floored`, still on the CLI,
+  run at most every 15 s while a client is active. Its floor applies to peers only; its local
+  read (`readLocal`) always records. The same CLI call also creates the store after a fresh
+  `murmur init` (init writes only identity.json) and upgrades an older schema, which a read-only
+  open refuses. While no client is active, mural records nothing; murmur's own tmux status bar
+  or dash still do.
+- **Identity without the legacy migration.** mural calls `loadIdentity()` only once
+  `<stateDir>/identity.json` exists, so the murmur2 migration branch is never reached; a missing
+  file maps to `not_initialized`. **Residual ask (small):** a pure `readIdentity()` in the SDK, so
+  mural need not know the identity file's name.
 
 ## 6. mu: no query for ops by actor session, intent and workstream
 

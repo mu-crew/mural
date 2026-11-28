@@ -1,10 +1,13 @@
-// murmur-adapter: SDK reads through a read-only store (version check, glance); no raw SQL.
-// Anything that may write goes through the murmur CLI: `murmur status --json --cached` (its
-// local read syncs pane bookkeeping; --cached never reaches a peer) and `murmur collect`. No
-// writable SDK handle, and no in-process `loadIdentity` (it can migrate a legacy identity):
-// the CLI reports an uninitialised node itself. Interim until murmur ships a pure read
-// (docs/upstream-asks.md #5).
+// murmur-adapter: every read is in process through the SDK on a read-only store (version
+// check, status, glance); no raw SQL, no writable SDK handle. Status is murmur 3.1's pure
+// `readStatus` (`peekLocal`: the tmux / Rex collectors plus the recorded ages, nothing synced,
+// cached or migrated; docs/upstream-asks.md #5). The one write, `murmur collect`, stays on the
+// CLI: its local read is what records sightings and crashes, and it creates or upgrades the
+// store on a fresh `murmur init` / after a murmur upgrade.
+
 import { execFile } from "node:child_process";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
 import * as sdk from "@mu-crew/murmur";
 import type { AdapterHealth } from "../../shared/types.js";
 import { buildEnv } from "../actions.js";
@@ -14,10 +17,21 @@ export const COLLECT_FLOOR_MS = 15_000;
 
 type Store = ReturnType<typeof sdk.openStore>;
 
+/**
+ * This node's identity, or null when it has none. `loadIdentity` alone would migrate a
+ * legacy (murmur2) identity into place when identity.json is missing; that is a write, so
+ * it is only called once the file exists (then it is a plain read). UPSTREAM GAP (murmur):
+ * no pure identity read; see docs/upstream-asks.md #5.
+ */
+export function readIdentity(): sdk.NodeIdentity | null {
+  return existsSync(join(sdk.stateDir(), "identity.json")) ? sdk.loadIdentity() : null;
+}
+
 export interface MurmurDeps {
   openStore: () => Store;
-  /** One local status read out of process; default `murmur status --json`. */
-  runStatus: () => Promise<sdk.Status>;
+  readIdentity: () => sdk.NodeIdentity | null;
+  /** The pure status read; default `sdk.readStatus` (never writes, never reaches a peer). */
+  readStatus: (store: Store, identity: sdk.NodeIdentity, now: number) => Promise<sdk.ReadStatus>;
   glance: typeof sdk.glance;
   /** Runs one collection pass out of process; default `murmur collect --quiet --floored`. */
   runCollect: () => Promise<void>;
@@ -32,7 +46,7 @@ const sameServer = (a: sdk.PaneView["server"], b: sdk.PaneView["server"]): boole
   JSON.stringify(a) === JSON.stringify(b);
 
 export interface MurmurAdapter {
-  readStatus(): Promise<{ health: AdapterHealth; status: sdk.Status | null }>;
+  readStatus(): Promise<{ health: AdapterHealth; status: sdk.ReadStatus | null }>;
   readGlance(target: GlanceTarget, lines?: number): string | null;
   /** Resolves true when a collect ran, null when skipped (inactive, floored, or in flight). */
   maybeCollect(active?: boolean): Promise<true | null>;
@@ -42,32 +56,8 @@ export interface MurmurAdapter {
 
 const defaults: MurmurDeps = {
   openStore: () => sdk.openStore({ readonly: true }),
-  runStatus: () =>
-    new Promise<sdk.Status>((resolve, reject) => {
-      execFile(
-        "murmur",
-        ["status", "--json", "--cached"],
-        { timeout: 10_000, maxBuffer: 32 * 1024 * 1024, encoding: "utf8", env: buildEnv() },
-        (err, stdout, stderr) => {
-          if (err) {
-            const out = `${stdout ?? ""}${stderr ?? ""}`.trim();
-            // murmur exits 4 on a store from a newer murmur (src/cli-main.ts `tooNew`).
-            if ((err as { code?: unknown }).code === 4)
-              return reject(Object.assign(new Error(out), { code: "MURMUR_STORE_TOO_NEW" }));
-            return reject(
-              /not initiali[sz]ed/i.test(out)
-                ? Object.assign(new Error(out), { code: "MURMUR_NOT_INITIALIZED" })
-                : err,
-            );
-          }
-          try {
-            resolve(JSON.parse(stdout) as sdk.Status);
-          } catch (e) {
-            reject(e);
-          }
-        },
-      );
-    }),
+  readIdentity,
+  readStatus: (store, identity, now) => sdk.readStatus(store, identity, now),
   glance: sdk.glance,
   runCollect: () =>
     new Promise<void>((resolve, reject) => {
@@ -85,7 +75,8 @@ const defaults: MurmurDeps = {
 export function createMurmurAdapter(overrides: Partial<MurmurDeps> = {}): MurmurAdapter {
   const d: MurmurDeps = { ...defaults, ...overrides };
   let store: Store | null = null;
-  let lastStatus: sdk.Status | null = null;
+  let identity: sdk.NodeIdentity | null = null;
+  let lastStatus: sdk.ReadStatus | null = null;
   let lastHealth: AdapterHealth = { status: "ok" };
   let lastCollectAt = Number.NEGATIVE_INFINITY;
   let collecting: Promise<void> | null = null;
@@ -98,52 +89,50 @@ export function createMurmurAdapter(overrides: Partial<MurmurDeps> = {}): Murmur
     return { status: "io_error", message };
   };
 
-  // Read-only, opened once and reused (version check + glance). murmur 3.0's in-process
-  // `localStatus` would `syncLocal` (a write), so status comes from the CLI instead.
-  function ensureStore(): Store | null {
-    if (store) return store;
+  const dropStore = () => {
+    const broken = store as (Store & { close?: () => void }) | null;
+    store = null;
     try {
-      store = d.openStore();
-      return store;
-    } catch (e) {
-      const code = (e as NodeJS.ErrnoException | null)?.code;
-      lastHealth =
-        code === "ENOENT" || code === "SQLITE_CANTOPEN"
-          ? { status: "not_initialized", message: "murmur store not found; run `murmur init`" }
-          : fail(e);
-      return null;
+      broken?.close?.();
+    } catch {
+      // already unusable
     }
-  }
+  };
 
-  async function readStatus(): Promise<{ health: AdapterHealth; status: sdk.Status | null }> {
+  async function readStatus(): Promise<{ health: AdapterHealth; status: sdk.ReadStatus | null }> {
+    lastStatus = null;
     try {
-      // The CLI first: on a fresh `murmur init` it creates the store (or reports "not
-      // initialised"); the read-only store is then opened for the version check and glance.
-      const status = await d.runStatus();
-      const s = ensureStore();
-      if (!s && lastHealth.status === "version_mismatch") {
-        lastStatus = null;
+      identity = d.readIdentity();
+      if (!identity) {
+        lastHealth = {
+          status: "not_initialized",
+          message: "murmur is not initialised; run `murmur init`",
+        };
         return { health: lastHealth, status: null };
       }
-      lastStatus = status;
-      lastHealth = { status: "ok" };
-      return { health: lastHealth, status };
-    } catch (e) {
-      lastHealth =
-        (e as { code?: string }).code === "MURMUR_NOT_INITIALIZED"
-          ? { status: "not_initialized", message: "murmur is not initialised; run `murmur init`" }
-          : (e as { code?: string }).code === "MURMUR_STORE_TOO_NEW"
-            ? { status: "version_mismatch", message: (e as Error).message }
-            : fail(e);
-      lastStatus = null;
-      // Drop a possibly broken handle so the next tick reopens cleanly.
-      const broken = store as (Store & { close?: () => void }) | null;
-      store = null;
-      try {
-        broken?.close?.();
-      } catch {
-        // already unusable
+      if (!store) {
+        try {
+          // Read-only, opened once and reused: no migration, no reset, no journal change.
+          store = d.openStore();
+        } catch (e) {
+          const code = (e as NodeJS.ErrnoException | null)?.code;
+          lastHealth =
+            code === "ENOENT" || code === "SQLITE_CANTOPEN"
+              ? {
+                  status: "not_initialized",
+                  message: "murmur store not created yet; the next `murmur collect` creates it",
+                }
+              : fail(e);
+          return { health: lastHealth, status: null };
+        }
       }
+      lastStatus = await d.readStatus(store, identity, d.now());
+      lastHealth = { status: "ok" };
+      return { health: lastHealth, status: lastStatus };
+    } catch (e) {
+      lastHealth = fail(e);
+      // Drop a possibly broken handle so the next tick reopens cleanly.
+      dropStore();
       return { health: lastHealth, status: null };
     }
   }
@@ -170,7 +159,10 @@ export function createMurmurAdapter(overrides: Partial<MurmurDeps> = {}): Murmur
       }
     },
     async maybeCollect(active = true) {
-      if (!active || !store || collecting) return null;
+      // The CLI creates a missing store and upgrades an older one; it cannot help a node
+      // with no identity or a store from a newer murmur.
+      if (!active || !identity || lastHealth.status === "version_mismatch" || collecting)
+        return null;
       const now = d.now();
       if (now - lastCollectAt < COLLECT_FLOOR_MS) return null;
       lastCollectAt = now;
