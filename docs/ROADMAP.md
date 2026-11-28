@@ -125,8 +125,11 @@ Shipped from dogfooding v0.4.0 on the `mural-demo` playground and live crews.
 
 Approved design: [`docs/design/fork-split-join-spec.md`](design/fork-split-join-spec.md) (tournament, refutations and council in [`design/fsj-tournament/`](design/fsj-tournament/)).
 
-- **Slice 1a (mural only):** actor env scrub; transcript-reader fixes (`⇠` only on the active branch, no wake pointers, `codemode` call ids, `answered ●`); Join Review (paged roster, 2 previews, `JOIN [v1]`); landing ladder + `L` attest; client-side close guard; `LAUNCH [v1]` on the Goal.
-- **Slice 1b (mural only, behind smoke tests):** `f` whole-session fork, `s` waves (`mural:<id>`) and subtasks (worktrees default-on, capped), `p` Promote, `R` relay.
+- **Slice 1a (mural only, done 2026-11-28):** actor env scrub; transcript-reader fixes (`⇠` only on the active branch and only from structured delivery records; code-mode call ids unattributed until pi #16; `answered ●`); Join Review (paged roster, 2 previews, `JOIN [v1]` with a server-side dirty check, idempotent, `supersedes`); landing ladder on mu 6's `agent.close` landing record + `L` attest; client-side close guard (also re-run on the server for every close); `LAUNCH [v1]` slots matched exactly. Six adversarial review rounds: highs went 11 → 11 → ~5 → 4 → 3 → 3, then the user chose to ship with these **known issues (fix in Slice 2)**:
+  - **JOIN can miss a dirty worktree of a fork arm or subtask worker after a ghost-reap or `mu task release`.** Those worktrees are keyed by the worker's name, not the task's, and the agent row is gone. Fix: resolve the checkout by path (`sessionCwd` + `getWorktreeAt(cwd)`), or by the claim's agent. Round-6 client review 2.2.
+  - **`goalRevision` (GoalView) leaves out `ownerWorkstream` / `ownerIncarnation` / `setsUnreadable` / `slot.unknown`.** This is contrived: any mu change also moves `muSeqKey`, and the server re-runs the guard on POST. Round-6 client review 2.3.
+  - **Upstream residuals:** a namesake `agent.close` stays ambiguous (dashed) until mu #17; some delegate transitions move no `latestSeq` (mu #18); code-mode call ids (pi #16).
+- **Slice 1b (mural only, behind smoke tests):** Next set cards + `J`; `L` inside Join Review; `f` whole-session fork, `s` waves (`mural:<id>`) and subtasks (worktrees default-on, capped), `p` Promote, `R` relay.
 - **Slices 2–4:** upstream asks #8–#14, then the mural fallbacks they replace.
 
 ## Next: adopt the upstream asks (expected soon)

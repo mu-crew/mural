@@ -133,3 +133,4 @@ U1–U4 are small and independent (Slice 2); U5 is an external parallel track; U
 ## Amendments
 
 - **2026-11-28 (course check, user-approved).** Next set cards, `J` and `L` inside Join Review move to Slice 1b. Landing rung 1 needs a known base, from the live worktree or mu's `agent.close` landing record; no tip guessing. Delegate slots match by exact call id only. Returns come only from structured delivery records (mu #15 for keep-driving settles); code-mode call ids stay unattributed (pi #16). Evidence: the `COURSE CHECK 2026-11-27` note on `mural-fsj1a/fsj_slice1a`.
+- **2026-11-28 (Slice 1a shipped, user decision b).** Slice 1a ships with two known issues for Slice 2: JOIN can miss a dirty fork-arm or subtask worktree after a ghost-reap or release (round-6 client 2.2), and a GoalView refresh key gap (2.3, contrived). Details in `docs/ROADMAP.md` v0.5.
