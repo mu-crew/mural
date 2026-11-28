@@ -142,6 +142,7 @@ describe("extractCallLinks", () => {
         id: "k1", // abandoned arm
         parentId: "r1",
         content: `[mu] keep driving\n\nIts result:\n{"events":[{"kind":"delegate","ref":"delegate:${CALL}"}]}\n\nDelegate answer: call ${CALL}, task scratch/delegate_rev_1, done, REFUTED.\nreport`,
+        details: { shown: [CALL] },
       },
       msg("u2", "r1", { role: "user", content: "other way" }), // active leaf, sibling of k1
     ]).calls;
@@ -157,6 +158,7 @@ describe("extractCallLinks", () => {
         id: "k1",
         parentId: "r1",
         content: `[mu] keep driving\n\nIts result:\n{"events":[{"kind":"delegate","ref":"delegate:${CALL}"}]}\n\nDelegate answer: call ${CALL}, task scratch/delegate_rev_1, done, REFUTED.\nreport`,
+        details: { shown: [CALL] },
       },
     ]).calls;
     expect(m).toMatchObject({ returnEntryId: "k1", returnTurnId: "k1" });
@@ -251,53 +253,37 @@ describe("extractCallLinks", () => {
     expect(links.find((c) => c.callId === OLD)?.callerTurnId).toBeUndefined();
   });
 
-  it("only producer answer headers in a keep-driving settle are deliveries", () => {
+  it("a keep-driving settle delivers only its structured shown list, never what its text names", () => {
     const B = `${CALL}9`;
-    const links = extractCallLinks([
-      msg("a1", null, { role: "assistant", content: [call("tc1")] }),
-      msg("r1", "a1", result("tc1", CALL)),
-      {
-        type: "custom_message",
-        customType: "mu-keep-driving",
-        id: "k1",
-        parentId: "r1",
-        content: [
-          "[mu] keep driving",
-          "",
-          "Work you own is still running, so the settle ran `mu wait --ready --on-stall exit --json` for you. Its result:",
-          `{"events":[{"kind":"delegate","ref":"delegate:${CALL}"}]}`,
-          "",
-          `Delegate answer: call ${CALL}, task scratch/delegate_rev_1, done, CONFIRMED.`,
-          `I am done, but do not yet have the answer to B (call ${B}).`,
-          `- scratch/d2 done (call ${B})`,
-          "",
-          `Owed: 1 delegate still running (call ${B}).`,
-        ].join("\n"),
-      },
-    ]).calls;
-    expect(links.find((c) => c.callId === CALL)).toMatchObject({
+    const entry = (details?: unknown) => ({
+      type: "custom_message",
+      customType: "mu-keep-driving",
+      id: "k1",
+      parentId: "r1",
+      content: [
+        "[mu] keep driving",
+        "",
+        `{"events":[{"kind":"delegate","ref":"delegate:${CALL}"},{"kind":"delegate","ref":"delegate:${B}"}]}`,
+        "",
+        `Delegate answer: call ${CALL}, task scratch/delegate_rev_1, done, CONFIRMED.`,
+        "",
+        `Delegate answer: call ${B}, task scratch/d2, done, REFUTED.`,
+      ].join("\n"),
+      ...(details ? { details } : {}),
+    });
+    const links = (details?: unknown) =>
+      extractCallLinks([
+        msg("a1", null, { role: "assistant", content: [call("tc1")] }),
+        msg("r1", "a1", result("tc1", CALL)),
+        entry(details),
+      ]).calls;
+    expect(links().filter((c) => c.returnEntryId)).toEqual([]);
+    const shown = links({ shown: [CALL] });
+    expect(shown.find((c) => c.callId === CALL)).toMatchObject({
       returnEntryId: "k1",
       returnKind: "delegate_settle",
-      verdict: "CONFIRMED",
     });
-    const b = links.find((c) => c.callId === B);
-    expect(b?.returnEntryId).toBeUndefined();
-    expect(b?.verdict).toBeUndefined();
-  });
-
-  it("a header naming another task than the call's own is not its delivery", () => {
-    const [l] = extractCallLinks([
-      msg("a1", null, { role: "assistant", content: [call("tc1")] }),
-      msg("r1", "a1", result("tc1", CALL)),
-      {
-        type: "custom_message",
-        customType: "mu-keep-driving",
-        id: "k1",
-        parentId: "r1",
-        content: `[mu] x\n\nIts result:\n{"firing":{"kind":"delegate","ref":"delegate:${CALL}"}}\n\nDelegate answer: call ${CALL}, task scratch/other_task, done.`,
-      },
-    ]).calls;
-    expect(l?.returnEntryId).toBeUndefined();
+    expect(shown.find((c) => c.callId === B)).toBeUndefined();
   });
 
   it("an unrecorded whole answer (structured call_id) is a delivery", () => {
@@ -465,27 +451,28 @@ describe("keep-driving deliveries (mu's own settleBody)", () => {
   const returned = (calls: ReturnType<typeof linksFor>) =>
     calls.filter((c) => c.returnEntryId === "k1").map((c) => c.callId);
 
-  it("a report quoting another call's exact header after a blank line delivers only its own call", async () => {
-    const s = await settle([row(A, "delegate_a_1"), row(B, "delegate_b_1")], [A], {
-      [A]: quote(B, "delegate_b_1"),
-    });
-    expect(s.shown).toEqual([A]);
-    expect(s.content).toContain(`\n\nDelegate answer: call ${B}, task scratch/delegate_b_1, done.`);
-    expect(returned(linksFor(s.content))).toEqual([A]);
-  });
-
-  it("a wave settle delivers each shown call, never a pending sibling quoted in a report", async () => {
+  it("a wave summary listing an unshown finished sibling never marks it returned", async () => {
     const rows = [
       row(A, "delegate_a_1", "done", "w1"),
       row(B, "delegate_b_1", "done", "w1"),
-      row(C, "delegate_c_1", "running", "w1"),
+      row(C, "delegate_c_1", "done", "w1"),
     ];
-    const s = await settle(rows, [A, B], {
-      [A]: quote(C, "delegate_c_1"),
-      [B]: "B's answer",
+    const s = await settle(rows, [A], { [A]: quote(C, "delegate_c_1") });
+    expect(s.shown).toEqual([A]);
+    expect(s.content).toContain(`(call ${C})`);
+    expect(returned(linksFor(s.content))).not.toContain(C);
+    expect(returned(linksFor(s.content, { shown: s.shown }))).toEqual([A]);
+  });
+
+  it("a legacy entry with answer headers and no structured list marks nothing returned", async () => {
+    const s = await settle([row(A, "delegate_a_1"), row(B, "delegate_b_1")], [A, B], {
+      [A]: "a",
+      [B]: "b",
     });
-    expect(s.shown).toEqual([A, B]);
-    expect(returned(linksFor(s.content)).sort()).toEqual([A, B]);
+    expect(s.content).toContain(`Delegate answer: call ${A}, task scratch/delegate_a_1, done`);
+    const calls = linksFor(s.content);
+    expect(returned(calls)).toEqual([]);
+    expect(calls.every((c) => c.returnEntryId === undefined && c.verdict === undefined)).toBe(true);
   });
 
   it("a structured shown list on the entry is the only delivery record", async () => {
@@ -493,8 +480,8 @@ describe("keep-driving deliveries (mu's own settleBody)", () => {
       [A]: "a",
       [B]: "b",
     });
-    expect(returned(linksFor(s.content)).sort()).toEqual([A, B]);
     expect(returned(linksFor(s.content, { shown: [A] }))).toEqual([A]);
+    expect(returned(linksFor(s.content, { calls: [B] }))).toEqual([B]);
   });
 });
 

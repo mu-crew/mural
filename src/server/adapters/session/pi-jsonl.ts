@@ -77,77 +77,16 @@ const RETURN_MESSAGES = new Set(["mu-delegate", "mu-keep-driving", "mu-return"])
 export const isReturnMessage = (e: Json): boolean =>
   e.type === "custom_message" && RETURN_MESSAGES.has(e.customType);
 
-const CALL_ID = /pi:[0-9a-f]{8}-[0-9a-f-]{27}:[A-Za-z0-9]+-\d+/.source;
-/** mu's settle answer header (extension/settle-events.ts `answerBlock` / `unreadable`), a block's first line. */
-const ANSWER_HEAD_RE = new RegExp(
-  `^Delegate answer: call (${CALL_ID})(?:, task (\\S+), [a-z]+\\b|\\. Its row is unreadable here)`,
-  "i",
-);
-/** Producer-owned id lines of a settle's head and wave summaries (settle-events.ts `lineOf`, `waveSummary`). */
-const EVENT_LINE_RE = new RegExp(
-  `^- delegate (?:call (${CALL_ID}): row unreadable|.*\\(call (${CALL_ID})\\) )`,
-  "i",
-);
-const WAVE_ROW_RE = new RegExp(`^- \\S+: (.+) \\(call (${CALL_ID})\\)$`, "i");
-/** A wave row not shown as an answer: pending or refused (settle-events.ts PENDING_STATES). */
-const UNSHOWN_ROW_RE = /^(?:queued|starting|running|recording|REFUSED\b)/;
 const VERDICT_RE = /\b(CONFIRMED|REFUTED|UNVERIFIED)\b/;
-
-/**
- * The calls a `mu-keep-driving` settle without structured ids delivered, from its text
- * (mu extension/nudge.ts: lead, blank, `settleBody` head, then blank-separated blocks).
- * Everything before the first answer header is mu's own words (lead, head, wave
- * summaries); report bodies only follow it. So an answer header counts only when it
- * starts a block, names the call's own task, and that head names the same call as
- * consumed: an event line, the printed wait result's events / firing, or a finished wave
- * row. A header quoted inside another call's report never proves anything by itself.
- */
-function keepDrivingDelivered(content: string, taskOf: (id: string) => string | undefined) {
-  const lines = content.split("\n");
-  const head = (i: number) =>
-    (i === 0 || lines[i - 1] === "") && ANSWER_HEAD_RE.exec(lines[i] ?? "");
-  const first = lines.findIndex((_, i) => head(i));
-  if (first < 0) return [];
-  const consumed = new Set<string>();
-  for (const line of lines.slice(0, first)) {
-    const ev = EVENT_LINE_RE.exec(line);
-    const row = WAVE_ROW_RE.exec(line);
-    const id =
-      ev?.[1] ?? ev?.[2] ?? (row && !UNSHOWN_ROW_RE.test(row[1] ?? "") ? row[2] : undefined);
-    if (id) consumed.add(id.toLowerCase());
-    if (!line.startsWith("{")) continue;
-    let d: Json;
-    try {
-      d = JSON.parse(line);
-    } catch {
-      continue;
-    }
-    // mu's consumed events: `events` (the batch, already cut to what was consumed), else `firing`.
-    const evs: Json[] = Array.isArray(d?.events) ? d.events : d?.firing ? [d.firing] : [];
-    for (const e of evs)
-      if (e?.kind === "delegate" && typeof e.ref === "string" && e.ref.startsWith("delegate:"))
-        consumed.add(e.ref.slice("delegate:".length).toLowerCase());
-  }
-  const out: { id: string; line: string }[] = [];
-  for (let i = first; i < lines.length; i++) {
-    const h = head(i);
-    const id = h ? h[1] : undefined;
-    if (!h || !id || !consumed.has(id.toLowerCase())) continue;
-    const task = taskOf(id);
-    if (h[2] && task && h[2] !== task) continue;
-    out.push({ id, line: lines[i] as string });
-  }
-  return out;
-}
 
 /**
  * Exact `call_id` -> caller turn / return links from a pi transcript: `mu_delegate`
  * toolCall + toolResult pairs, and deliveries only from producer-owned records: the
  * structured ids of `mu-delegate` messages (answers shown; wakes and "Interrupted ...
- * dropped" notices are not deliveries), a settle's structured `shown` / `calls` when it
- * has them, else mu's answer headers corroborated by the settle's own head
- * (`keepDrivingDelivered`). Report text, branch summaries and `mu-return` (a mural relay,
- * its own state) never deliver. Calls issued inside `codemode` get no caller turn: its
+ * dropped" notices are not deliveries) and a keep-driving settle's structured `shown` /
+ * `calls`. A settle without one delivers nothing ("return not recorded"): its text is
+ * never read. Report text, branch summaries and `mu-return` (a mural relay, its own
+ * state) never deliver. Calls issued inside `codemode` get no caller turn: its
  * result records how many tools ran, never which call id each returned, and its output
  * is the script's own text. No timestamps, no heuristics.
  */
@@ -262,21 +201,13 @@ export function extractCallLinks(entries: Json[]): SessionLinks {
       for (const id of shown)
         if (typeof id === "string") deliver(id, e, "delegate_settle", content);
     } else if (e.type === "custom_message" && e.customType === "mu-keep-driving") {
-      // Settle deliveries ride the keep-driving nudge. A structured list of the calls it
-      // showed (`details.shown` / `details.calls`, settleBody's `shown`) is the only record
-      // when present; mu's entry carries none today, so its text is read (see above).
+      // Settle deliveries ride the keep-driving nudge. Only a structured list of the calls
+      // it showed (`details.shown` / `details.calls`) is a record; mu's entry() writes none
+      // yet (mu #15), so those settles stay "return not recorded".
       const content = typeof e.content === "string" ? e.content : "";
-      const listed = Array.isArray(e.details?.shown)
-        ? (e.details.shown as unknown[])
-        : Array.isArray(e.details?.calls)
-          ? (e.details.calls as unknown[])
-          : undefined;
-      if (listed) {
-        for (const id of listed)
-          if (typeof id === "string") deliver(id, e, "delegate_settle", content);
-      } else
-        for (const d of keepDrivingDelivered(content, (id) => calls.get(id)?.delegateTask))
-          deliver(d.id, e, "delegate_settle", d.line);
+      const listed = Array.isArray(e.details?.shown) ? e.details.shown : e.details?.calls;
+      for (const id of Array.isArray(listed) ? listed : [])
+        if (typeof id === "string") deliver(id, e, "delegate_settle", content);
     }
   }
   return { calls: [...calls.values()] };
