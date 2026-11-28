@@ -22,7 +22,7 @@ Recorded 2026-11-27, against `mu` 5.7.0 and `murmur` 3.0 in `/Users/mtrojer/hack
 | 12 | pi | `pi --fork <src> --at-entry / --before-entry <id> --session-id <uuid>`, `originEntryId` in the header, prompt-1 flush (fsj U5) | Missing feature | Forwarded to pi as an external ask, with the requirement that a fork emits its own OSC 7577 resume record (Rex / vtmux restore) |
 | 13 | mu | Typed action context `{initiator, onBehalfOf, origin, actionId}` on register / spawn / note (fsj U6) | Missing provenance | Needs a design first (sync v3, shared with #14) |
 | 14 | mu | Typed `DecisionSet` + per-unit landing receipt, sync v3 (fsj U7) | Missing record | Needs a design first (sync v3, shared with #13) |
-| 15 | mu | Keep-driving settle entries carry the structured list of shown answers (`details.shown`) | Missing record: returns from settles are corroborated from text | Fixed on mu main (`d8315f6c`, by the mural session after crew-rex was torn down), unreleased; live once the mu pi extension is reinstalled |
+| 15 | mu | Keep-driving settle entries carry the structured list of shown answers (`details.shown`) | Missing record: returns from settles are corroborated from text | Resolved in mu 6.0.1 (`d8315f6c`); mural reads `details.shown` (`fd3f886`) |
 | 16 | pi | Code mode records each nested tool's result id (e.g. `mu_delegate`'s `call_id`) in `details.calls[]` | Missing record: code-mode-issued calls have no caller turn | Open |
 | 17 | mu | `agent.close` op payload names the agent's workstream and incarnation (agent id) | Ambiguity: a namesake close in another workstream can't be told apart | Open |
 
