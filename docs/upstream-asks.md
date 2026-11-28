@@ -24,6 +24,7 @@ Recorded 2026-11-27, against `mu` 5.7.0 and `murmur` 3.0 in `/Users/mtrojer/hack
 | 14 | mu | Typed `DecisionSet` + per-unit landing receipt, sync v3 (fsj U7) | Missing record | Needs a design first (sync v3, shared with #13) |
 | 15 | mu | Keep-driving settle entries carry the structured list of shown answers (`details.shown`) | Missing record: returns from settles are corroborated from text | Fixed on mu main (`d8315f6c`, by the mural session after crew-rex was torn down), unreleased; live once the mu pi extension is reinstalled |
 | 16 | pi | Code mode records each nested tool's result id (e.g. `mu_delegate`'s `call_id`) in `details.calls[]` | Missing record: code-mode-issued calls have no caller turn | Open |
+| 17 | mu | `agent.close` op payload names the agent's workstream and incarnation (agent id) | Ambiguity: a namesake close in another workstream can't be told apart | Open |
 
 Status updated 2026-11-27 against mu main `a3003d25` and murmur main `61d4824`, neither
 published to npm yet. mural uses the SDKs through `file:` links to the sibling repos and the
@@ -261,4 +262,14 @@ Recorded from the approved [fork / split / join spec](design/fork-split-join-spe
 **Ask.** Record each nested tool's structured result details (at least `mu_delegate`'s `call_id`) in `details.calls[]`. Or mu could store the caller's tool call id on the call row.
 
 **Verify.** A code-mode script that issues two `mu_delegate` calls leaves both call ids in its tool result details.
+
+## 17. mu: `agent.close` records only the agent's bare name
+
+**What breaks.** `closePayload(text, name, landing)` (`src/worktree.ts`) writes `{text, name, landing}`. The op's workstream is the closing session's, not necessarily the agent's, and it carries no agent incarnation. mural ties a task's landing to its claimant by `task.claim`: the actor is the agent name and `owner_id` is the incarnation. But it can't prove which `agent.close` belongs to that incarnation when an agent with the same name in another workstream also closes.
+
+**mural today** (`14836c0`). It takes the single `agent.close` of that name in the window between the claim and the next claim or release. Zero or several candidates, a prose close, or a claimant still registered all mean no record (dashed, needs `L`). Residual: if the claimant's row vanished without its own close while exactly one namesake closed in the window, that close is taken.
+
+**Ask.** Add `workstream` (the agent's) and `agent_id` (the incarnation that `task.claim` records as `owner_id`) to the `agent.close` payload, and expose them from `readCloseLanding`.
+
+**Verify.** Two agents named `worker` in workstreams `x` and `w` both close. Each `agent.close` names its own workstream and agent id.
 
