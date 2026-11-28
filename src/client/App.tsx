@@ -833,6 +833,7 @@ export function App() {
               agentState={findAgent(detail.sessionKey)?.state}
               agentRole={findAgent(detail.sessionKey)?.role}
               goal={goal ? { workstream: goal.workstream, id: goal.id } : undefined}
+              refreshKey={muKey}
               crumbs={
                 detail.workstream && detail.current
                   ? {
@@ -867,6 +868,13 @@ export function App() {
                 workstream={goal.workstream}
                 id={goal.id}
                 review={goal.review}
+                onReviewLeft={() =>
+                  setGoal((g) => {
+                    if (!g?.review) return g;
+                    const { review: _r, ...rest } = g;
+                    return rest;
+                  })
+                }
                 selected={goal.selected}
                 agents={allAgents}
                 steerFor={steerFor}

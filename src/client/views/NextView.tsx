@@ -94,9 +94,11 @@ export function NextView({
   const [status, setStatus] = useState<{ id: string; tone: Tone; text: string } | null>(null);
   const [pending, setPending] = useState<string | null>(null);
   // Rows: set cards first (indices 0..cards-1), then the items.
-  const cards = filter.kind
-    ? []
-    : fuzzyFilter(sets, filter.query ?? "", (c) => `${c.key} ${c.set.kind} set ${c.reason}`);
+  // Set cards are mu Goal sets: hidden under a kind filter and under the murmur-only chip.
+  const cards =
+    filter.kind || filter.source === "murmur"
+      ? []
+      : fuzzyFilter(sets, filter.query ?? "", (c) => `${c.key} ${c.set.kind} set ${c.reason}`);
   const shown = filterNext(items, filter);
   const total = cards.length + shown.length;
   const sel = Math.min(index, Math.max(total - 1, 0));

@@ -3,7 +3,7 @@
 // selected entry that is not the active leaf (entry-level fork waits on pi ask #12), and
 // reports each arm. A pinned fork's slots stay "launch requested" (dashed) on the Goal until
 // observed; an unpinned fork writes nothing to mu and shows on this thread's Context shelf.
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   DEFAULT_ARMS,
   type ForkContext,
@@ -62,11 +62,44 @@ export function rememberUnpinned(parent: string, sessionKeys: string[]) {
   saveShelf([...loadShelf(), ...sessionKeys.map((sessionKey) => ({ sessionKey, parent, at }))]);
 }
 
-function ShelfRow({ item, onOpen }: { item: ShelfItem; onOpen?: (key: string) => void }) {
-  const t = useJson<ConversationTree>(`/api/sessions/${encodeURIComponent(item.sessionKey)}`);
+/** How often an unobserved shelf row re-reads its child (pi may flush the file late). */
+export const SHELF_POLL_MS = 3000;
+/** Polling stops this long after the launch; the refresh key still re-reads after that. */
+const SHELF_POLL_FOR_MS = 10 * 60_000;
+
+function ShelfRow({
+  item,
+  onOpen,
+  refreshKey,
+}: {
+  item: ShelfItem;
+  onOpen?: ((key: string) => void) | undefined;
+  refreshKey?: string | number | undefined;
+}) {
+  // Until observed, re-read on the app's refresh key and on a slow poll (the child's
+  // transcript appears some time after the spawn, and a miss is cached server-side briefly).
+  const [poll, setPoll] = useState(0);
+  const [seen, setSeen] = useState(false);
+  const t = useJson<ConversationTree>(
+    `/api/sessions/${encodeURIComponent(item.sessionKey)}`,
+    seen ? "observed" : `${refreshKey ?? ""}:${poll}`,
+  );
   // Observed only by the child's own header: its fork parent is this thread.
   const observed =
     t.state === "ok" && t.data.forkedFrom?.sessionKey?.toLowerCase() === item.parent.toLowerCase();
+  useEffect(() => {
+    if (observed) {
+      setSeen(true);
+      return;
+    }
+    const until = Date.parse(item.at) + SHELF_POLL_FOR_MS;
+    if (!(Date.now() < until)) return;
+    const id = setInterval(() => {
+      if (Date.now() < until) setPoll((n) => n + 1);
+      else clearInterval(id);
+    }, SHELF_POLL_MS);
+    return () => clearInterval(id);
+  }, [observed, item.at]);
   return (
     <li data-shelf-fork={item.sessionKey} className="text-xs">
       {observed ? (
@@ -95,9 +128,12 @@ function ShelfRow({ item, onOpen }: { item: ShelfItem; onOpen?: (key: string) =>
 export function ForkShelf({
   sessionKey,
   onOpenSession,
+  refreshKey,
 }: {
   sessionKey: string;
   onOpenSession?: ((key: string) => void) | undefined;
+  /** The app's refresh key (mu moved): unobserved rows re-read on it. */
+  refreshKey?: string | number | undefined;
 }) {
   const [items, setItems] = useState(() => loadShelf());
   useEffect(() => {
@@ -118,7 +154,7 @@ export function ForkShelf({
       </h3>
       <ul>
         {mine.map((i) => (
-          <ShelfRow key={i.sessionKey} item={i} onOpen={onOpenSession} />
+          <ShelfRow key={i.sessionKey} item={i} onOpen={onOpenSession} refreshKey={refreshKey} />
         ))}
       </ul>
       <button
@@ -133,6 +169,12 @@ export function ForkShelf({
 }
 
 // ---- dialog --------------------------------------------------------------------
+
+function newRequestId(): string {
+  return (
+    globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`
+  );
+}
 
 export function ForkDialog({
   sessionKey,
@@ -150,6 +192,11 @@ export function ForkDialog({
   post?: (path: string, body: unknown) => Promise<ActionResult>;
 }) {
   useEscapeCapture(true, onClose);
+  // Focus the first control so Enter / Space never hit the button behind the dialog.
+  const root = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    root.current?.querySelector<HTMLElement>("input:not([disabled]), textarea")?.focus();
+  }, []);
   const [goal] = useState(pinnedGoal);
   const qs = new URLSearchParams({ session: sessionKey });
   if (goal) {
@@ -164,6 +211,9 @@ export function ForkDialog({
   const [ws, setWs] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<ActionResult | null>(null);
+  // The one submitted request: a retry re-posts it verbatim (same request id), so a server
+  // that dedupes by id re-spawns only the failed arms under the same LAUNCH.
+  const sent = useRef<ForkRequest & { requestId: string }>(null);
 
   const pinned = !!goal && !!ctx?.pinned;
   const workstream = ws ?? (pinned && goal ? goal.workstream : (wsDefault ?? ""));
@@ -178,15 +228,28 @@ export function ForkDialog({
     !ctx.unforkable &&
     !leafMismatch &&
     !busy &&
-    !result?.ok &&
+    !result &&
     workstream.trim() !== "" &&
     arms.every((p) => p.trim() !== "") &&
     (!worktree || count <= wtMax);
 
-  const submit = async () => {
-    if (!ready || !entry) return;
+  const send = async (body: ForkRequest & { requestId: string }) => {
     setBusy(true);
-    const body: ForkRequest = {
+    const r = await post("fork", body);
+    setBusy(false);
+    setResult(r);
+    const d = r.data as ForkResultData | undefined;
+    if (d && !d.launch) {
+      const up = d.arms.filter((a) => a.status === "spawned").map((a) => `pi:${a.uuid}`);
+      const known = new Set(loadShelf().map((i) => i.sessionKey));
+      const fresh = up.filter((k) => !known.has(k));
+      if (fresh.length) rememberUnpinned(sessionKey, fresh);
+    }
+  };
+  const submit = async () => {
+    if (!ready || !entry || sent.current) return;
+    const body = {
+      requestId: newRequestId(),
       sessionKey,
       entryId: entry,
       workstream: workstream.trim(),
@@ -194,20 +257,27 @@ export function ForkDialog({
       ...(pinned && goal ? { goal } : {}),
       ...(worktree ? { worktree: true } : {}),
     };
-    const r = await post("fork", body);
-    setBusy(false);
-    setResult(r);
-    const d = r.data as ForkResultData | undefined;
-    if (d && !d.launch) {
-      const up = d.arms.filter((a) => a.status === "spawned").map((a) => `pi:${a.uuid}`);
-      if (up.length) rememberUnpinned(sessionKey, up);
-    }
+    sent.current = body;
+    await send(body);
   };
-  const data = result?.data as ForkResultData | undefined;
+  const data = result?.data as (ForkResultData & { requestId?: string }) | undefined;
+  // Retry only when the server echoed this request id: proof it dedupes by it (an old server
+  // would mint a second LAUNCH and re-spawn the arms that did start).
+  const retryable =
+    !busy &&
+    !!result &&
+    !result.ok &&
+    !!sent.current &&
+    data?.requestId === sent.current.requestId &&
+    data.arms.some((a) => a.status === "failed");
+  const retry = async () => {
+    if (retryable && sent.current) await send(sent.current);
+  };
 
   return (
     <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/50">
       <div
+        ref={root}
         role="dialog"
         aria-modal="true"
         aria-label="Fork conversation"
@@ -348,8 +418,19 @@ export function ForkDialog({
             onClick={onClose}
             className="rounded border border-zinc-700 px-2 py-0.5 hover:bg-zinc-800"
           >
-            {result?.ok ? "Close" : "Cancel"}
+            {result ? "Close" : "Cancel"}
           </button>
+          {retryable && (
+            <button
+              type="button"
+              data-fork-retry
+              onClick={() => void retry()}
+              title="Re-send this fork (same request id): only the failed arms are spawned again"
+              className="rounded border border-amber-600 px-2 py-0.5 text-amber-200 hover:bg-amber-900/40"
+            >
+              Retry failed arms
+            </button>
+          )}
           <button
             type="button"
             data-fork-submit

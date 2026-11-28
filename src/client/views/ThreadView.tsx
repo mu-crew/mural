@@ -132,6 +132,8 @@ export interface ThreadViewProps {
   agentRole?: AgentRoleInfo | undefined;
   /** The pinned Goal: `p` promotes this arm to a task blocking it. */
   goal?: { workstream: string; id: string } | undefined;
+  /** The app's refresh key (mu moved anywhere): the Context shelf re-reads on it. */
+  refreshKey?: string | number | undefined;
 }
 
 type StartComment = (p: PendingComment) => void;
@@ -598,6 +600,7 @@ function ThreadBody({
   agentState,
   agentRole,
   goal,
+  refreshKey,
 }: ThreadViewProps & {
   tree: ConversationTree;
   runningTool?: RunningTool | undefined;
@@ -1326,7 +1329,11 @@ function ThreadBody({
               )}
             </div>
           )}
-          <ForkShelf sessionKey={sessionKey} onOpenSession={onOpenSession} />
+          <ForkShelf
+            sessionKey={sessionKey}
+            onOpenSession={onOpenSession}
+            refreshKey={refreshKey}
+          />
 
           <ThreadReviewBar sessionKey={sessionKey} tree={tree} goal={goal} />
 

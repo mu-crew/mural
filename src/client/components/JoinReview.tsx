@@ -2,13 +2,14 @@
 // one recorded decision. Every candidate is decided explicitly (y keep / n drop / d defer);
 // `a` stays disabled until kept ∪ dropped ∪ deferred = candidates, so an unread, hidden or
 // untouched item is never an implicit drop (refutation r10). At most two full previews.
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { formatJoin, type Verdict } from "../../shared/conventions";
 import { latestAnswerNode } from "../../shared/relay";
 import type {
   ActionResult,
   ConversationTree,
   GoalSet,
+  GoalWave,
   SetSlot,
   TaskDetail,
 } from "../../shared/types";
@@ -63,52 +64,107 @@ export const latestAnswer = (
   from?: string,
 ): string | null => latestAnswerNode(t, from)?.text ?? null;
 
-function Preview({
-  slot,
-  onUnpin,
-  onShown,
-}: {
-  slot: SetSlot;
-  onUnpin: () => void;
-  onShown: (text: string) => void;
-}) {
-  const [ws, id] = (slot.taskKey ?? "").split("/");
+/** A task's frozen result: its latest report, else its close note (spec §5 preview). */
+function useTaskResult(taskKey: string | undefined) {
+  const [ws, id] = (taskKey ?? "").split("/");
   const task = useJson<TaskDetail>(
-    slot.taskKey && ws && id
-      ? `/api/tasks/${encodeURIComponent(ws)}/${encodeURIComponent(id)}`
-      : null,
-  );
-  // A taskless fork arm: its answer lives in the session transcript.
-  const session = useJson<ConversationTree>(
-    !slot.taskKey && slot.sessionKey && slot.observed
-      ? `/api/sessions/${encodeURIComponent(slot.sessionKey)}`
-      : null,
+    taskKey && ws && id ? `/api/tasks/${encodeURIComponent(ws)}/${encodeURIComponent(id)}` : null,
   );
   const notes = task.state === "ok" ? [...(task.data.notes ?? [])].reverse() : [];
   const report = notes.find((n) => n.kind === "report");
   const close = report ? undefined : notes.find((n) => n.kind === "close");
-  // `thread:<key>@<entry>` is immutable: preview (and hash) that entry, never the moving leaf.
-  const entry = /^thread:[^@]+@(.+)$/.exec(slot.ref)?.[1];
-  const answer = session.state === "ok" ? latestAnswer(session.data, entry) : null;
   const shown = report
     ? { text: report.text, from: "report", frozen: true }
     : close
       ? { text: close.text, from: "close note (no report)", frozen: true }
-      : answer !== null
-        ? entry
-          ? { text: answer, from: `answer at entry ${entry}`, frozen: true }
-          : {
-              text: answer,
-              from: "latest answer on the active branch (moving: the ref names no entry, not hashed)",
-              frozen: false,
-            }
-        : null;
+      : null;
+  return { shown, loading: task.state === "loading" && !!taskKey };
+}
+
+/** Excerpt key of one member of a `wave:` slot (its evidence line is under the slot's ref). */
+const memberKey = (ref: string, callId: string) => `${ref}\u0000${callId}`;
+
+type Member = NonNullable<SetSlot["members"]>[number];
+
+/** One member of a `wave:` slot: its own task's report, hashed into the JOIN's evidence. */
+function MemberPreview({
+  member,
+  call,
+  onShown,
+}: {
+  member: Member;
+  call?: WaveCall | undefined;
+  onShown: (text: string) => void;
+}) {
+  const { shown, loading } = useTaskResult(member.taskKey);
+  const text = shown?.text;
+  useEffect(() => {
+    if (text !== undefined) onShown(text);
+  }, [text, onShown]);
+  return (
+    <section data-member-preview={member.callId} className="mt-1 border-t border-zinc-800 pt-1">
+      <header className="flex items-center gap-2 text-zinc-400">
+        <span className="font-mono text-zinc-200">{member.callId}</span>
+        {call?.label && <span>{call.label}</span>}
+        <span>{call ? memberState(call) : "not judging this goal: state not read here"}</span>
+        {shown && <span className="text-zinc-500">· {shown.from}</span>}
+      </header>
+      {shown ? (
+        <pre data-preview-body className="max-h-48 overflow-auto whitespace-pre-wrap text-zinc-300">
+          {shown.text}
+        </pre>
+      ) : (
+        <p data-member-missing className="text-zinc-500">
+          {loading ? "loading…" : `source missing: no report or close note on ${member.taskKey}`}
+        </p>
+      )}
+    </section>
+  );
+}
+
+function Preview({
+  slot,
+  calls,
+  onUnpin,
+  onShown,
+}: {
+  slot: SetSlot;
+  calls: ReadonlyMap<string, WaveCall>;
+  onUnpin: () => void;
+  onShown: (key: string, text: string) => void;
+}) {
+  const members = slot.members ?? [];
+  const task = useTaskResult(slot.taskKey);
+  // A taskless fork arm: its answer lives in the session transcript.
+  const session = useJson<ConversationTree>(
+    !slot.taskKey && !members.length && slot.sessionKey && slot.observed
+      ? `/api/sessions/${encodeURIComponent(slot.sessionKey)}`
+      : null,
+  );
+  // `thread:<key>@<entry>` is immutable: preview (and hash) that entry, never the moving leaf.
+  const entry = /^thread:[^@]+@(.+)$/.exec(slot.ref)?.[1];
+  const answer = session.state === "ok" ? latestAnswer(session.data, entry) : null;
+  const shown =
+    task.shown ??
+    (answer !== null
+      ? entry
+        ? { text: answer, from: `answer at entry ${entry}`, frozen: true }
+        : {
+            text: answer,
+            from: "latest answer on the active branch (moving: the ref names no entry, not hashed)",
+            frozen: false,
+          }
+      : null);
   // Only an excerpt of an immutable source is evidence: a moving leaf is shown, never hashed.
   const shownText = shown?.frozen ? shown.text : undefined;
   useEffect(() => {
-    if (shownText !== undefined) onShown(shownText);
-  }, [shownText, onShown]);
-  const loading = task.state === "loading" && !!slot.taskKey;
+    if (shownText !== undefined) onShown(slot.ref, shownText);
+  }, [shownText, onShown, slot.ref]);
+  const memberShown = useMemo(() => {
+    const m = new Map<string, (text: string) => void>();
+    for (const x of members) m.set(x.callId, (t) => onShown(memberKey(slot.ref, x.callId), t));
+    return m;
+  }, [members, onShown, slot.ref]);
   const sessionLoading = session.state === "loading" && !slot.taskKey && !!slot.sessionKey;
   return (
     <article
@@ -119,6 +175,9 @@ function Preview({
         <span className="font-mono text-zinc-200">{slot.ref}</span>
         <span className="text-zinc-400">{slotState(slot)}</span>
         {shown && <span className="text-zinc-500">· {shown.from}</span>}
+        {members.length > 0 && (
+          <span className="text-zinc-500">· {members.length} member reports</span>
+        )}
         <button
           type="button"
           onClick={onUnpin}
@@ -127,7 +186,18 @@ function Preview({
           unpin
         </button>
       </header>
-      {shown ? (
+      {members.length > 0 ? (
+        <div className="max-h-72 overflow-auto">
+          {members.map((m) => (
+            <MemberPreview
+              key={m.callId}
+              member={m}
+              call={calls.get(m.callId)}
+              onShown={memberShown.get(m.callId) as (text: string) => void}
+            />
+          ))}
+        </div>
+      ) : shown ? (
         <pre
           data-preview-body
           className="mt-1 max-h-72 overflow-auto whitespace-pre-wrap text-zinc-300"
@@ -138,7 +208,7 @@ function Preview({
         <p data-preview-missing className="mt-1 text-zinc-500">
           {!slot.observed
             ? "launch requested, not observed: no source yet"
-            : loading || sessionLoading
+            : task.loading || sessionLoading
               ? "loading…"
               : slot.taskKey
                 ? "source missing: no report or close note readable"
@@ -150,6 +220,57 @@ function Preview({
         </p>
       )}
     </article>
+  );
+}
+
+type WaveCall = GoalWave["calls"][number];
+
+/** A wave member's state, as its call row reads it (the roster buckets). */
+function memberState(c: WaveCall): string {
+  return BUCKET_LABEL[
+    rosterBucket({
+      callId: c.callId,
+      taskKey: c.taskKey,
+      state: c.state,
+      ...(c.verdict ? { verdict: c.verdict } : {}),
+    })
+  ].toLowerCase();
+}
+
+/** Verdict / "no verdict" and report length of one result (a delegate slot or a wave member). */
+function ResultFacts({
+  verdict,
+  state,
+  reportLength,
+  shownState,
+  callId,
+}: {
+  verdict?: string | undefined;
+  state?: string | undefined;
+  reportLength?: number | undefined;
+  shownState: string;
+  callId?: string | undefined;
+}) {
+  return (
+    <>
+      {verdict && !shownState.includes(verdict.toLowerCase()) && (
+        <span data-verdict-label>{verdict}</span>
+      )}
+      {!verdict && state === "done" && (
+        <span data-verdict-label="none" title="the result has no VERDICT line">
+          no verdict
+        </span>
+      )}
+      {reportLength !== undefined ? (
+        <span data-report-length className="text-zinc-500">
+          {reportLength} chars
+        </span>
+      ) : state === "done" && callId ? (
+        <span data-report-length className="text-zinc-500">
+          report missing
+        </span>
+      ) : null}
+    </>
   );
 }
 
@@ -168,10 +289,13 @@ export function JoinReview({
   keysEnabled = true,
   post = postAction,
   landing,
+  waves = [],
 }: {
   workstream: string;
   goal: string;
   set: GoalSet;
+  /** The Goal's waves: a `wave:` slot's member rows read their call facts from here. */
+  waves?: readonly GoalWave[];
   /** The Goal's landing read: `L` attests the focused row's code unit (spec §3, Slice 1b). */
   landing?: GoalLanding;
   onClose: () => void;
@@ -208,12 +332,13 @@ export function JoinReview({
   const complete = undecided.length === 0;
   const prior = new Map(set.decision?.entries.map((e) => [e.ref, e.verdict]));
   // Excerpts actually shown in a preview, by ref: hashed into the JOIN's evidence lines.
+  // A `wave:` slot's members are keyed memberKey(ref, callId).
   const excerpts = useRef(new Map<string, string>());
-  const shownBy = useMemo(() => {
-    const m = new Map<string, (text: string) => void>();
-    for (const s of set.slots) m.set(s.ref, (text) => excerpts.current.set(s.ref, text));
-    return m;
-  }, [set.slots]);
+  const onShown = useCallback((k: string, text: string) => excerpts.current.set(k, text), []);
+  const calls = useMemo(
+    () => new Map(waves.flatMap((w) => w.calls.map((c) => [c.callId, c] as const))),
+    [waves],
+  );
 
   // An Esc layer only while it has the keys: a peek opened over it (keysEnabled false) is
   // above it in the Esc order, and the review's keys are off until the peek closes.
@@ -249,10 +374,15 @@ export function JoinReview({
     if (!complete || busy) return;
     setBusy(true);
     const evidence = [];
-    for (const s of set.slots) {
-      const t = excerpts.current.get(s.ref);
-      if (t !== undefined) evidence.push({ ref: s.ref, sha256: await sha256(t) });
-    }
+    // A wave's members: one evidence line each, in member order, under the slot's ref (a JOIN
+    // names only the set's candidates).
+    for (const s of set.slots)
+      for (const k of s.members?.length
+        ? s.members.map((m) => memberKey(s.ref, m.callId))
+        : [s.ref]) {
+        const t = excerpts.current.get(k);
+        if (t !== undefined) evidence.push({ ref: s.ref, sha256: await sha256(t) });
+      }
     const text = formatJoin({
       set: set.id,
       ...(set.decision ? { supersedes: set.decision.seq } : {}),
@@ -288,13 +418,21 @@ export function JoinReview({
     if (u) setAttesting(u);
   };
   // `R`: the rows marked keep, else the focused row, to the set's asking thread.
+  // One relay in flight at a time: a double tap must not deliver the digest twice.
+  const relaying = useRef(false);
   const relay = async () => {
+    if (relaying.current) return;
     const kept = set.slots.filter((s) => decisions.get(s.ref) === "keep").map((s) => s.ref);
     const refs = kept.length ? kept : shown[at] ? [(shown[at] as SetSlot).ref] : [];
     if (!refs.length) return;
+    relaying.current = true;
     setRelayed({ ok: true, text: `relaying ${refs.length} result(s)…` });
-    const r = await post("relay", { workstream, goal, set: set.id, refs });
-    setRelayed({ ok: r.ok, text: relayResultText(r) });
+    try {
+      const r = await post("relay", { workstream, goal, set: set.id, refs });
+      setRelayed({ ok: r.ok, text: relayResultText(r) });
+    } finally {
+      relaying.current = false;
+    }
   };
 
   const act = useRef({ decide, pin, record, onNextSet, promote, attest, relay });
@@ -314,8 +452,10 @@ export function JoinReview({
       else if (e.key in KEY_VERDICT) act.current.decide(KEY_VERDICT[e.key] as Verdict);
       else if (e.key === "Enter" && !isInteractiveTarget(e.target)) act.current.pin();
       else if (e.key === "p") act.current.promote();
-      else if (e.key === "R") void act.current.relay();
-      else if (e.key === "L") act.current.attest();
+      else if (e.key === "R") {
+        // A held key auto-repeats: never a second relay.
+        if (!e.repeat) void act.current.relay();
+      } else if (e.key === "L") act.current.attest();
       else if (e.key === "]" || e.key === "[") {
         const d = e.key === "]" ? JOIN_PAGE : -JOIN_PAGE;
         setCursor(Math.max(0, Math.min(nav.current.shown - 1, Math.max(nav.current.at, 0) + d)));
@@ -389,54 +529,82 @@ export function JoinReview({
           const v = decisions.get(s.ref);
           const cur = shown[at]?.ref === s.ref;
           return (
-            <li
-              key={s.ref}
-              data-join-row={s.ref}
-              data-decision={v}
-              data-pinned={pins.includes(s.ref) ? "true" : undefined}
-              aria-current={cur ? "true" : undefined}
-              className={`flex items-center gap-2 border px-2 py-0.5 ${
-                cur ? "border-sky-500/70 bg-sky-500/10" : "border-transparent"
-              } ${s.observed ? "" : "border-dashed text-zinc-500"}`}
-            >
-              <span className="w-24 shrink-0 font-mono text-zinc-200">
-                {v ? (
-                  <span data-verdict={v} className={`mr-1 rounded border px-1 ${TONE[v]}`}>
-                    {v}
-                  </span>
-                ) : null}
-              </span>
-              <span className="font-mono">{s.ref}</span>
-              <span className="min-w-0 flex-1 truncate">{s.label ?? ""}</span>
-              <span
-                data-state
-                className={`rounded border px-1 ${s.observed ? "border-zinc-600" : "border-dashed border-zinc-600"}`}
+            <Fragment key={s.ref}>
+              <li
+                data-join-row={s.ref}
+                data-decision={v}
+                data-pinned={pins.includes(s.ref) ? "true" : undefined}
+                aria-current={cur ? "true" : undefined}
+                className={`flex items-center gap-2 border px-2 py-0.5 ${
+                  cur ? "border-sky-500/70 bg-sky-500/10" : "border-transparent"
+                } ${s.observed ? "" : "border-dashed text-zinc-500"}`}
               >
-                {slotState(s)}
-              </span>
-              {s.verdict && !slotState(s).includes(s.verdict.toLowerCase()) && (
-                <span data-verdict-label>{s.verdict}</span>
-              )}
-              {!s.verdict && s.via === "delegate" && s.state === "done" && !s.members && (
-                <span data-verdict-label="none" title="the result has no VERDICT line">
-                  no verdict
+                <span className="w-24 shrink-0 font-mono text-zinc-200">
+                  {v ? (
+                    <span data-verdict={v} className={`mr-1 rounded border px-1 ${TONE[v]}`}>
+                      {v}
+                    </span>
+                  ) : null}
                 </span>
-              )}
-              {s.reportLength !== undefined ? (
-                <span data-report-length className="text-zinc-500">
-                  {s.reportLength} chars
+                <span className="font-mono">{s.ref}</span>
+                <span className="min-w-0 flex-1 truncate">{s.label ?? ""}</span>
+                <span
+                  data-state
+                  className={`rounded border px-1 ${s.observed ? "border-zinc-600" : "border-dashed border-zinc-600"}`}
+                >
+                  {slotState(s)}
                 </span>
-              ) : s.via === "delegate" && s.state === "done" && s.callId ? (
-                <span data-report-length className="text-zinc-500">
-                  report missing
+                {!s.members && (
+                  <ResultFacts
+                    verdict={s.verdict}
+                    state={s.via === "delegate" ? s.state : undefined}
+                    reportLength={s.reportLength}
+                    shownState={slotState(s)}
+                    callId={s.callId}
+                  />
+                )}
+                <span data-receipts className="text-zinc-500">
+                  {s.observed ? `seen via ${s.via}` : "not observed"}
+                  {s.returned ? " · ⇠ returned" : ""}
+                  {prior.get(s.ref) ? ` · earlier: ${prior.get(s.ref)}` : ""}
                 </span>
-              ) : null}
-              <span data-receipts className="text-zinc-500">
-                {s.observed ? `seen via ${s.via}` : "not observed"}
-                {s.returned ? " · ⇠ returned" : ""}
-                {prior.get(s.ref) ? ` · earlier: ${prior.get(s.ref)}` : ""}
-              </span>
-            </li>
+              </li>
+              {s.members?.map((m) => {
+                const c = calls.get(m.callId);
+                return (
+                  <li
+                    key={m.callId}
+                    data-join-member={m.callId}
+                    className="flex items-center gap-2 px-2 py-0.5 pl-28 text-zinc-400"
+                  >
+                    <span className="font-mono">└ {m.callId}</span>
+                    <span className="min-w-0 flex-1 truncate">{c?.label ?? ""}</span>
+                    {c ? (
+                      <>
+                        <span data-state className="rounded border border-zinc-700 px-1">
+                          {memberState(c)}
+                        </span>
+                        <ResultFacts
+                          verdict={c.verdict}
+                          state={c.state}
+                          reportLength={c.reportLength}
+                          shownState={memberState(c)}
+                          callId={c.callId}
+                        />
+                      </>
+                    ) : (
+                      <span
+                        data-state="unread"
+                        title="this call judges no task in the Goal's cone: its state is not in the Goal read"
+                        className="rounded border border-dashed border-zinc-700 px-1"
+                      >
+                        state not read here · see preview
+                      </span>
+                    )}
+                  </li>
+                );
+              })}
+            </Fragment>
           );
         })}
         {shown.length === 0 && <li className="text-zinc-500">No candidates match.</li>}
@@ -473,8 +641,9 @@ export function JoinReview({
             <Preview
               key={s.ref}
               slot={s}
+              calls={calls}
               onUnpin={() => setPins((p) => p.filter((x) => x !== s.ref))}
-              onShown={shownBy.get(s.ref) as (text: string) => void}
+              onShown={onShown}
             />
           ))}
         </div>

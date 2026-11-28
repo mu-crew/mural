@@ -179,6 +179,8 @@ export function ThreadReviewBar({
   const origin = pi && answer ? `thread:${sessionKey.toLowerCase()}@${answer.id}` : null;
   const asker = tree.forkedFrom?.sessionKey;
   const act = useRef({ promote: () => {}, relay: async () => {} });
+  // One relay in flight at a time: a double tap must not deliver the answer twice.
+  const relaying = useRef(false);
   act.current.promote = () => {
     if (!goal) return setStatus({ ok: false, text: "p: pin a Goal first (the arm blocks it)" });
     if (!origin)
@@ -189,17 +191,25 @@ export function ThreadReviewBar({
   act.current.relay = async () => {
     if (!asker)
       return setStatus({ ok: false, text: "R: no asking thread (no fork parent recorded)" });
+    if (relaying.current) return;
+    relaying.current = true;
     setStatus({ ok: true, text: `relaying to ${asker}…` });
-    const r = await post("relay", { sessionKey });
-    setStatus({ ok: r.ok, text: relayResultText(r, asker) });
+    try {
+      const r = await post("relay", { sessionKey });
+      setStatus({ ok: r.ok, text: relayResultText(r, asker) });
+    } finally {
+      relaying.current = false;
+    }
   };
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.metaKey || e.ctrlKey || e.altKey || isTypingTarget(e.target)) return;
       if (modalOpen() || escapeLayerOpen()) return;
       if (e.key === "p") act.current.promote();
-      else if (e.key === "R") void act.current.relay();
-      else return;
+      else if (e.key === "R") {
+        // A held key auto-repeats: never a second relay.
+        if (!e.repeat) void act.current.relay();
+      } else return;
       e.preventDefault();
     };
     window.addEventListener("keydown", onKey);

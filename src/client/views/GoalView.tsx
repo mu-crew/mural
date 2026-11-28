@@ -17,7 +17,7 @@ import { LandingPanel, useGoalLanding } from "../components/LandingPanel";
 import { FileLinksContext } from "../components/Markdown";
 import { ProvenanceBands } from "../components/ProvenanceBands";
 import { ResizablePanel } from "../components/ResizablePanel";
-import { SplitLaunchModal } from "../components/SplitLaunchModal";
+import { GoalSplitErrors, SplitLaunchModal } from "../components/SplitLaunchModal";
 import { TopologyStrip } from "../components/TopologyStrip";
 import {
   CheckChip,
@@ -95,6 +95,9 @@ export interface GoalViewProps {
   onChanged?: () => void;
   /** Open with this set's Join Review (`J` on a Next set card). */
   review?: string | undefined;
+  /** The review opened from `review` was closed or left: the owner drops `review`, so a
+   *  remount (Esc back from a task or thread) never reopens it. */
+  onReviewLeft?: () => void;
 }
 
 /** A result exists (spec §2.5 available): a delegate is done, a task is closed. A fork arm's
@@ -353,6 +356,7 @@ export function GoalBody({
   onChanged,
   refreshKey,
   review,
+  onReviewLeft,
 }: GoalViewProps & { data: GoalData }) {
   const goalKey = data.goalKey;
   const goalStateKey = `goal:${goalKey}`;
@@ -446,6 +450,11 @@ export function GoalBody({
     : null;
   const [reviewId, setReviewId] = useState<string | null>(review ?? null);
   const reviewSet = sets.find((s) => s.id === reviewId);
+  const leftReview = useRef(onReviewLeft);
+  leftReview.current = onReviewLeft;
+  useEffect(() => {
+    if (review && reviewId !== review) leftReview.current?.();
+  }, [review, reviewId]);
   const setsRef = useRef(sets);
   setsRef.current = sets;
   // `v`: the next set after the last one reviewed (undecided first, else the next one), so
@@ -560,8 +569,10 @@ export function GoalBody({
         e.preventDefault();
         openRow(brushed);
       } else if (e.key === "z") setExpanded((x) => !x);
-      else if (e.key === "f") forkRow.current(brushed);
-      else if (e.key === "u") toGoal();
+      else if (e.key === "f") {
+        e.preventDefault();
+        forkRow.current(brushed);
+      } else if (e.key === "u") toGoal();
       else if (e.key === "s") {
         e.preventDefault();
         setSplitOpen(true);
@@ -833,6 +844,7 @@ export function GoalBody({
               })}
             </section>
           )}
+          <GoalSplitErrors goalKey={goalKey} sets={sets} refreshKey={refreshKey} />
           {(data.acceptances ?? []).map((a) => (
             <p
               key={a.seq}
@@ -849,6 +861,7 @@ export function GoalBody({
               workstream={workstream}
               goal={id}
               set={reviewSet}
+              waves={data.waves}
               keysEnabled={keysEnabled && !peek}
               landing={landing}
               onClose={() => setReviewId(null)}
@@ -1305,6 +1318,7 @@ export function GoalBody({
                 telemetry={peekAgent?.telemetry}
                 agentState={peekAgent?.state}
                 agentRole={peekAgent?.role}
+                refreshKey={refreshKey}
                 {...(peek.turn ? { turn: peek.turn } : {})}
                 onTurnChange={(t) => setPeek((p) => (p ? { ...p, turn: t } : p))}
                 onOpenPreview={(t) => openPeek({ ...peek, preview: t })}

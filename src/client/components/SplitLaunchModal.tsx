@@ -2,8 +2,8 @@
 // calls, run by mural's bounded runner) or Split -> subtasks (tasks blocking the Goal, workers in
 // worktrees, capped). Posts one `/api/actions/split` with a `mode`; the server writes LAUNCH [v1]
 // on the Goal first, so the set shows at once with its slots dashed until mu shows them.
-import { useState } from "react";
-import type { ActionResult } from "../../shared/types";
+import { useEffect, useRef, useState } from "react";
+import type { ActionResult, GoalSet } from "../../shared/types";
 import { describeResult, postAction } from "../lib/api";
 import { useEscapeCapture } from "../lib/useEscapeCapture";
 import { useJson } from "../lib/useJson";
@@ -64,10 +64,76 @@ export function buildSplitLaunch(f: {
   };
 }
 
-interface RunnerStatus {
+export interface RunnerStatus {
   cap: number;
   waves: { running: string[]; errors: Record<string, string> };
   subtasks: { spawning: string[]; errors: Record<string, string> };
+}
+
+/** How often the Goal re-reads the runner's errors while it has split sets. */
+export const SPLIT_POLL_MS = 5000;
+
+/** The runner's errors for `sets` only: wave calls by call id, subtask spawns by task key. */
+export function splitErrorsFor(
+  status: RunnerStatus,
+  sets: readonly GoalSet[],
+): { key: string; kind: "wave" | "subtasks"; message: string }[] {
+  const mine = new Set<string>();
+  for (const set of sets)
+    for (const s of set.slots) {
+      for (const m of s.members ?? []) mine.add(m.callId);
+      if (s.callId) mine.add(s.callId);
+      if (s.taskKey) mine.add(s.taskKey);
+      if (s.ref.startsWith("task:")) mine.add(s.ref.slice(5));
+    }
+  const pick = (kind: "wave" | "subtasks", errors: Record<string, string>) =>
+    Object.entries(errors)
+      .filter(([k]) => mine.has(k))
+      .map(([key, message]) => ({ key, kind, message }));
+  return [...pick("wave", status.waves.errors), ...pick("subtasks", status.subtasks.errors)];
+}
+
+/** The split runner's errors for this Goal's sets (they fail after the modal is gone). */
+export function GoalSplitErrors({
+  goalKey,
+  sets,
+  refreshKey,
+}: {
+  goalKey: string;
+  sets: readonly GoalSet[];
+  refreshKey?: string | number | undefined;
+}) {
+  const split = sets.filter((s) => s.kind === "wave" || s.kind === "subtasks");
+  const [poll, setPoll] = useState(0);
+  const any = split.length > 0;
+  useEffect(() => {
+    if (!any) return;
+    const id = setInterval(() => setPoll((n) => n + 1), SPLIT_POLL_MS);
+    return () => clearInterval(id);
+  }, [any]);
+  const status = useJson<RunnerStatus>(
+    any ? `/api/split/status?goal=${encodeURIComponent(goalKey)}` : null,
+    `${refreshKey ?? ""}:${poll}`,
+  );
+  if (status.state !== "ok") return null;
+  const errors = splitErrorsFor(status.data, split);
+  if (!errors.length) return null;
+  return (
+    <ul
+      data-goal-split-errors
+      role="alert"
+      aria-label="Split runner errors"
+      className="space-y-0.5 border-b border-zinc-800 px-3 py-1 text-[11px] text-red-300"
+    >
+      {errors.slice(0, 8).map((e) => (
+        <li key={`${e.kind}:${e.key}`}>
+          {e.kind === "wave" ? "wave run" : "worker spawn"}{" "}
+          <span className="font-mono">{e.key}</span>: {e.message}
+        </li>
+      ))}
+      {errors.length > 8 && <li>… {errors.length - 8} more</li>}
+    </ul>
+  );
 }
 
 const REPO_KEY = "mural.split.repo";
@@ -97,6 +163,11 @@ export function SplitLaunchModal({
   post?: (path: string, body: unknown) => Promise<ActionResult>;
 }) {
   useEscapeCapture(true, onClose);
+  // Focus the first control so Enter / Space never hit the button behind the modal.
+  const root = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    root.current?.querySelector<HTMLElement>("input:not([disabled]), textarea")?.focus();
+  }, []);
   const [mode, setMode] = useState<SplitMode>("wave");
   const [label, setLabel] = useState("");
   const [repo, setRepo] = useState(() => {
@@ -146,6 +217,7 @@ export function SplitLaunchModal({
   return (
     <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/50">
       <div
+        ref={root}
         role="dialog"
         aria-modal="true"
         aria-label="Split goal"
