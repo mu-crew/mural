@@ -2,6 +2,7 @@
 // execFile argv arrays (never a shell, never a mutating verb) and the pure close guard.
 import { execFile } from "node:child_process";
 import { realpath } from "node:fs/promises";
+import type { Landing } from "@mu-crew/mu";
 import { type Landed, parseLanded } from "../shared/conventions.js";
 import type { GoalData, WorkNode } from "../shared/types.js";
 
@@ -39,7 +40,6 @@ export const defaultGit: Git = (repo, args) =>
 const SHA_RE = /^[0-9a-f]{7,40}$/;
 const FULL_SHA = /^[0-9a-f]{40}$/;
 const REF_RE = /^[A-Za-z0-9_][A-Za-z0-9._/@+-]*$/;
-const NAME_RE = /^[a-z0-9_][a-z0-9_-]*$/;
 
 export const isSha = (s: string) => SHA_RE.test(s);
 export const isRef = (s: string) => REF_RE.test(s) && !s.includes("..");
@@ -85,7 +85,7 @@ export async function isAncestor(
   return r.code === 0 ? true : r.code === 1 ? false : null;
 }
 
-export type TipSource = "worktree" | "branch" | "note";
+export type TipSource = "worktree" | "close";
 export interface Tip {
   sha: string;
   source: TipSource;
@@ -100,42 +100,21 @@ export interface WorktreeFact {
   base: string;
 }
 
+/** The `agent.close` op of the task's last owner (SDK `readCloseLanding`, mu 6). */
+export interface CloseRecord {
+  agent: string;
+  /** null: the close handled no local tree. */
+  landing: Landing | null;
+}
+
 export interface TipInputs {
-  /** The selected target's checkout: where preserved branches and note shas resolve. */
-  repo?: string | undefined;
-  /** mu's worktree row for the task's agent, when it has one. */
+  /** mu's worktree row for the task's live agent, when it has one. */
   worktree?: WorktreeFact | null;
-  workstream: string;
-  agent?: string | null;
-  /** Agents that held the task before (note authors): after `mu agent close` clears the
-   *  owner, their preserved branches are still the unit's work. */
-  pastAgents?: readonly string[];
-  /** Task notes, oldest first. */
-  notes: { kind: string; text: string }[];
+  /** mu's close record of the task's past owner, when it has one. */
+  close?: CloseRecord | null;
 }
 
-/** Only explicitly marked shas count (`tip: <sha>`, `commit: <sha>`, `tip=<sha>`). */
-const MARK_RE = /\b(?:tip|commit)\s*[:=]\s*([0-9a-fA-F]{7,40})\b/g;
-/** mu's standard close note: `CLOSE: <sha> …` (the first token is the commit). */
-const CLOSE_RE = /^\s*CLOSE:\s*([0-9a-fA-F]{7,40})(?![0-9A-Za-z])/;
-
-/** Exact preserved branches `mu/<ws>/<agent>-<sha12>` (mu names a kept branch after the
- *  first 12 of its HEAD, so a longer agent name sharing the prefix never matches). */
-async function preservedBranches(git: Git, repo: string, ws: string, agent: string) {
-  if (!NAME_RE.test(agent) || !NAME_RE.test(ws)) return [];
-  const prefix = `refs/heads/mu/${ws}/${agent}-`;
-  const r = await git(repo, ["for-each-ref", "--format=%(refname) %(objectname)", `${prefix}*`]);
-  if (r.code !== 0) return [];
-  return r.stdout.split("\n").flatMap((l) => {
-    const [ref, sha] = l.trim().split(" ");
-    const suffix = ref?.startsWith(prefix) ? ref.slice(prefix.length) : "";
-    return /^[0-9a-f]{12}$/.test(suffix) && sha && FULL_SHA.test(sha) && sha.startsWith(suffix)
-      ? [sha]
-      : [];
-  });
-}
-
-/** live worktree → exact preserved `mu/<ws>/<agent>-<sha12>` → marked report/close sha. */
+/** live worktree HEAD (+ mu's base) → the head / base mu recorded at `agent close`. */
 export async function resolveTip(git: Git, i: TipInputs): Promise<Tip | null> {
   const wt = i.worktree;
   if (wt?.path) {
@@ -145,31 +124,9 @@ export async function resolveTip(git: Git, i: TipInputs): Promise<Tip | null> {
       if (sha) return { sha, source: "worktree", ...(wt.base ? { base: wt.base } : {}) };
     }
   }
-  if (!i.repo) return null;
-  // The live owner first; then the task's past agents, whose kept branches must agree.
-  const tiers = [i.agent ? [i.agent] : [], [...new Set(i.pastAgents ?? [])]];
-  for (const agents of tiers) {
-    const shas = new Set<string>();
-    for (const a of agents)
-      for (const sha of await preservedBranches(git, i.repo, i.workstream, a)) shas.add(sha);
-    if (shas.size === 1) return { sha: [...shas][0] as string, source: "branch" };
-    if (shas.size > 1) return null; // a reused agent name or disagreeing owners: ambiguous
-  }
-  for (const n of [...i.notes].reverse()) {
-    if (n.kind !== "report" && n.kind !== "close") continue;
-    const marked = [...n.text.matchAll(MARK_RE)].map((m) => (m[1] as string).toLowerCase());
-    const closeSha = n.kind === "close" ? CLOSE_RE.exec(n.text)?.[1] : undefined;
-    if (closeSha) marked.push(closeSha.toLowerCase());
-    if (marked.length === 0) continue;
-    const shas = new Set<string>();
-    for (const tok of marked) {
-      const sha = await revParse(git, i.repo, tok);
-      if (!sha) return null; // a marked tip this repo cannot read: unknown, never a guess
-      shas.add(sha);
-    }
-    return shas.size === 1 ? { sha: [...shas][0] as string, source: "note" } : null;
-  }
-  return null;
+  const l = i.close?.landing;
+  if (!l?.headSha || !FULL_SHA.test(l.headSha)) return null;
+  return { sha: l.headSha, source: "close", ...(l.baseSha ? { base: l.baseSha } : {}) };
 }
 
 // LANDED [v1] lives in ../shared/conventions.ts with LAUNCH/JOIN.
@@ -201,6 +158,8 @@ export interface LadderInputs {
   tip?: Tip | null | undefined;
   /** LANDED [v1] records on the unit's task (verified=attested), oldest first. */
   attested?: Landed[];
+  /** Why no tip resolved, when known (shown instead of the generic label). */
+  noTip?: { why: string; label: string };
 }
 
 export async function ladder(git: Git, i: LadderInputs): Promise<LandingEvidence> {
@@ -208,7 +167,7 @@ export async function ladder(git: Git, i: LadderInputs): Promise<LandingEvidence
   const unverified = (why: string, extra: Partial<LandingEvidence> = {}): LandingEvidence => ({
     rung: "unverified",
     solid: false,
-    label: UNVERIFIED_LABEL,
+    label: (!i.tip && i.noTip?.label) || UNVERIFIED_LABEL,
     why,
     ...tipInfo,
     ...extra,
@@ -245,7 +204,7 @@ export async function ladder(git: Git, i: LadderInputs): Promise<LandingEvidence
   });
   if (!i.tip) {
     const a = await attested(null);
-    return a ? attestedEvidence(a) : unverified("no source tip resolved");
+    return a ? attestedEvidence(a) : unverified(i.noTip?.why ?? "no source tip resolved");
   }
   const tip = i.tip.sha;
   // Solid "landed" needs the unit's own commits: a known base with base..tip non-empty.
@@ -332,6 +291,8 @@ export interface LandingDeps {
   >;
   /** mu's worktree row for an agent (SDK); null when it has none or it cannot be read. */
   agentWorktree(ws: string, agent: string): Promise<WorktreeFact | null>;
+  /** The task's past owner's `agent.close` record (SDK); null when mu has none. */
+  closeRecord(ws: string, id: string): Promise<CloseRecord | null>;
 }
 
 export interface UnitLanding extends LandingEvidence {
@@ -364,9 +325,15 @@ export interface GoalLanding {
   guard: CloseGuard;
 }
 
-/** Agents that wrote on the task (note authors): its past owners after `mu agent close`. */
-export const pastAgents = (notes: readonly { author?: string }[]) =>
-  [...new Set(notes.map((n) => n.author ?? ""))].filter((a) => NAME_RE.test(a) && a !== "mural");
+/** Why a CLOSED/done unit has no tip: a live owner without a worktree, or no close record. */
+function noTipReason(owner: string | null, close: CloseRecord | null) {
+  if (owner) return { why: "the owner has no live worktree", label: UNVERIFIED_LABEL };
+  if (close) return { why: "mu recorded no worktree head at close", label: UNVERIFIED_LABEL };
+  return {
+    why: "no agent.close landing record from mu",
+    label: "landing unverified (closed before mu recorded landing)",
+  };
+}
 
 const isMerge = (n: { id: string }) => /^merge([-_]|$)/i.test(n.id);
 
@@ -432,18 +399,12 @@ export async function goalLanding(
       const l = parseLanded(x);
       return l && l.verified === "attested" && l.unit === n.key ? [l] : [];
     });
-    const tip = t.ok
-      ? await resolveTip(git, {
-          repo: target?.repo,
-          worktree: n.owner ? worktrees.get(n.owner) : null,
-          workstream: goal.workstream,
-          agent: n.owner,
-          pastAgents: pastAgents(notes),
-          notes,
-        })
-      : null;
+    const close = n.owner ? null : await deps.closeRecord(goal.workstream, n.id);
+    const worktree = n.owner ? worktrees.get(n.owner) : null;
+    const tip = await resolveTip(git, { worktree, close });
+    const noTip = noTipReason(n.owner, close);
     const ev = t.ok
-      ? await ladder(git, { target: target ?? undefined, tip, attested })
+      ? await ladder(git, { target: target ?? undefined, tip, attested, noTip })
       : await ladder(git, {});
     const unit: UnitLanding = { key: n.key, title: n.title, ...ev };
     if (!t.ok) unit.why = "task notes unreadable";

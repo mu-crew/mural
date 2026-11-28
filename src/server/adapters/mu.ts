@@ -17,6 +17,7 @@ import {
   loadDashboard,
   latestSeq as muLatestSeq,
   openDb,
+  readCloseLanding,
   SchemaTooNewError,
   SchemaTooOldError,
   type TaskRow,
@@ -33,6 +34,7 @@ import type {
   WorkNode,
   WorkstreamSummary,
 } from "../../shared/types.js";
+import type { CloseRecord } from "../landing.js";
 
 export interface MuResult<T> {
   health: AdapterHealth;
@@ -79,6 +81,16 @@ export { ORCHESTRATION_INTENTS };
 
 const ORCH_WINDOW = 20_000;
 
+/** A top-level field of a JSON-object op payload; undefined for prose or other JSON. */
+function jsonField(payload: string, k: string): unknown {
+  if (!payload.startsWith("{")) return undefined;
+  try {
+    return (JSON.parse(payload) as Record<string, unknown>)[k];
+  } catch {
+    return undefined;
+  }
+}
+
 export interface MuAdapterOptions {
   /** Defaults to mu's own resolution (MU_DB_PATH > state dir). */
   dbPath?: string;
@@ -101,6 +113,8 @@ export interface MuAdapter {
     ws: string,
     agent: string,
   ): Promise<MuResult<{ path: string; root: string; base: string } | null>>;
+  /** The `agent.close` record (mu 6 landing) of the task's last owner; null data when none. */
+  readCloseRecord?(ws: string, id: string): Promise<MuResult<CloseRecord | null>>;
   close(): void;
 }
 
@@ -438,6 +452,21 @@ export function createMuAdapter(options: MuAdapterOptions = {}): MuAdapter {
       run((d) => {
         const w = getWorktreeFor(d, ws, agent);
         return w ? { path: w.path, root: w.root, base: w.base } : null;
+      }),
+
+    readCloseRecord: (ws, id) =>
+      run((d): CloseRecord | null => {
+        // The owner is the actor of the last worker claim (owner_id set); its record is its
+        // first JSON agent.close after that claim. Prose closes (before mu 6) carry none.
+        const key = `${ws}/${id}`;
+        const claim = listLogs(d, { workstream: ws, intent: "task.claim" })
+          .filter((r) => r.key === key && jsonField(r.payload, "owner_id") != null)
+          .at(-1);
+        if (!claim) return null;
+        for (const r of listLogs(d, { workstream: ws, intent: "agent.close", since: claim.seq }))
+          if (jsonField(r.payload, "name") === claim.source)
+            return { agent: claim.source, landing: readCloseLanding(r) };
+        return null;
       }),
 
     readReportLengths: (taskKeys) =>

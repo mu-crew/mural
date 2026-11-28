@@ -42,10 +42,10 @@ const projector = {
   goal: async () => ({ ok: true, data: rejected }),
   task: async () => ({
     ok: true,
-    data: { owner: null, notes: [{ seq: 1, author: "x", kind: "close", text: `tip: ${off}` }] },
+    data: { owner: null, status: "CLOSED", substate: "done", notes: [] },
   }),
-  agentCwd: async () => null,
   agentWorktree: async () => null,
+  closeRecord: async () => null,
   landed: async (...a: unknown[]) => {
     calls.push(`landed:${JSON.stringify(a)}`);
     return { ok: true, code: "ok" };

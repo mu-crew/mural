@@ -32,11 +32,11 @@ export interface GoalLandingData {
 interface Props {
   workstream: string;
   id: string;
+  /** The Goal's one landing read (`useGoalLanding`), shared with the set-row tally. */
+  landing: GoalLanding;
   /** Currently brushed task key; `L` attests this unit. */
   brushed: string;
   keysEnabled?: boolean | undefined;
-  /** Changes whenever the goal data does, so the evidence re-reads. */
-  refreshKey?: string | number;
   /** An attest or close was written: the Goal should re-read too. */
   onChanged?: () => void;
   post?: (path: string, body: unknown) => Promise<ActionResult>;
@@ -53,18 +53,24 @@ function loadTarget(k: string): { repo: string; target: string } {
   }
 }
 
-export function LandingPanel({
-  workstream,
-  id,
-  brushed,
-  keysEnabled = true,
-  refreshKey,
-  onChanged,
-  post = postAction,
-}: Props) {
+export interface GoalLanding {
+  /** null while loading or unreadable: landing unknown. */
+  data: GoalLandingData | null;
+  /** The user's stored repo / target ref (the query sent). */
+  explicit: { repo: string; target: string };
+  setExplicit: (v: { repo: string; target: string }) => void;
+  /** Re-read after a write (attest, close). */
+  refresh: () => void;
+}
+
+/** The Goal's landing evidence for its stored repo / target; re-reads when `refreshKey` moves. */
+export function useGoalLanding(
+  workstream: string,
+  id: string,
+  refreshKey?: string | number,
+): GoalLanding {
   const storeKey = `landing:${workstream}/${id}`;
-  const [explicit, setExplicit] = useState(() => loadTarget(storeKey));
-  const [dialog, setDialog] = useState<"attest" | "close" | null>(null);
+  const [explicit, setState] = useState(() => loadTarget(storeKey));
   const [bump, setBump] = useState(0);
   const q = new URLSearchParams();
   if (explicit.repo.startsWith("/")) q.set("repo", explicit.repo);
@@ -73,7 +79,30 @@ export function LandingPanel({
     `/api/goals/${encodeURIComponent(workstream)}/${encodeURIComponent(id)}/landing?${q}`,
     `${refreshKey ?? ""}:${bump}`,
   );
-  const data = loaded.state === "ok" ? loaded.data : null;
+  return {
+    data: loaded.state === "ok" ? loaded.data : null,
+    explicit,
+    setExplicit: (v) => {
+      setState(v);
+      try {
+        localStorage.setItem(storeKey, JSON.stringify(v));
+      } catch {}
+    },
+    refresh: () => setBump((n) => n + 1),
+  };
+}
+
+export function LandingPanel({
+  workstream,
+  id,
+  landing,
+  brushed,
+  keysEnabled = true,
+  onChanged,
+  post = postAction,
+}: Props) {
+  const { data, explicit, setExplicit: remember } = landing;
+  const [dialog, setDialog] = useState<"attest" | "close" | null>(null);
   const unit = data?.units.find((u) => u.key === brushed);
 
   useEffect(() => {
@@ -94,12 +123,6 @@ export function LandingPanel({
     return () => window.removeEventListener("keydown", onKey);
   }, [keysEnabled, unit]);
 
-  const remember = (v: { repo: string; target: string }) => {
-    setExplicit(v);
-    try {
-      localStorage.setItem(storeKey, JSON.stringify(v));
-    } catch {}
-  };
   // The server's guard decides: it demands a target only where landing evidence is needed
   // (merge tasks). Unloaded evidence is unknown, so C is refused; a guard.ok is never overridden.
   const refused = !data
@@ -208,7 +231,7 @@ export function LandingPanel({
           onClose={(changed) => {
             setDialog(null);
             if (changed) {
-              setBump((n) => n + 1);
+              landing.refresh();
               onChanged?.();
             }
           }}
@@ -224,7 +247,7 @@ export function LandingPanel({
           onClose={(changed) => {
             setDialog(null);
             if (changed) {
-              setBump((n) => n + 1);
+              landing.refresh();
               onChanged?.();
             }
           }}

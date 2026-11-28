@@ -3,7 +3,12 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { LandingPanel } from "../src/client/components/LandingPanel";
+import { LandingPanel, useGoalLanding } from "../src/client/components/LandingPanel";
+
+/** LandingPanel over its own landing read, as GoalBody wires it. */
+function Panel(p: Omit<React.ComponentProps<typeof LandingPanel>, "landing">) {
+  return <LandingPanel {...p} landing={useGoalLanding(p.workstream, p.id)} />;
+}
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -31,7 +36,7 @@ async function mount(post?: never) {
   document.body.append(host);
   root = createRoot(host);
   await act(async () => {
-    root?.render(<LandingPanel workstream="w" id="g" brushed="w/a" post={post} />);
+    root?.render(<Panel workstream="w" id="g" brushed="w/a" post={post} />);
   });
   await act(async () => {
     await new Promise((r) => setTimeout(r, 20));

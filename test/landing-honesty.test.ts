@@ -7,13 +7,13 @@ import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createApp } from "../src/server/http.js";
 import {
+  type CloseRecord,
   checkoutRoot,
   closeGuard,
   defaultGit,
   goalLanding,
   type Landed,
   ladder,
-  resolveTip,
   type WorktreeFact,
 } from "../src/server/landing.js";
 import { createProjector, type Projector } from "../src/server/projector.js";
@@ -87,15 +87,15 @@ const goal = (nodes: WorkNode[], extra: Partial<GoalData> = {}): GoalData =>
     ...extra,
   }) as unknown as GoalData;
 
-/** Deps that also satisfy the pre-fix shape (agentCwd), so the old code runs and fails. */
-const deps = (notes: string[] = [], wt: WorktreeFact | null = null) => ({
-  goal: async () => ({ ok: false as const }),
-  task: async () => ({
-    ok: true as const,
-    data: { notes: notes.map((text, i) => ({ seq: i + 1, author: "x", kind: "close", text })) },
-  }),
-  agentCwd: async () => wt?.path ?? null,
+/** mu's agent.close record with this head (no recorded base unless given). */
+const closed = (headSha: string, baseSha: string | null = null): CloseRecord => ({
+  agent: "merger_1",
+  landing: { repoRoot: repo, targetRef: null, baseSha, headSha, preservedRef: null },
+});
+const deps = (close: CloseRecord | null = null, wt: WorktreeFact | null = null) => ({
+  task: async () => ({ ok: true as const, data: { notes: [] } }),
   agentWorktree: async () => wt,
+  closeRecord: async () => close,
 });
 const T = () => ({ repo, target: "main" });
 
@@ -103,16 +103,16 @@ describe("finding 2: merge verification is landed | detached | unknown; C blocks
   it("a detached CLOSED/done merge with no repo/target selected is refused (landing unknown)", async () => {
     const g = await goalLanding(
       defaultGit,
-      deps([`CLOSE: tip: ${off}`]),
+      deps(closed(off, base)),
       goal([node("merge_x", "CLOSED", "done")]),
     );
     expect(g.guard.ok).toBe(false);
   });
 
-  it("an IN_PROGRESS merge whose report names an on-target tip is refused", async () => {
+  it("an IN_PROGRESS merge with an on-target tip is refused", async () => {
     const g = await goalLanding(
       defaultGit,
-      deps([`tip: ${ff}`]),
+      deps(closed(ff, base)),
       goal([node("merge_x", "IN_PROGRESS", "")]),
       T(),
     );
@@ -122,14 +122,14 @@ describe("finding 2: merge verification is landed | detached | unknown; C blocks
   it("an unreadable merge tip is refused; a git error (missing repo) is refused", async () => {
     const unread = await goalLanding(
       defaultGit,
-      deps(["CLOSE: tip: deadbeefdeadbeef"]),
+      deps(closed("deadbeef".repeat(5), base)),
       goal([node("merge_x", "CLOSED", "done")]),
       T(),
     );
     expect(unread.guard.ok).toBe(false);
     const gone = await goalLanding(
       defaultGit,
-      deps([`CLOSE: tip: ${ff}`]),
+      deps(closed(ff, base)),
       goal([node("merge_x", "CLOSED", "done")]),
       { repo: join(repo, "nope"), target: "main" },
     );
@@ -141,7 +141,7 @@ describe("finding 2: merge verification is landed | detached | unknown; C blocks
     sh("worktree", "add", "-q", "--detach", wtFf, ff);
     const g = await goalLanding(
       defaultGit,
-      deps([], { path: wtFf, root: repo, base }),
+      deps(null, { path: wtFf, root: repo, base }),
       goal([node("merge_x", "CLOSED", "done", "merger-1")]),
       T(),
     );
@@ -185,41 +185,11 @@ describe("finding 2: merge verification is landed | detached | unknown; C blocks
 });
 
 describe("finding 4 / client 1.2: tip resolution and closed-done-only claims", () => {
-  it("uses the explicitly marked tip, never the last hex token", async () => {
-    const notes = [{ kind: "close", text: `CLOSE: tip: ${off}; compared against baseline ${ff}` }];
-    const tip = await resolveTip(defaultGit, { repo, workstream: "w", agent: "nobody", notes });
-    expect(tip?.sha).toBe(off);
-    const unmarked = [{ kind: "close", text: `CLOSE: built on ${ff}` }];
-    expect(
-      await resolveTip(defaultGit, { repo, workstream: "w", agent: "nobody", notes: unmarked }),
-    ).toBeNull();
-    const g = await goalLanding(
-      defaultGit,
-      deps([notes[0]?.text as string]),
-      goal([node("merge_x", "CLOSED", "done")]),
-      T(),
-    );
-    expect(g.units[0]).toMatchObject({ solid: false });
-    expect(g.detached).toEqual(["w/merge_x"]);
-    expect(g.guard.ok).toBe(false);
-  });
-
-  it("matches only the exact preserved branch mu/<ws>/<agent>-<sha12>, not a longer agent name", async () => {
-    sh("branch", `mu/w/worker-mural-rex-${ff.slice(0, 12)}`, ff);
-    expect(
-      await resolveTip(defaultGit, { repo, workstream: "w", agent: "worker-mural", notes: [] }),
-    ).toBeNull();
-    sh("branch", `mu/w/worker-mural-${off.slice(0, 12)}`, off);
-    expect(
-      await resolveTip(defaultGit, { repo, workstream: "w", agent: "worker-mural", notes: [] }),
-    ).toEqual({ sha: off, source: "branch" });
-  });
-
   it("a CLOSED/rejected (or superseded) unit makes no landing claim", async () => {
     for (const sub of ["rejected", "superseded", "wontfix"]) {
       const g = await goalLanding(
         defaultGit,
-        deps([`REJECTED: tip: ${ff}`]),
+        deps(closed(ff, base)),
         goal([node("work", "CLOSED", sub)]),
         T(),
       );
@@ -230,7 +200,7 @@ describe("finding 4 / client 1.2: tip resolution and closed-done-only claims", (
   it("tip == base is not landed ('no code'); a worktree with commits is not 'no code'", async () => {
     const atBase = await goalLanding(
       defaultGit,
-      deps([], { path: wtBase, root: repo, base }),
+      deps(null, { path: wtBase, root: repo, base }),
       goal([node("merge_x", "CLOSED", "done", "worker-9")]),
       T(),
     );
@@ -239,7 +209,7 @@ describe("finding 4 / client 1.2: tip resolution and closed-done-only claims", (
     expect(atBase.guard.ok).toBe(false);
     const withCommits = await goalLanding(
       defaultGit,
-      deps([], { path: wtOff, root: repo, base }),
+      deps(null, { path: wtOff, root: repo, base }),
       goal([node("work", "CLOSED", "done", "worker-9")]),
       T(),
     );
@@ -267,7 +237,7 @@ describe("finding 3 / client 1.3: an attestation counts only for this tip on thi
     ...o,
   });
   it("is ignored for another source tip or another target ref", async () => {
-    const tip = { sha: off, source: "note" as const };
+    const tip = { sha: off, source: "close" as const };
     const target = { repo, ref: "main" };
     expect((await ladder(defaultGit, { target, tip, attested: [att({})] })).rung).toBe("attested");
     expect(
@@ -284,10 +254,10 @@ describe("finding 3 / client 1.3: an attestation counts only for this tip on thi
     const projector = {
       task: async () => ({
         ok: true,
-        data: { owner: null, notes: [{ seq: 1, author: "x", kind: "close", text: `tip: ${off}` }] },
+        data: { owner: null, status: "CLOSED", substate: "done", notes: [] },
       }),
-      agentCwd: async () => null,
       agentWorktree: async () => null,
+      closeRecord: async () => closed(off, base),
       landed: async (...a: unknown[]) => {
         calls.push(JSON.stringify(a));
         return { ok: true, code: "ok" };
@@ -323,7 +293,7 @@ describe("finding 7: inherited git env never selects the repository", () => {
       expect(await checkoutRoot(defaultGit, empty)).toBeNull();
       const g = await goalLanding(
         defaultGit,
-        deps([`CLOSE: tip: ${ff}`]),
+        deps(closed(ff, base)),
         goal([node("merge_x", "CLOSED", "done")]),
         { repo: empty, target: "main" },
       );

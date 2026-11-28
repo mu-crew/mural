@@ -13,7 +13,7 @@ import { ArtifactPreview } from "../components/ArtifactPreview";
 import { FocusBar, type GoalPick } from "../components/FocusBar";
 import { GutterSvg } from "../components/GutterSvg";
 import { JoinReview, slotState } from "../components/JoinReview";
-import { type GoalLandingData, LandingPanel } from "../components/LandingPanel";
+import { LandingPanel, useGoalLanding } from "../components/LandingPanel";
 import { FileLinksContext } from "../components/Markdown";
 import { ProvenanceBands } from "../components/ProvenanceBands";
 import { ResizablePanel } from "../components/ResizablePanel";
@@ -101,20 +101,6 @@ function resultExists(x: NonNullable<GoalData["sets"]>[number]["slots"][number])
   if (x.via === "delegate") return x.state === "done";
   if (x.via === "task") return x.state === "closed";
   return false;
-}
-
-/** The query the Landing panel sends for this Goal (its stored repo / target ref). */
-function landingQuery(workstream: string, id: string): string {
-  const q = new URLSearchParams();
-  try {
-    const v = JSON.parse(localStorage.getItem(`landing:${workstream}/${id}`) ?? "{}") as {
-      repo?: string;
-      target?: string;
-    };
-    if (v.repo?.startsWith("/")) q.set("repo", v.repo);
-    if (v.target) q.set("target", v.target);
-  } catch {}
-  return q.toString();
 }
 
 /** Thread to peek at for a task: active binding first, then any binding, then a live owner. */
@@ -414,17 +400,15 @@ export function GoalBody({
   const taskBands = useMemo(() => bandsByTask(bands), [bands]);
   const [write, setWrite] = useState<WriteKind | null>(null);
   const sets = data.sets ?? [];
-  // Landed per set: the same landing evidence the Landing panel reads (its stored target).
-  const landing = useJson<GoalLandingData>(
-    sets.length > 0
-      ? `/api/goals/${encodeURIComponent(workstream)}/${encodeURIComponent(id)}/landing?${landingQuery(workstream, id)}`
-      : null,
+  // One landing read: the Landing panel and the set-row "landed" tally share it.
+  const landing = useGoalLanding(
+    workstream,
+    id,
     data.nodes.map((n) => `${n.key}:${n.status}`).join(","),
   );
-  const landedUnits =
-    landing.state === "ok" && landing.data.target
-      ? new Set(landing.data.units.filter((u) => u.solid).map((u) => u.key))
-      : null;
+  const landedUnits = landing.data?.target
+    ? new Set(landing.data.units.filter((u) => u.solid).map((u) => u.key))
+    : null;
   const [reviewId, setReviewId] = useState<string | null>(null);
   const reviewSet = sets.find((s) => s.id === reviewId);
   const setsRef = useRef(sets);
@@ -700,9 +684,9 @@ export function GoalBody({
           <LandingPanel
             workstream={workstream}
             id={id}
+            landing={landing}
             brushed={brushed}
             keysEnabled={keysEnabled && !peek}
-            refreshKey={data.nodes.map((n) => `${n.key}:${n.status}`).join(",")}
             {...(onChanged ? { onChanged } : {})}
           />
           {sets.length > 0 && (

@@ -70,7 +70,7 @@ describe("landing ladder", () => {
     expect(e).toMatchObject({ rung: "landed", solid: true, label: "landed (main)" });
     const noBase = await ladder(defaultGit, {
       target: target(),
-      tip: { sha: ff, source: "branch" },
+      tip: { sha: ff, source: "close" },
     });
     expect(noBase).toMatchObject({ solid: false, label: "on target · base unknown" });
   });
@@ -86,7 +86,7 @@ describe("landing ladder", () => {
     };
     const e = await ladder(defaultGit, {
       target: target(),
-      tip: { sha: sq, source: "note" },
+      tip: { sha: sq, source: "close" },
       attested: [att],
     });
     expect(e).toMatchObject({ rung: "attested", solid: true, landedSha: sqLanded });
@@ -101,7 +101,7 @@ describe("landing ladder", () => {
     // and a stored claim that no longer verifies does not draw solid
     const e = await ladder(defaultGit, {
       target: target(),
-      tip: { sha: lone, source: "note" },
+      tip: { sha: lone, source: "close" },
       attested: [
         { unit: "w/a", sourceSha: lone, repo, ref: "main", landed: lone, verified: "attested" },
       ],
@@ -110,12 +110,12 @@ describe("landing ladder", () => {
   });
 
   it("3: cherry-only equivalence is patch-matched, dashed", async () => {
-    const e = await ladder(defaultGit, { target: target(), tip: { sha: picked, source: "note" } });
+    const e = await ladder(defaultGit, { target: target(), tip: { sha: picked, source: "close" } });
     expect(e).toMatchObject({ rung: "patch-matched", solid: false });
   });
 
   it("4: nothing proves landing -> closed (mu) · landing unverified, dashed", async () => {
-    const a = await ladder(defaultGit, { target: target(), tip: { sha: lone, source: "note" } });
+    const a = await ladder(defaultGit, { target: target(), tip: { sha: lone, source: "close" } });
     expect(a).toMatchObject({
       rung: "unverified",
       solid: false,
@@ -127,23 +127,16 @@ describe("landing ladder", () => {
 });
 
 describe("tip resolution", () => {
-  it("falls back worktree -> mu/<ws>/<agent>-* branch -> report note sha", async () => {
-    const notes = [{ kind: "report", text: `FILES ... tip: ${lone.slice(0, 10)}` }];
-    const wt = await resolveTip(defaultGit, {
-      repo,
-      worktree: { path: repo, root: repo, base },
-      workstream: "w",
-      agent: "worker-1",
-      notes,
-    });
+  it("live worktree -> the head mu recorded at agent close -> none (never a guess)", async () => {
+    const landing = { repoRoot: repo, targetRef: null, baseSha: base, headSha: lone };
+    const close = { agent: "worker-1", landing: { ...landing, preservedRef: null } };
+    const wt = await resolveTip(defaultGit, { worktree: { path: repo, root: repo, base }, close });
     expect(wt).toEqual({ sha: sh("rev-parse", "HEAD"), source: "worktree", base });
-    const br = await resolveTip(defaultGit, { repo, workstream: "w", agent: "worker-1", notes });
-    expect(br).toEqual({ sha: ff, source: "branch" });
-    const nt = await resolveTip(defaultGit, { repo, workstream: "w", agent: "nobody", notes });
-    expect(nt).toEqual({ sha: lone, source: "note" });
-    expect(
-      await resolveTip(defaultGit, { repo, workstream: "w", agent: "nobody", notes: [] }),
-    ).toBeNull();
+    expect(await resolveTip(defaultGit, { close })).toEqual({ sha: lone, source: "close", base });
+    const noHead = { agent: "w", landing: { ...close.landing, headSha: null } };
+    expect(await resolveTip(defaultGit, { close: noHead })).toBeNull();
+    expect(await resolveTip(defaultGit, { close: { agent: "w", landing: null } })).toBeNull();
+    expect(await resolveTip(defaultGit, {})).toBeNull();
   });
 });
 
@@ -269,21 +262,23 @@ describe("close guard", () => {
   });
 
   it("refuses a closed merge task whose tip is not on the target; allows when it is", async () => {
-    const mk = (agent: string) => goal([node("merge-all", "CLOSED", "done", agent)]);
-    const deps = (note: string) => ({
-      goal: async () => ({ ok: false as const }),
-      task: async () => ({
-        ok: true as const,
-        data: { notes: [{ seq: 1, author: "x", kind: "close", text: `tip: ${note}` }] },
-      }),
-      agentCwd: async () => null,
+    const mk = (agent: string | null) => goal([node("merge-all", "CLOSED", "done", agent)]);
+    const deps = (headSha: string, baseSha: string | null = base) => ({
+      task: async () => ({ ok: true as const, data: { notes: [] } }),
       agentWorktree: async () => null,
+      closeRecord: async () => ({
+        agent: "m",
+        landing: { repoRoot: repo, targetRef: null, baseSha, headSha, preservedRef: null },
+      }),
     });
-    const off = await goalLanding(defaultGit, deps(lone), mk("m"), { repo, target: "main" });
+    const off = await goalLanding(defaultGit, deps(lone), mk(null), { repo, target: "main" });
     expect(off.detached).toEqual(["w/merge-all"]);
     expect(off.guard.ok).toBe(false);
-    // On target but base unknown (a bare note tip): not landed, so still refused.
-    const noBase = await goalLanding(defaultGit, deps(ff), mk("m"), { repo, target: "main" });
+    // On target but base unknown (mu recorded no base): not landed, so still refused.
+    const noBase = await goalLanding(defaultGit, deps(ff, null), mk(null), {
+      repo,
+      target: "main",
+    });
     expect(noBase.detached).toEqual([]);
     expect(noBase.guard.ok).toBe(false);
     const wt = join(realpathSync(mkTmp("mural-landing-wt-")), "at-ff");

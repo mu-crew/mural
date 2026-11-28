@@ -6,11 +6,16 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { JoinReview } from "../src/client/components/JoinReview";
-import { LandingPanel } from "../src/client/components/LandingPanel";
+import { LandingPanel, useGoalLanding } from "../src/client/components/LandingPanel";
 import { modalOpen } from "../src/client/lib/keys";
 import { GoalBody, GoalView } from "../src/client/views/GoalView";
 import { parseJoin } from "../src/shared/conventions";
 import type { ActionResult, GoalData, GoalSet, SetSlot } from "../src/shared/types";
+
+/** LandingPanel over its own landing read, as GoalBody wires it. */
+function Panel(p: Omit<React.ComponentProps<typeof LandingPanel>, "landing">) {
+  return <LandingPanel {...p} landing={useGoalLanding(p.workstream, p.id)} />;
+}
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 class MemStorage {
@@ -340,9 +345,7 @@ describe("finding 4: keyboard model and modal guards", () => {
     });
     const onChanged = vi.fn();
     const post = async (): Promise<ActionResult> => ({ ok: true, code: "ok" });
-    await mountEl(
-      <LandingPanel workstream="w" id="g" brushed="w/g" post={post} onChanged={onChanged} />,
-    );
+    await mountEl(<Panel workstream="w" id="g" brushed="w/g" post={post} onChanged={onChanged} />);
     await settle();
     await key("C");
     expect(document.activeElement?.getAttribute("aria-label")).toBe("Evidence");

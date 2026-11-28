@@ -15,9 +15,9 @@ import {
   defaultGit,
   type Git,
   goalLanding,
+  isAncestor,
   isRef,
   isSha,
-  pastAgents,
   resolveTip,
   revParse,
   verifyAttest,
@@ -254,29 +254,31 @@ export function createApp(opts: AppOptions): Hono {
     if (!repo) return refuse(`${b.repo} is not a readable git checkout`);
     const v = await verifyAttest(git, { repo, ref: b.target, landed: b.landed_sha });
     if (!v.ok) return refuse(v.message);
-    // Bind the receipt to the unit's CURRENT source tip, resolved server-side (live worktree,
-    // the live or past owners' kept branches, then the close/report notes).
+    // Only a CLOSED/done unit claims landing. Bind the receipt to its source tip, resolved
+    // server-side (live worktree, else the head mu recorded at agent close).
     const t = await projector.task(b.workstream, b.task);
     if (!t.ok) return refuse(`cannot read ${b.workstream}/${b.task}`);
+    if (t.data.status !== "CLOSED" || t.data.substate !== "done")
+      return refuse(`${b.workstream}/${b.task} is not closed done (${t.data.status})`);
     const wt = t.data.owner ? await projector.agentWorktree(b.workstream, t.data.owner) : null;
-    const tip = await resolveTip(git, {
-      repo,
-      worktree: wt,
-      workstream: b.workstream,
-      agent: t.data.owner,
-      pastAgents: pastAgents(t.data.notes),
-      notes: t.data.notes,
-    });
-    // No resolvable tip (e.g. after `mu agent close`): the user-named source must be a
-    // commit in this repo, and is recorded as that commit.
-    const source = tip?.sha ?? (await revParse(git, repo, b.source_sha.toLowerCase()));
-    if (!source)
+    const close = t.data.owner ? null : await projector.closeRecord(b.workstream, b.task);
+    const tip = await resolveTip(git, { worktree: wt, close });
+    const named = b.source_sha.toLowerCase();
+    let source = tip?.sha ?? null;
+    if (!tip) {
+      // No tip: the user names the source. It must be a commit here, not the landed commit
+      // itself, and not the base (or before it) when mu recorded one.
+      source = await revParse(git, repo, named);
+      if (!source) return refuse(`${b.source_sha} is not a commit in ${repo}`);
+      if (source === (await revParse(git, repo, b.landed_sha)))
+        return refuse("source_sha is the landed commit: name the unit's own tip");
+      const base = close?.landing?.baseSha;
+      if (base && (await isAncestor(git, repo, source, base)) !== false)
+        return refuse(`source_sha ${b.source_sha} is the unit's base or before it`);
+    }
+    if (!source?.startsWith(named))
       return refuse(
-        `cannot resolve the source tip of ${b.workstream}/${b.task}, and ${b.source_sha} is not a commit in ${repo}`,
-      );
-    if (!source.startsWith(b.source_sha.toLowerCase()))
-      return refuse(
-        `source_sha ${b.source_sha} is not the unit's current tip ${source.slice(0, 12)}`,
+        `source_sha ${b.source_sha} is not the unit's current tip ${source?.slice(0, 12)}`,
       );
     return c.json(
       await projector.landed(b.workstream, b.task, {
