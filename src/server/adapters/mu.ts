@@ -8,6 +8,7 @@ import {
   type Db,
   type DelegateRow,
   defaultDbPath,
+  getWorktreeAt,
   getWorktreeFor,
   listAgents,
   listDelegates,
@@ -130,10 +131,14 @@ export interface MuAdapter {
   /** Length of the latest `report` note per delegate task key (`ws/task`); absent when none. */
   readReportLengths?(taskKeys: readonly string[]): Promise<MuResult<Record<string, number>>>;
   readOrchestrators?(): Promise<MuResult<Record<string, string[]>>>;
-  /** mu's worktree registry row for an agent (newest); null data when it has none. */
+  /** mu's worktree registry row for an agent (newest for the name); null data when it has
+   *  none. With `incarnation`, only the checkout that live incarnation's own agent row names
+   *  (its cwd and base, as `mu agent close` resolves it): an orphan left by an earlier
+   *  incarnation of the name, or an agent spawned without `--worktree`, has none. */
   readWorktree?(
     ws: string,
     agent: string,
+    incarnation?: number,
   ): Promise<MuResult<{ path: string; root: string; base: string } | null>>;
   /** The `agent.close` record (mu 6 landing) of the task's last owner; null data when none. */
   readCloseRecord?(ws: string, id: string): Promise<MuResult<CloseRecord | null>>;
@@ -182,18 +187,55 @@ function classify(err: unknown): AdapterHealth {
 
 const OK: AdapterHealth = { status: "ok" };
 
-/** The owner's own workstream from its exact incarnation (`tasks.owner_id` -> agents row);
- *  null when the task has an owner mu's agent rows cannot name exactly. */
-function ownerWorkstreamOf(d: Db): (t: TaskRow) => string | null {
+/** The owner fields of a task with an owner: its own workstream and incarnation from its
+ *  exact agent row (`tasks.owner_id`); workstream null when mu's rows cannot name it. */
+function ownerOf(
+  d: Db,
+): (t: TaskRow) => { ownerWorkstream: string | null; ownerIncarnation?: number } {
   let rows: Map<number, { name: string; ws: string }> | undefined;
   return (t) => {
-    if (t.ownerId == null || !t.ownerName) return null;
+    if (t.ownerId == null || !t.ownerName) return { ownerWorkstream: null };
     rows ??= new Map(
       listAgents(d).map((a) => [a.incarnation, { name: a.name, ws: a.workstreamName }]),
     );
     const a = rows.get(t.ownerId);
-    return a && a.name === t.ownerName ? a.ws : null;
+    return a && a.name === t.ownerName
+      ? { ownerWorkstream: a.ws, ownerIncarnation: t.ownerId }
+      : { ownerWorkstream: null };
   };
+}
+
+/** Which notes belong to the task's current claim/completion: those whose own `task.note`
+ *  op (key `ws/task#n`, same content and time) is after the task's last claim, release,
+ *  reap, reopen or other move out of CLOSED. A note without such an op is not current. */
+function currentNotes(
+  d: Db,
+  ws: string,
+  id: string,
+): (n: { n: number; content: string; createdAt: string }) => boolean {
+  const key = `${ws}/${id}`;
+  const ops = listLogs(d, { workstream: ws }).filter(
+    (r) => r.key === key || r.key.startsWith(`${key}#`),
+  );
+  let since = 0;
+  for (const r of ops) {
+    if (r.key !== key) continue;
+    const p = jsonObject(r.payload);
+    const status = p?.status;
+    if (
+      OWNER_ENDS.has(r.intent ?? "") ||
+      !p ||
+      "owner_id" in p ||
+      (status !== undefined && status !== "CLOSED")
+    )
+      since = Math.max(since, r.seq);
+  }
+  return (n) =>
+    ops.some((r) => {
+      if (r.seq <= since || r.key !== `${key}#${n.n}`) return false;
+      const p = jsonObject(r.payload);
+      return p?.content === n.content && p.created_at === n.createdAt;
+    });
 }
 
 function parseJudges(judges: string | null | undefined): { ws: string; id: string } | null {
@@ -324,7 +366,7 @@ export function createMuAdapter(options: MuAdapterOptions = {}): MuAdapter {
           rawEdges,
         );
         const byTask = new Map(own.map((c) => [c.task, c]));
-        const ownerWs = ownerWorkstreamOf(d);
+        const owner = ownerOf(d);
         const judgedBy = new Map<string, DelegateRow[]>();
         const edges: WorkEdge[] = rawEdges.map((e) => ({
           from: key(e.from),
@@ -351,7 +393,7 @@ export function createMuAdapter(options: MuAdapterOptions = {}): MuAdapter {
             status: t.status,
             substate: t.substate,
             owner: t.ownerName,
-            ...(t.ownerName ? { ownerWorkstream: ownerWs(t) } : {}),
+            ...(t.ownerName ? owner(t) : {}),
             model: call?.request.model ?? null,
             unblocksCount: unblocks.get(t.name) ?? 0,
             ...(judging ? { checksTally: tally(judging) } : {}),
@@ -425,14 +467,18 @@ export function createMuAdapter(options: MuAdapterOptions = {}): MuAdapter {
           status: t.status,
           substate: t.substate,
           owner: t.ownerName,
-          ...(t.ownerName ? { ownerWorkstream: ownerWorkstreamOf(d)(t) } : {}),
-          notes: listNotes(d, id, ws).map((n) => ({
-            seq: n.n,
-            author: n.author ?? "",
-            at: n.createdAt,
-            kind: n.kind,
-            text: n.content,
-          })),
+          ...(t.ownerName ? ownerOf(d)(t) : {}),
+          notes: (() => {
+            const current = currentNotes(d, ws, id);
+            return listNotes(d, id, ws).map((n) => ({
+              seq: n.n,
+              author: n.author ?? "",
+              at: n.createdAt,
+              kind: n.kind,
+              text: n.content,
+              current: current(n),
+            }));
+          })(),
           verdicts: judging
             .filter((c) => c.state === "done" && c.verdict)
             .map((c) => ({
@@ -488,9 +534,16 @@ export function createMuAdapter(options: MuAdapterOptions = {}): MuAdapter {
         return out;
       }),
 
-    readWorktree: (ws, agent) =>
+    readWorktree: (ws, agent, incarnation) =>
       run((d) => {
-        const w = getWorktreeFor(d, ws, agent);
+        let w = incarnation === undefined ? getWorktreeFor(d, ws, agent) : undefined;
+        if (incarnation !== undefined) {
+          const a = listAgents(d, { workstream: ws }).find(
+            (x) => x.incarnation === incarnation && x.name === agent,
+          );
+          const at = a?.host === null && a.cwd && a.base ? getWorktreeAt(d, a.cwd) : undefined;
+          if (at && at.agent === agent && at.workstream === ws && at.base === a?.base) w = at;
+        }
         return w ? { path: w.path, root: w.root, base: w.base } : null;
       }),
 

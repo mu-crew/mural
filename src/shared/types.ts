@@ -187,6 +187,9 @@ export interface WorkNode {
   /** The owner's own workstream, from its exact incarnation (`tasks.owner_id`); null when
    *  mu's agent rows cannot name it (an owner of unknown identity). */
   ownerWorkstream?: string | null;
+  /** That exact incarnation (`tasks.owner_id`), set with ownerWorkstream: its checkout is
+   *  the one its own agent row names, never an older namesake's. */
+  ownerIncarnation?: number;
   model: string | null;
   unblocksCount: number;
   checksTally?: { confirmed: number; refuted: number; pending: number; refused: number };
@@ -217,9 +220,19 @@ export interface TaskDetail {
   status: string;
   substate: string;
   owner: string | null;
-  /** See WorkNode.ownerWorkstream. */
+  /** See WorkNode.ownerWorkstream / ownerIncarnation. */
   ownerWorkstream?: string | null;
-  notes: { seq: number; author: string; at: string; kind: string; text: string }[];
+  ownerIncarnation?: number;
+  /** `current`: written during the task's current claim/completion (see the mu adapter);
+   *  a LANDED receipt counts only when it is. */
+  notes: {
+    seq: number;
+    author: string;
+    at: string;
+    kind: string;
+    text: string;
+    current?: boolean;
+  }[];
   verdicts: { delegate: string; verdict: string; summary: string }[];
   delegates: { callId: string; agent?: string; status: string }[];
   hints: string[];

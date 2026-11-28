@@ -200,9 +200,11 @@ describe("fix7 2: a live owner is its exact incarnation, never a namesake in the
       ["x", off],
       ["w", onMain],
     ] as const) {
-      insertAgent(s.db, { name: "merger", workstream: ws, paneId: `%${ws}` });
+      // `mu agent spawn --worktree`: the agent row's cwd and base name its checkout.
+      const wt = worktree(repo, sha);
+      insertAgent(s.db, { name: "merger", workstream: ws, paneId: `%${ws}`, cwd: wt, base });
       registerWorktree(s.db, {
-        path: worktree(repo, sha),
+        path: wt,
         agent: "merger",
         workstream: ws,
         root: repo,

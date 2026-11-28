@@ -82,7 +82,7 @@ const closed = (headSha: string, baseSha: string | null = null): CloseRecord => 
 const deps = (notes: Note[], close: CloseRecord | null = null) => ({
   task: async () => ({
     ok: true as const,
-    data: { notes: notes.map((n, i) => ({ seq: i + 1, ...n })) },
+    data: { notes: notes.map((n, i) => ({ seq: i + 1, current: true, ...n })) },
   }),
   agentWorktree: async () => null,
   closeRecord: async () => close,
@@ -99,7 +99,7 @@ function app(g: GoalData, notes: Note[], owner: string | null) {
         owner,
         status: "CLOSED",
         substate: "done",
-        notes: notes.map((n, i) => ({ seq: i + 1, at: "", ...n })),
+        notes: notes.map((n, i) => ({ seq: i + 1, at: "", current: true, ...n })),
       },
     }),
     agentWorktree: async () => null,

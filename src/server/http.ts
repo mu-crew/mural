@@ -266,7 +266,9 @@ export function createApp(opts: AppOptions): Hono {
     if (t.data.owner && !ownerWs)
       return refuse(`the owner ${t.data.owner} of ${b.workstream}/${b.task} has no exact identity`);
     const wt =
-      t.data.owner && ownerWs ? await projector.agentWorktree(ownerWs, t.data.owner) : null;
+      t.data.owner && ownerWs
+        ? await projector.agentWorktree(ownerWs, t.data.owner, t.data.ownerIncarnation)
+        : null;
     const close = t.data.owner ? null : await projector.closeRecord(b.workstream, b.task);
     const tip = await resolveTip(git, { worktree: wt, close });
     const named = b.source_sha.toLowerCase();
@@ -312,7 +314,16 @@ export function createApp(opts: AppOptions): Hono {
     // serialisation in the projector.
     return c.json(
       await projector.join(b.workstream, b.task, b.text, async (path) => {
-        const st = await git(path, ["status", "--porcelain"]).catch(() => null);
+        // Explicit modes: a repo's status.showUntrackedFiles=no or a submodule ignore
+        // setting must not hide a new file from the dirty check.
+        const st = await git(path, [
+          "-c",
+          "status.showUntrackedFiles=all",
+          "status",
+          "--porcelain",
+          "--untracked-files=all",
+          "--ignore-submodules=none",
+        ]).catch(() => null);
         if (st?.code !== 0) return "unknown";
         return st.stdout.trim() === "" ? "clean" : "dirty";
       }),

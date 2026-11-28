@@ -232,7 +232,10 @@ export function stack(o: {
     substate: t.substate ?? "",
     owner: t.owner ?? null,
     ...(t.owner
-      ? { ownerWorkstream: t.ownerWorkstream === undefined ? "w" : t.ownerWorkstream }
+      ? {
+          ownerWorkstream: t.ownerWorkstream === undefined ? "w" : t.ownerWorkstream,
+          ...(t.ownerWorkstream === null ? {} : { ownerIncarnation: 1 }),
+        }
       : {}),
     model: null,
     unblocksCount: 0,
@@ -265,9 +268,12 @@ export function stack(o: {
             substate: t.substate ?? "",
             owner: t.owner ?? null,
             ...(t.owner
-              ? { ownerWorkstream: t.ownerWorkstream === undefined ? "w" : t.ownerWorkstream }
+              ? {
+                  ownerWorkstream: t.ownerWorkstream === undefined ? "w" : t.ownerWorkstream,
+                  ...(t.ownerWorkstream === null ? {} : { ownerIncarnation: 1 }),
+                }
               : {}),
-            notes: t.notes.map((n) => ({ ...n })),
+            notes: t.notes.map((n) => ({ current: true, ...n })),
             verdicts: [],
             delegates: [],
             hints: [],

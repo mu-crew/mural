@@ -93,7 +93,7 @@ const landing = (o: Partial<NonNullable<CloseRecord["landing"]>> = {}) => ({
 const deps = (notes: Note[], close: CloseRecord | null) => ({
   task: async () => ({
     ok: true as const,
-    data: { notes: notes.map((n, i) => ({ seq: i + 1, ...n })) },
+    data: { notes: notes.map((n, i) => ({ seq: i + 1, current: true, ...n })) },
   }),
   agentWorktree: async () => null,
   closeRecord: async () => close,

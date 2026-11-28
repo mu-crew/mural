@@ -312,12 +312,15 @@ export interface LandingDeps {
   ): Promise<
     | {
         ok: true;
-        data: { notes: { seq: number; author: string; kind: string; text: string }[] };
+        data: {
+          notes: { seq: number; author: string; kind: string; text: string; current?: boolean }[];
+        };
       }
     | { ok: false }
   >;
-  /** mu's worktree row for an agent (SDK); null when it has none or it cannot be read. */
-  agentWorktree(ws: string, agent: string): Promise<WorktreeFact | null>;
+  /** mu's worktree row of an exact agent incarnation (SDK); null when it has none, it
+   *  cannot be read or the incarnation is unknown. */
+  agentWorktree(ws: string, agent: string, incarnation?: number): Promise<WorktreeFact | null>;
   /** The task's past owner's `agent.close` record (SDK); null when mu has none. */
   closeRecord(ws: string, id: string): Promise<CloseRecord | null>;
 }
@@ -406,13 +409,14 @@ export async function goalLanding(
   );
   // The owner is its exact incarnation's `<workstream>/<name>`, never the bare name read in
   // the Goal's workstream (a namesake elsewhere would supply the tip); unknown = no tip.
+  // Its checkout is the one that incarnation's agent row names, never a reaped namesake's.
   const ownerKey = (n: WorkNode) =>
-    n.owner && n.ownerWorkstream ? `${n.ownerWorkstream}/${n.owner}` : null;
+    n.owner && n.ownerWorkstream ? `${n.ownerWorkstream}/${n.owner}#${n.ownerIncarnation}` : null;
   const worktrees = new Map<string, WorktreeFact | null>();
   for (const n of relevant) {
     const k = ownerKey(n);
     if (k && n.owner && n.ownerWorkstream && !worktrees.has(k))
-      worktrees.set(k, await deps.agentWorktree(n.ownerWorkstream, n.owner));
+      worktrees.set(k, await deps.agentWorktree(n.ownerWorkstream, n.owner, n.ownerIncarnation));
   }
   const sel = await selectTarget(git, explicit, worktrees.values());
   const target = "target" in sel ? sel.target : null;
@@ -430,8 +434,10 @@ export async function goalLanding(
     }
     const t = await deps.task(goal.workstream, n.id);
     const notes = t.ok ? t.data.notes : [];
+    // A receipt proves only the completion it was written for: one from before the task's
+    // latest claim / release / reopen is stale (a recompleted merge needs a new one).
     const attested = notes.flatMap((x) => {
-      const l = parseLanded(x);
+      const l = x.current === true ? parseLanded(x) : null;
       return l && l.verified === "attested" && l.unit === n.key ? [l] : [];
     });
     const close = n.owner ? null : await deps.closeRecord(goal.workstream, n.id);

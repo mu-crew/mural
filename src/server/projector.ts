@@ -131,8 +131,9 @@ export interface Projector {
   getRunningTool(key: string): Promise<RunningTool | undefined>;
   /** Verified cwd of a mu agent (`<ws>`, `<agent>`); null when unknown. */
   agentCwd(ws: string, agent: string): Promise<string | null>;
-  /** mu's worktree row (path, root, base) for an agent; null when none or unreadable. */
-  agentWorktree(ws: string, agent: string): Promise<WorktreeFact | null>;
+  /** mu's worktree row (path, root, base) of an exact agent incarnation's own checkout;
+   *  null when none, unreadable, or the incarnation is unknown. */
+  agentWorktree(ws: string, agent: string, incarnation?: number): Promise<WorktreeFact | null>;
   /** The `agent.close` landing record of a task's last owner (mu 6); null when none. */
   closeRecord(ws: string, id: string): Promise<CloseRecord | null>;
   /** Verified local cwd of a session; null when unknown or remote. */
@@ -1215,8 +1216,9 @@ export function createProjector(o: ProjectorOptions): Projector {
       return tool ? { ...tool, elapsedMs: Math.max(0, now() - tool.since) } : undefined;
     },
 
-    async agentWorktree(ws, agent) {
-      return (await o.mu.readWorktree?.(ws, agent))?.data ?? null;
+    async agentWorktree(ws, agent, incarnation) {
+      if (incarnation === undefined) return null;
+      return (await o.mu.readWorktree?.(ws, agent, incarnation))?.data ?? null;
     },
 
     async closeRecord(ws, id) {
