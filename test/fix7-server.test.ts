@@ -285,7 +285,7 @@ describe("fix7 3: an unreadable Goal note list leaves its sets unknown", () => {
 
 describe("fix7 4: ref schemes are lowercase only", () => {
   it("TASK:/DELEGATE:/WAVE:/THREAD: are not refs; uuid hex may be either case", () => {
-    for (const r of ["TASK:w/a", "DELEGATE:c1", "WAVE:x", "Task:w/a", "THREAD:pi:" + "a".repeat(8)])
+    for (const r of ["TASK:w/a", "DELEGATE:c1", "WAVE:x", "Task:w/a", `THREAD:pi:${"a".repeat(8)}`])
       expect(isRef(r)).toBe(false);
     expect(isRef("thread:pi:01A216A7-30AD-71C7-A551-FFC2AF6E74DE")).toBe(true);
     expect(isRef("THREAD:PI:01a216a7-30ad-71c7-a551-ffc2af6e74de")).toBe(false);
