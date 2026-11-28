@@ -252,18 +252,20 @@ describe("projector lifecycle + actions", () => {
     expect(await p.jump("j1:abc")).toMatchObject({ ok: false, code: "no_client" });
   });
 
-  it("jump with a Rex session skips the tmux client lookup", async () => {
-    const f = fakes();
-    const p = createProjector({
-      mu: f.mu,
-      murmur: f.murmur,
-      session: f.session,
-      actions: f.actions,
-      env: { REX_SESSION: "r1" },
-      listClients: async () => [],
-    });
-    expect(await p.jump("j1:abc")).toMatchObject({ ok: true });
-    expect(f.calls).toEqual(["jump:j1:abc:undefined"]);
+  it("jump with a Rex session or block skips the tmux client lookup", async () => {
+    for (const env of [{ REX_SESSION: "r1" }, { REX_BLOCK: "block:1" }]) {
+      const f = fakes();
+      const p = createProjector({
+        mu: f.mu,
+        murmur: f.murmur,
+        session: f.session,
+        actions: f.actions,
+        env,
+        listClients: async () => [],
+      });
+      expect(await p.jump("j1:abc")).toMatchObject({ ok: true });
+      expect(f.calls).toEqual(["jump:j1:abc:undefined"]);
+    }
   });
 
   it("populates sessionKey on mu and murmur-only agents, matching /sessions/:key", async () => {

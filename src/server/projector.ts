@@ -482,7 +482,8 @@ export function createProjector(o: ProjectorOptions): Projector {
   const launch: LaunchContext = {
     insideTmux: Boolean(env.TMUX),
     tmuxSocket: env.TMUX?.split(",")[0] || null,
-    rexSession: env.REX_SESSION ?? env.REX_SESSION_ID ?? env.REX_SESSION_NAME ?? null,
+    rexSession:
+      env.REX_BLOCK ?? env.REX_SESSION ?? env.REX_SESSION_ID ?? env.REX_SESSION_NAME ?? null,
   };
 
   let current: Computed | null = null;
