@@ -488,6 +488,8 @@ export interface SetSlot {
   offBranchDelivery?: boolean;
   /** A `wave:` slot's calls (every call of the wave in mu): identities the JOIN checks. */
   members?: { callId: string; taskKey: string; sessionKey?: string }[];
+  /** Why the slot's calls could not be read (unreadable mu, ambiguous identity): C and JOIN refuse. */
+  unknown?: string;
 }
 
 export interface GoalDecision {

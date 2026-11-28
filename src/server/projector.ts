@@ -933,6 +933,9 @@ export function createProjector(o: ProjectorOptions): Projector {
     set: NonNullable<GoalData["sets"]>[number],
     checkout: (path: string) => Promise<"clean" | "dirty" | "unknown">,
   ): Promise<string | null> {
+    // A slot whose calls could not be read has unknown members: nothing to probe is not clean.
+    for (const s of set.slots)
+      if (s.unknown) return `could not check the candidates' worktrees: ${s.ref}: ${s.unknown}`;
     // A fresh read of mu's agent inventory: unreadable means "could not check", never
     // "no agents, so no worktree".
     const snap = await tick();
@@ -1140,7 +1143,14 @@ export function createProjector(o: ProjectorOptions): Projector {
         },
         delegateSessionKey: delegateSessionKeyOf,
       });
-      if (data && !ov) data.wavesUnreadable = true;
+      if (data && !ov) {
+        data.wavesUnreadable = true;
+        // No call rows: what a wave:/delegate: slot names (its state, members) is unknown.
+        for (const set of data.sets ?? [])
+          for (const s of set.slots)
+            if (s.ref.startsWith("wave:") || s.ref.startsWith("delegate:"))
+              s.unknown = "mu's delegate calls are unreadable";
+      }
       return data
         ? { ok: true, data }
         : { ok: false, status: 404, message: `no such task: ${ws}/${id}` };

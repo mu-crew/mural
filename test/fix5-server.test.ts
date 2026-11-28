@@ -14,6 +14,7 @@ import {
   ensureWorkstream,
   insertAgent,
   openDb,
+  openTask,
   releaseTask,
 } from "@mu-crew/mu";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -22,6 +23,7 @@ import { buildGoal } from "../src/server/goals.js";
 import { createApp } from "../src/server/http.js";
 import {
   type CloseRecord,
+  closeGuard,
   defaultGit,
   goalLanding,
   type WorktreeFact,
@@ -470,7 +472,7 @@ describe("server 4: a wave: slot is the exact named wave, all of its calls", () 
     ]);
   });
 
-  it("a ref two wave identities spell the same way is ambiguous: launch requested", () => {
+  it("a ref two wave identities spell the same way is ambiguous: launch requested, unknown", () => {
     const g = goalOf({
       launch: waveLaunch(["wave:c/w/scratch/x"]),
       delegates: [
@@ -478,7 +480,8 @@ describe("server 4: a wave: slot is the exact named wave, all of its calls", () 
         call("c2", "x", { caller: "c/w", workstream: "scratch" }),
       ],
     });
-    expect(g?.sets?.[0]?.slots[0]).toEqual({ ref: "wave:c/w/scratch/x", observed: false });
+    expect(g?.sets?.[0]?.slots[0]).toMatchObject({ ref: "wave:c/w/scratch/x", observed: false });
+    expect(g?.sets?.[0]?.slots[0]?.unknown).toContain("2 waves match");
   });
 });
 
@@ -644,6 +647,137 @@ describe("server 6: the dedupe and current decision are re-read after the checko
       fail = true;
       return "clean";
     });
+    expect(r).toMatchObject({ ok: false, code: "refused" });
+    expect(s.writes()).toEqual([]);
+    s.projector.close();
+  });
+});
+
+// ==== fix6_server: round-4 repros (delegate_fsj1a-r4-server 1-3, delegate_fsj1a-r4-client 2.1).
+
+describe("fix6 C: the claimant must hold the task until it closes", () => {
+  it("a reaped claim (agent closed mid-task, task reopened) cannot back the operator's later close", async () => {
+    const r = await closeRecordOf(async (db) => {
+      insertAgent(db, { name: "worker", workstream: "w", paneId: "%1" });
+      await claimTask(db, "merge_unit", { workstream: "w", agentName: "worker" });
+      agentClose(db, "w", "worker", closeJson("worker", HEAD));
+      finish(db);
+    });
+    expect(r).toBeNull();
+  });
+
+  it("a reopen after the claimant's close ends its claim: a second completion has no record", async () => {
+    const r = await closeRecordOf(async (db) => {
+      insertAgent(db, { name: "worker", workstream: "w", paneId: "%1" });
+      await claimTask(db, "merge_unit", { workstream: "w", agentName: "worker" });
+      finish(db);
+      agentClose(db, "w", "worker", closeJson("worker", HEAD));
+      openTask(db, "merge_unit", { workstream: "w" });
+      finish(db);
+    });
+    expect(r).toBeNull();
+  });
+
+  it("a release before the close ends the claim even when the close of the name lies inside it", async () => {
+    const r = await closeRecordOf(async (db) => {
+      insertAgent(db, { name: "worker", workstream: "w", paneId: "%1" });
+      await claimTask(db, "merge_unit", { workstream: "w", agentName: "worker" });
+      emitEvent(db, "w", "agent.close", closeJson("worker", HEAD), "system");
+      releaseTask(db, "merge_unit", { workstream: "w" });
+      deleteAgent(db, "worker", "w");
+      finish(db);
+    });
+    expect(r).toBeNull();
+  });
+});
+
+describe("fix6 A: C refuses while a LAUNCH wave:/delegate: slot is running or queued", () => {
+  const guardOf = (launch: string, delegates: unknown[]) => {
+    const g = goalOf({ launch, delegates }) as GoalData;
+    return closeGuard(g);
+  };
+  it("a wave: slot running through a call outside the cone refuses C", () => {
+    const outside = call("c2", "w1", {
+      state: "running",
+      verdict: null,
+      record: { workstream: "w", task: "elsewhere", label: null },
+    });
+    const r = guardOf(waveLaunch([`wave:pi:${SRC}/scratch/w1`]), [call("c1", "w1"), outside]);
+    expect(r.ok).toBe(false);
+  });
+
+  it("a wave: slot whose running call records nowhere refuses C", () => {
+    const loose = call("c2", "w1", { state: "queued", verdict: null, record: null });
+    const r = guardOf(waveLaunch([`wave:pi:${SRC}/scratch/w1`]), [call("c1", "w1"), loose]);
+    expect(r.ok).toBe(false);
+  });
+
+  it("a delegate: slot resolves against every call: running outside the cone refuses C", () => {
+    const loose = call("c9", "", { state: "running", verdict: null, record: null });
+    const g = goalOf({ launch: waveLaunch(["delegate:c9"]), delegates: [loose] }) as GoalData;
+    expect(g.sets?.[0]?.slots[0]).toMatchObject({
+      observed: true,
+      state: "running",
+      taskKey: "scratch/d-c9",
+    });
+    expect(closeGuard(g).ok).toBe(false);
+  });
+
+  it("a settled delegate: slot outside the cone allows C", () => {
+    const loose = call("c9", "", { record: null });
+    expect(guardOf(waveLaunch(["delegate:c9"]), [loose]).ok).toBe(true);
+  });
+
+  it("an ambiguous wave: ref with a running candidate is unknown: C refuses", () => {
+    const r = guardOf(waveLaunch(["wave:c/w/scratch/x"]), [
+      call("c1", "scratch/x", { caller: "c", workstream: "w" }),
+      call("c2", "x", {
+        caller: "c/w",
+        workstream: "scratch",
+        state: "running",
+        verdict: null,
+        record: null,
+      }),
+    ]);
+    expect(r.ok).toBe(false);
+  });
+});
+
+describe("fix6 D: JOIN refuses when the wave membership could not be read", () => {
+  it("a failed first overview read (members unknown) refuses with zero writes", async () => {
+    const s = joinStack("/wt");
+    await s.projector.tick(); // the poll's read; the Goal read is the next one
+    const read = s.f.mu.readOverview;
+    let n = 0;
+    s.f.mu.readOverview = async () =>
+      n++ === 0 ? { health: { status: "io_error" }, data: null } : read();
+    const r = await s.projector.join("w", "root", joinWave(), async () => "clean");
+    expect(r).toMatchObject({ ok: false, code: "refused" });
+    expect(r.message).toContain("could not check");
+    expect(s.writes()).toEqual([]);
+    s.projector.close();
+  });
+
+  it("a delegate: slot outside the cone has its agent's worktree checked", async () => {
+    const dirty = realpathSync(mkTmp("mural-fix6-dirty-"));
+    execFileSync("git", ["-C", dirty, "init", "-q"]);
+    writeFileSync(join(dirty, "wip"), "x");
+    const s = joinStack(dirty);
+    s.notes[0] = {
+      seq: 1,
+      kind: "note",
+      author: "mural",
+      at: "",
+      text: waveLaunch(["delegate:c2"]),
+    };
+    const text = formatJoin({
+      set: "s1",
+      entries: [{ verdict: "keep", ref: "delegate:c2", reason: "ok" }],
+      evidence: [],
+      rationale: "r",
+    });
+    const r = await s.post({ workstream: "w", task: "root", text });
+    expect(s.probes).toEqual(["scratch/judge"]);
     expect(r).toMatchObject({ ok: false, code: "refused" });
     expect(s.writes()).toEqual([]);
     s.projector.close();

@@ -83,6 +83,27 @@ export { ORCHESTRATION_INTENTS };
 const ORCH_WINDOW = 20_000;
 
 /** A top-level field of a JSON-object op payload; undefined for prose or other JSON. */
+/** Task op intents that end a claim, whatever their payload says (mu src/tasks, agents/reap). */
+const OWNER_ENDS = new Set([
+  "task.claim",
+  "task.release",
+  "task.reap",
+  "task.open",
+  "task.park",
+  "task.delete",
+  "workstream.teardown",
+]);
+
+function jsonObject(payload: string): Record<string, unknown> | undefined {
+  if (!payload.startsWith("{")) return undefined;
+  try {
+    const v: unknown = JSON.parse(payload);
+    return v && typeof v === "object" ? (v as Record<string, unknown>) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 function jsonField(payload: string, k: string): unknown {
   if (!payload.startsWith("{")) return undefined;
   try {
@@ -475,6 +496,17 @@ export function createMuAdapter(options: MuAdapterOptions = {}): MuAdapter {
           )
           .at(-1);
         if (!claim) return null;
+        // The claimant must hold the task until this close: any owner change or clear
+        // (release, reap, teardown, another claim), any status other than IN_PROGRESS (a
+        // reopen, park, earlier close) or an unreadable op on the task in between ends it.
+        const held = ops.every((r) => {
+          if (r.seq <= claim.seq || r.seq >= closed.seq) return true;
+          if (OWNER_ENDS.has(r.intent ?? "")) return false;
+          const p = jsonObject(r.payload);
+          if (!p || "owner_id" in p) return false;
+          return !("status" in p) || p.status === "IN_PROGRESS";
+        });
+        if (!held) return null;
         const incarnation = jsonField(claim.payload, "owner_id");
         if (listAgents(d).some((a) => a.incarnation === incarnation)) return null;
         const end = ops.find(

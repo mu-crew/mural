@@ -135,7 +135,13 @@ const RET_RECEIPT: Record<NonNullable<CallLink["returnKind"]>, Receipt> = {
 };
 
 /** Delegate call states that will not change on their own. */
-const SETTLED = new Set(["done", "failed", "cancelled", "refused", "pruned"]);
+export const SETTLED: ReadonlySet<string> = new Set([
+  "done",
+  "failed",
+  "cancelled",
+  "refused",
+  "pruned",
+]);
 
 const emptyTally = (): GoalWave["tally"] => ({
   confirmed: 0,
@@ -376,11 +382,32 @@ export function buildGoal(i: GoalInputs): GoalData | null {
         ids.set(id, [...(ids.get(id) ?? []), c]);
       }
       const [calls, ...more] = [...ids.values()];
-      return calls && more.length === 0 ? waveSlot(ref, calls) : requested;
+      if (calls && more.length === 0) return waveSlot(ref, calls);
+      // Several identities spell the ref: which calls it names (and their state) is unknown.
+      return more.length ? { ...requested, unknown: `${ids.size} waves match ${ref}` } : requested;
     }
+    // A call judging the cone carries its transcript facts; any other call is read from mu.
     const match = all.flatMap((w) => w.calls).find((c) => c.callId === want);
-    if (!match) return requested;
-    const c = match;
+    if (match) return delegateSlot(ref, match);
+    const rows = i.delegates.filter((c) => c.callId === want);
+    if (rows.length > 1)
+      return { ...requested, unknown: `call id ${want} names ${rows.length} calls` };
+    const [row] = rows;
+    if (!row) return requested;
+    const taskKey = `${row.workstream}/${row.task}`;
+    const sessionKey = i.delegateSessionKey?.(taskKey);
+    const reportLength = i.reportLengthOf?.(taskKey);
+    return delegateSlot(ref, {
+      callId: row.callId,
+      taskKey,
+      state: row.state,
+      ...(row.verdict ? { verdict: row.verdict } : {}),
+      ...(row.request.label ? { label: row.request.label } : {}),
+      ...(reportLength !== undefined ? { reportLength } : {}),
+      ...(sessionKey ? { sessionKey } : {}),
+    });
+  }
+  function delegateSlot(ref: string, c: GoalWave["calls"][number]): SetSlot {
     const ret = returns.find((r) => r.callId === c.callId);
     return {
       ref,

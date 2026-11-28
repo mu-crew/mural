@@ -5,6 +5,7 @@ import { realpath } from "node:fs/promises";
 import type { Landing } from "@mu-crew/mu";
 import { type Landed, parseLanded } from "../shared/conventions.js";
 import type { GoalData, WorkNode } from "../shared/types.js";
+import { SETTLED } from "./goals.js";
 
 export interface GitRun {
   code: number;
@@ -479,6 +480,14 @@ export function closeGuard(
   if (goal.wavesUnreadable) reasons.push("wave state unknown: mu overview unreadable");
   for (const w of goal.waves)
     if (w.tally.pending > 0) reasons.push(`wave ${w.wave} is still running (${w.tally.pending})`);
+  // LAUNCH wave:/delegate: slots: the whole wave or exact call, wherever its calls record.
+  for (const set of goal.sets ?? [])
+    for (const s of set.slots) {
+      if (!s.ref.startsWith("wave:") && !s.ref.startsWith("delegate:")) continue;
+      if (s.unknown) reasons.push(`set ${set.id} slot ${s.ref}: state unknown (${s.unknown})`);
+      else if (s.observed && s.state && s.state !== "incomplete" && !SETTLED.has(s.state))
+        reasons.push(`set ${set.id} slot ${s.ref} is still ${s.state}`);
+    }
   for (const m of merges) {
     if (m.state === "detached")
       reasons.push(`merge task ${m.key} has a tip that is not on the target ref`);
