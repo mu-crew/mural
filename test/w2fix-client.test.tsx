@@ -368,6 +368,7 @@ function forkSetup(o: { fail?: (arm: SpawnArm) => boolean } = {}) {
   );
   files.set(SRC, src);
   const spawned: SpawnArm[] = [];
+  const started: string[] = [];
   const s = stack({
     tasks: [{ id: "a", status: "OPEN" }],
     session: createSessionAdapter(),
@@ -378,6 +379,7 @@ function forkSetup(o: { fail?: (arm: SpawnArm) => boolean } = {}) {
         spawn: async (arm): Promise<ActionResult> => {
           spawned.push(arm);
           if (o.fail?.(arm)) return { ok: false, code: "failed", message: "pane refused" };
+          started.push(arm.uuid);
           return {
             ok: true,
             code: "ok",
@@ -386,6 +388,11 @@ function forkSetup(o: { fail?: (arm: SpawnArm) => boolean } = {}) {
         },
       },
     },
+  });
+  // mu's agent rows: one per arm whose pane this fake started (`--session-id <uuid>`).
+  s.f.mu.readSessionAgents = async (id) => ({
+    health: { status: "ok" },
+    data: started.filter((u) => u === id).map(() => ({ name: "fork", workstream: "w" })),
   });
   closers.push(() => s.projector.close());
   s.route();

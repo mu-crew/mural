@@ -9,7 +9,11 @@
 // worktree arm names only --root/--from. An unpinned fork writes nothing to mu.
 // Idempotent per `requestId` (in-process): a retry of the same request reuses its set id,
 // pre-minted uuids and checkout, writes the LAUNCH only if it was not written, and re-spawns
-// only the arms that failed. Never a second LAUNCH for one request.
+// only the arms that failed. Never a second LAUNCH for one request, never a second pane for an
+// arm: a nonzero --send that names the spawned agent is a spawned arm (prompt not delivered),
+// and a re-spawn first looks for the arm's session id in mu's agents and pi's transcripts. A
+// pinned fork re-reads the Goal (closed: nothing launches) inside the Close fence (spec
+// Amendments, w2fix3).
 import { randomUUID } from "node:crypto";
 import type { Hono } from "hono";
 import { formatLaunch, isRef, parseLaunch } from "../shared/conventions.js";
@@ -63,6 +67,12 @@ export interface ForkProgress {
   arms: (ForkArmResult | undefined)[];
 }
 
+/** What mu and pi hold for an arm's pre-minted session id. */
+export type ArmCheck =
+  | { kind: "found"; agent?: string; what: string }
+  | { kind: "none" }
+  | { kind: "unknown"; why: string };
+
 /** The fork request as the route takes it: the client's per-submit id makes retries safe. */
 export type ForkCall = ForkRequest & { requestId?: string };
 export type ForkCallResult = ForkResultData & { requestId?: string };
@@ -75,6 +85,16 @@ export interface ForkDeps {
   /** Write a note on the Goal as mural (`mu task note … --author mural -`). */
   note(ws: string, id: string, text: string): Promise<ActionResult>;
   spawn(arm: SpawnArm): Promise<ActionResult>;
+  /**
+   * Whether an arm's pre-minted session already exists (a mu agent runs `--session-id <uuid>`,
+   * or pi wrote its transcript): asked before any re-spawn, so a retry never duplicates an arm.
+   * Without it a retry refuses to re-spawn (it cannot check).
+   */
+  armExists?(uuid: string): Promise<ArmCheck>;
+  /** A fresh read of the Goal: `true` while it is open, else why nothing may launch on it. */
+  goalOpen?(ws: string, id: string): Promise<true | string>;
+  /** The Close fence shared with split launches: `fn` runs as an in-flight launch on `goal`. */
+  fence?(goal: string, label: string, fn: () => Promise<ActionResult>): Promise<ActionResult>;
   git: Git;
   mux: string;
   uuid?: () => string;
@@ -202,11 +222,36 @@ export async function forkSession(d: ForkDeps, r: ForkCall): Promise<ActionResul
       d.requests.delete(k);
     }
   }
-  const { uuids, set } = p;
-  const slots = uuids.map((u) => `thread:pi:${u}`);
+  if (!r.goal) return launchArms(d, r, p, src);
+  const goal = r.goal;
+  const run = () => launchArms(d, r, p, src, goal);
+  // A pinned fork writes on the Goal: fenced against its Close like a split launch.
+  return d.fence ? d.fence(`${goal.workstream}/${goal.id}`, p.set, run) : run();
+}
 
-  if (r.goal && !p.launched) {
-    const known = await d.goalKnows(r.goal.workstream, r.goal.id, src.sessionKey);
+async function launchArms(
+  d: ForkDeps,
+  r: ForkCall,
+  p: ForkProgress,
+  src: ForkSource,
+  goal?: { workstream: string; id: string },
+): Promise<ActionResult> {
+  const { uuids, set } = p;
+  const checkout = p.checkout as SpawnArm["checkout"];
+  const slots = uuids.map((u) => `thread:pi:${u}`);
+  /** The Goal is still open, read fresh: nothing launches on a closed Goal. */
+  const open = async (): Promise<ActionResult | null> => {
+    if (!goal || !d.goalOpen) return null;
+    const o = await d.goalOpen(goal.workstream, goal.id);
+    return o === true ? null : fail("refused", `${o}; nothing launched`);
+  };
+
+  if (goal) {
+    const closed = await open();
+    if (closed) return closed;
+  }
+  if (goal && !p.launched) {
+    const known = await d.goalKnows(goal.workstream, goal.id, src.sessionKey);
     if (known !== true) return fail("refused", known);
     const text = formatLaunch({
       set,
@@ -220,15 +265,43 @@ export async function forkSession(d: ForkDeps, r: ForkCall): Promise<ActionResul
     });
     if (!parseLaunch({ author: "mural", text }, isRef))
       return fail("failed", "LAUNCH note did not round-trip; nothing launched");
-    const w = await d.note(r.goal.workstream, r.goal.id, text);
+    const w = await d.note(goal.workstream, goal.id, text);
     if (!w.ok)
       return { ...w, message: `LAUNCH [v1] not written, nothing launched: ${w.message ?? w.code}` };
     p.launched = true;
   }
 
   for (const [index, a] of r.arms.entries()) {
-    if (p.arms[index]?.status === "spawned") continue;
+    const prev = p.arms[index];
+    if (prev?.status === "spawned") continue;
     const u = uuids[index] as string;
+    const base = { index, uuid: u, slot: `thread:pi:${u}` };
+    // A retry: the earlier attempt may have started the arm (a timeout, a lost answer). Its
+    // session id is pre-minted, so mu's agents and pi's transcripts tell; unknown never spawns.
+    if (prev) {
+      const c = d.armExists
+        ? await d.armExists(u)
+        : ({ kind: "unknown", why: "no check available" } as const);
+      if (c.kind === "found") {
+        p.arms[index] = {
+          ...base,
+          status: "spawned",
+          ...(c.agent ? { agent: c.agent } : {}),
+          message: `${c.what}: the earlier attempt started this arm; not spawned again`,
+        };
+        continue;
+      }
+      if (c.kind === "unknown") {
+        p.arms[index] = {
+          ...base,
+          status: "failed",
+          message: `cannot check whether the earlier attempt started this arm (${c.why}); not spawned again`,
+        };
+        continue;
+      }
+    }
+    const closed = await open();
+    if (closed) return closed;
     const res = await d.spawn({
       workstream: r.workstream,
       file: src.file,
@@ -236,24 +309,35 @@ export async function forkSession(d: ForkDeps, r: ForkCall): Promise<ActionResul
       prompt: a.prompt,
       checkout,
     });
-    const base = { index, uuid: u, slot: `thread:pi:${u}` };
-    if (!res.ok) {
+    const data = (res.data ?? {}) as {
+      agent?: { name?: unknown };
+      send?: { delivered?: unknown; error?: unknown; message?: unknown };
+    };
+    const agent = typeof data.agent?.name === "string" ? data.agent.name : undefined;
+    if (!res.ok && !agent) {
       p.arms[index] = { ...base, status: "failed", message: res.message ?? res.code };
       continue;
     }
-    const data = (res.data ?? {}) as {
-      agent?: { name?: unknown };
-      send?: { delivered?: unknown; error?: unknown };
-    };
-    const agent = typeof data.agent?.name === "string" ? data.agent.name : undefined;
-    const delivered = typeof data.send?.delivered === "boolean" ? data.send.delivered : undefined;
-    const err = typeof data.send?.error === "string" ? data.send.error : undefined;
+    // A nonzero exit whose failure document names the spawned agent (mu: a failed --send keeps
+    // the spawn evidence in `data`): the pane is up, only the prompt did not land.
+    const delivered = !res.ok
+      ? false
+      : typeof data.send?.delivered === "boolean"
+        ? data.send.delivered
+        : undefined;
+    const err = !res.ok
+      ? (res.message ?? res.code)
+      : typeof data.send?.error === "string"
+        ? data.send.error
+        : undefined;
     p.arms[index] = {
       ...base,
       status: "spawned",
       ...(agent ? { agent } : {}),
       ...(delivered !== undefined ? { delivered } : {}),
-      ...(delivered === false ? { message: err ?? "prompt not delivered" } : {}),
+      ...(delivered === false
+        ? { message: res.ok ? (err ?? "prompt not delivered") : `prompt not delivered: ${err}` }
+        : {}),
     };
   }
   return done(d, r, p);
@@ -313,6 +397,26 @@ export interface ForkRouteOptions {
   spawn?: (arm: SpawnArm) => Promise<ActionResult>;
   git?: Git;
   env?: NodeJS.ProcessEnv;
+  /** The Close fence a pinned fork launches inside (the split launcher's). */
+  fence?: ForkDeps["fence"];
+}
+
+/** mu's agents and pi's transcripts for an arm's pre-minted session id. */
+async function projectorArm(p: Projector, uuid: string): Promise<ArmCheck> {
+  const s = await p.piSession(uuid);
+  if (!s) return { kind: "unknown", why: "mu's agents are unreadable" };
+  const [a] = s.agents;
+  if (a)
+    return { kind: "found", agent: a.name, what: `already in mu as ${a.workstream}/${a.name}` };
+  if (s.transcript)
+    return { kind: "found", what: `pi already wrote its transcript (${s.transcript})` };
+  return { kind: "none" };
+}
+
+async function projectorGoalOpen(p: Projector, ws: string, id: string): Promise<true | string> {
+  const t = await p.task(ws, id);
+  if (!t.ok) return `goal ${ws}/${id} is unreadable: ${t.message}`;
+  return t.data.status === "CLOSED" ? `goal ${ws}/${id} is closed` : true;
 }
 
 const isObj = (v: unknown): v is Record<string, unknown> =>
@@ -408,6 +512,9 @@ export function registerForkRoutes(app: Hono, o: ForkRouteOptions): void {
             // Serialised with every other write on the Goal task.
             note: (ws, id, text) => projector.taskNote(ws, id, text),
             spawn,
+            armExists: (u) => projectorArm(projector, u),
+            goalOpen: (ws, id) => projectorGoalOpen(projector, ws, id),
+            ...(o.fence ? { fence: o.fence } : {}),
             git: o.git ?? defaultGit,
             mux,
             requests,

@@ -87,6 +87,11 @@ export function forkStack(o: {
       },
     },
   });
+  // mu's agent rows: one per arm this fake spawned, its pane running `--session-id <uuid>`.
+  s.f.mu.readSessionAgents = async (id) => ({
+    health: { status: "ok" },
+    data: spawned.filter((a) => a.uuid === id).map(() => ({ name: "fork", workstream: "w" })),
+  });
   // The thread's recorded link to the Goal (an exact-provenance op on w/g).
   if (o.linked)
     s.f.state.provenance = [

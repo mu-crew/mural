@@ -176,13 +176,27 @@ describe("server 1: readCloseRecord identifies the claimant exactly", () => {
     expect(r).toBeNull();
   });
 
-  it("two typed closes of the name after the claim (name reuse) are ambiguous", async () => {
+  it("two typed closes of the name after the claim (name reuse): the re-spawn ends the window", async () => {
+    // w2fix3 (S6): the re-spawned worker's close lies after its agent.spawn op, outside the
+    // claimant's window; the one close before it is the claimant's.
     const r = await closeRecordOf(async (db) => {
       spawn(db, "w", "worker", "%1");
       await claimTask(db, "merge_unit", { workstream: "w", agentName: "worker" });
       finish(db);
       agentClose(db, "w", "worker", closeJson("worker", HEAD));
       spawn(db, "w", "worker", "%3");
+      agentClose(db, "w", "worker", closeJson("worker", OFF));
+    });
+    expect(r).toMatchObject({ agent: "worker", landing: { headSha: HEAD } });
+  });
+
+  it("two typed closes of the name with no re-spawn between them are ambiguous", async () => {
+    const r = await closeRecordOf(async (db) => {
+      spawn(db, "w", "worker", "%1");
+      await claimTask(db, "merge_unit", { workstream: "w", agentName: "worker" });
+      finish(db);
+      agentClose(db, "w", "worker", closeJson("worker", HEAD));
+      insertAgent(db, { name: "worker", workstream: "w", paneId: "%3" }); // spawn unrecorded
       agentClose(db, "w", "worker", closeJson("worker", OFF));
     });
     expect(r).toBeNull();

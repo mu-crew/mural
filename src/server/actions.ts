@@ -126,17 +126,27 @@ export function mapMu(o: ExecOutcome, verb: "send" | "answer" | "abort" | "write
   }
   const msg = messageOf(o, json);
   const err = json && typeof json.error === "string" ? json.error : "";
+  // mu's failure document can carry the evidence the verb produced before it failed (a spawn's
+  // agent and pane under a failed --send): kept, so the caller can tell "the pane is up" apart.
+  const extra =
+    json && typeof json.data === "object" && json.data !== null && !Array.isArray(json.data)
+      ? { data: json.data as Record<string, unknown> }
+      : {};
   switch (o.code) {
     case 2:
-      return fail(/Unsupported|NeedsCtl|SteerUnsupported/.test(err) ? "unsupported" : "usage", msg);
+      return fail(
+        /Unsupported|NeedsCtl|SteerUnsupported/.test(err) ? "unsupported" : "usage",
+        msg,
+        extra,
+      );
     case 3:
-      return fail("not_found", msg);
+      return fail("not_found", msg, extra);
     case 4:
-      return fail("conflict", msg);
+      return fail("conflict", msg, extra);
     case 5:
-      return fail("substrate", msg);
+      return fail("substrate", msg, extra);
     default:
-      return fail("failed", msg);
+      return fail("failed", msg, extra);
   }
 }
 

@@ -160,6 +160,9 @@ export interface MuAdapter {
   /** The checkouts of every agent that claimed the task (its `task.claim` ops), whether or not
    *  the task still names it as owner or mu still has its agent row (see the method). */
   readClaimWorktrees?(ws: string, id: string): Promise<MuResult<WorktreeFact[]>>;
+  /** mu's agent rows whose recorded pane command runs pi session `sessionId`
+   *  (`--session-id <id>`, as a fork arm's spawn records it). */
+  readSessionAgents?(sessionId: string): Promise<MuResult<{ name: string; workstream: string }[]>>;
   close(): void;
 }
 
@@ -295,21 +298,21 @@ function closeRecords(
 ): Record<string, CloseRecord | null> {
   const wsOps = listLogs(d, { workstream: ws });
   const agents = listAgents(d);
-  let homes: Map<string, Set<string | null>> | null = null;
-  /** agent name -> the workstreams mu recorded it spawned in (read once, when first needed). */
-  const spawnHomes = () => {
-    if (homes) return homes;
-    homes = new Map();
-    for (const r of listLogs(d, { intent: "agent.spawn" })) {
-      const name = r.payload.startsWith("{")
-        ? jsonField(r.payload, "name")
-        : /^agent spawn (\S+)(?: |$)/.exec(r.payload)?.[1];
-      if (typeof name !== "string") continue;
-      const set = homes.get(name) ?? new Set<string | null>();
-      set.add(r.workstreamName);
-      homes.set(name, set);
+  let homes: Map<string, { ws: string | null; seq: number }[]> | null = null;
+  /** agent name -> mu's agent.spawn ops of it, in seq order (read once, when first needed). */
+  const spawnsOf = (name: string) => {
+    if (!homes) {
+      homes = new Map();
+      for (const r of listLogs(d, { intent: "agent.spawn" })) {
+        const name = r.payload.startsWith("{")
+          ? jsonField(r.payload, "name")
+          : /^agent spawn (\S+)(?: |$)/.exec(r.payload)?.[1];
+        if (typeof name !== "string") continue;
+        homes.set(name, [...(homes.get(name) ?? []), { ws: r.workstreamName, seq: r.seq }]);
+      }
+      for (const l of homes.values()) l.sort((a, b) => a.seq - b.seq);
     }
-    return homes;
+    return homes.get(name) ?? [];
   };
   const one = (id: string): CloseRecord | null => {
     // Exact or nothing (spec §6). The claimant is the last worker claim before the task's
@@ -350,9 +353,17 @@ function closeRecords(
     // The close op names no workstream or incarnation (upstream #17): it is this claimant's
     // only when mu's ops show the name spawned in exactly one workstream, and the close is
     // in that one. Namesakes in two workstreams, or no recorded spawn, are no record.
-    const spawnedIn = spawnHomes().get(name) ?? new Set<string | null>();
+    const spawns = spawnsOf(name);
+    const spawnedIn = new Set(spawns.map((x) => x.ws));
     const [home] = spawnedIn;
     if (spawnedIn.size !== 1 || !home) return null;
+    // A re-spawn of the name (in its one workstream) is a new incarnation: from it on, a close
+    // of the name is that worker's, never this claimant's (S6). The claimant's own spawn is the
+    // last one at or before its claim; an at-start plugin claims before its spawn op is
+    // written, so with none before the claim the first one after it is the claimant's.
+    const before = spawns.filter((x) => x.seq <= claim.seq).length;
+    const respawn = spawns[before === 0 ? 1 : before];
+    const until = Math.min(end?.seq ?? Infinity, respawn?.seq ?? Infinity);
     const prose = `agent close ${name}`;
     const closes = listLogs(d, {
       intent: "agent.close",
@@ -360,6 +371,7 @@ function closeRecords(
       ...(end ? { upTo: end.seq } : {}),
     }).filter(
       (r) =>
+        r.seq < until &&
         r.workstreamName === home &&
         (r.payload.startsWith("{")
           ? jsonField(r.payload, "name") === name
@@ -682,6 +694,14 @@ export function createMuAdapter(options: MuAdapterOptions = {}): MuAdapter {
 
     readCloseRecords: (ws, ids) => run((d) => closeRecords(d, ws, ids)),
 
+    readSessionAgents: (sessionId) =>
+      run((d) => {
+        if (!/^[0-9A-Za-z-]+$/.test(sessionId)) return null; // not a session id: unknown
+        const flag = new RegExp(`(^|\\s)--session-id[= ]${sessionId}(\\s|$)`);
+        return listAgents(d)
+          .filter((a) => typeof a.command === "string" && flag.test(a.command))
+          .map((a) => ({ name: a.name, workstream: a.workstreamName }));
+      }),
     readWorktreeAt: (path) =>
       run((d) => {
         // pi records the physical cwd; mu may register the path through a symlinked

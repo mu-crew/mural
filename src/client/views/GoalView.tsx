@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { LAUNCH_WINDOW_MS } from "../../shared/conventions";
 import type {
   ActionTarget,
   AgentRoleInfo,
@@ -12,7 +13,7 @@ import { ArtifactPreview } from "../components/ArtifactPreview";
 import { FocusBar, type GoalPick } from "../components/FocusBar";
 import { ForkDialog } from "../components/ForkDialog";
 import { GutterSvg } from "../components/GutterSvg";
-import { JoinReview, slotState } from "../components/JoinReview";
+import { JoinReview, slotIncomplete, slotState } from "../components/JoinReview";
 import { LandingPanel, useGoalLanding } from "../components/LandingPanel";
 import { FileLinksContext } from "../components/Markdown";
 import { ProvenanceBands } from "../components/ProvenanceBands";
@@ -109,6 +110,34 @@ function resultExists(x: NonNullable<GoalData["sets"]>[number]["slots"][number])
   if (x.via === "task") return x.state === "closed";
   if (x.via === "parentSession") return !!x.answer;
   return false;
+}
+
+/**
+ * The Close guard holds a LAUNCH set with unobserved slots for LAUNCH_WINDOW_MS after its note;
+ * its expiry moves nothing in mu. Counts the windows that ended while mounted (a re-read key),
+ * waking at the next one.
+ */
+function useLaunchWindowExpiry(sets: NonNullable<GoalData["sets"]>): number {
+  const [n, setN] = useState(0);
+  const ends = sets
+    .filter((s) => s.slots.some((x) => !x.observed))
+    .map((s) => Date.parse(s.launchedAt ?? "") + LAUNCH_WINDOW_MS)
+    .filter(Number.isFinite)
+    .join(",");
+  useEffect(() => {
+    void n; // re-armed after each expiry: the next window still ahead
+    const now = Date.now();
+    const next = ends
+      .split(",")
+      .map(Number)
+      .filter((t) => t > now)
+      .sort((a, b) => a - b)[0];
+    if (next === undefined) return;
+    // A little past the end: the server's guard compares its own clock against the same time.
+    const t = setTimeout(() => setN((x) => x + 1), next - now + 500);
+    return () => clearTimeout(t);
+  }, [ends, n]);
+  return n;
 }
 
 /** Everything the landing guard reads from the Goal: node state/owner (its exact incarnation),
@@ -451,7 +480,12 @@ export function GoalBody({
   const sets = data.sets ?? [];
   // One landing read: the Landing panel and the set-row "landed" tally share it.
   // Re-read when mu moves (refreshKey: latestSeq + local writes) or the Goal data does.
-  const landing = useGoalLanding(workstream, id, `${refreshKey ?? ""}|${goalRevision(data)}`);
+  const expired = useLaunchWindowExpiry(sets);
+  const landing = useGoalLanding(
+    workstream,
+    id,
+    `${refreshKey ?? ""}|${goalRevision(data)}|${expired}`,
+  );
   const landedUnits = landing.data?.target
     ? new Set(landing.data.units.filter((u) => u.solid).map((u) => u.key))
     : null;
@@ -758,10 +792,9 @@ export function GoalBody({
               {sets.map((s) => {
                 const seen = s.slots.filter((x) => x.observed).length;
                 const available = s.slots.filter(resultExists).length;
-                // A wave that settled without every call done: finished, not pending.
-                const incomplete = s.slots.filter(
-                  (x) => x.observed && slotState(x) === "incomplete",
-                ).length;
+                // Settled without a result (a wave not all done, a failed / refused /
+                // cancelled / pruned call): finished, not pending.
+                const incomplete = s.slots.filter(slotIncomplete).length;
                 const pending = seen - available - incomplete;
                 const landed = landedUnits
                   ? s.slots.filter((x) => x.taskKey && landedUnits.has(x.taskKey)).length
@@ -812,7 +845,7 @@ export function GoalBody({
                       {incomplete > 0 ? (
                         <span
                           data-set-incomplete
-                          title="a wave settled without every call done (failed, refused or cancelled calls)"
+                          title="settled without a result: a failed, refused, cancelled or pruned call (or a wave with one)"
                           className="ml-1 rounded border border-red-500/40 px-1 text-red-300"
                         >
                           {incomplete} incomplete

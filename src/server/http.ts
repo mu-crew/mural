@@ -673,7 +673,13 @@ export function createApp(opts: AppOptions): Hono {
   });
 
   registerReviewRoutes(app, projector);
-  registerForkRoutes(app, { git, ...opts.fork, projector });
+  const split = opts.split;
+  registerForkRoutes(app, {
+    git,
+    ...opts.fork,
+    projector,
+    ...(split ? { fence: (goal, label, fn) => split.fenceLaunch(goal, label, fn) } : {}),
+  });
 
   app.all("/api/*", (c) => c.json({ error: "not found" }, 404));
 

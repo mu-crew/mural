@@ -66,7 +66,15 @@ export function forkPane(
   db: Db,
   files: Map<string, string>,
   dir: string,
-  o: { fail?: (n: number) => boolean } = {},
+  o: {
+    fail?: (n: number) => boolean;
+    /**
+     * Spawn n's pane starts (agent row, pi transcript) but mu's --send fails after it: `ctl` is
+     * mu's exit-1 AgentCtlUnreachableError failure document (the spawn evidence in `data`),
+     * `timeout` is mu outliving mural's exec timeout (no output at all).
+     */
+    after?: (n: number) => "ctl" | "timeout" | undefined;
+  } = {},
 ) {
   let n = 0;
   const last = new Map<string, string>();
@@ -74,7 +82,8 @@ export function forkPane(
     const flag = (f: string) => a[a.indexOf(f) + 1] as string;
     const m = PI_FORK.exec(flag("--command"));
     if (a[0] !== "agent" || a[1] !== "spawn" || !m) throw new Error(`unexpected ${a.join(" ")}`);
-    if (o.fail?.(n++))
+    const at = n++;
+    if (o.fail?.(at))
       return {
         code: 1,
         stdout: JSON.stringify({ ok: false, error: "PaneError", message: "pane refused" }),
@@ -84,7 +93,14 @@ export function forkPane(
     const ws = flag("-w");
     let name = a[2] as string;
     for (let i = 2; getAgent(db, name, ws); i++) name = `${a[2]}-${i}`;
-    insertAgent(db, { name, workstream: ws, paneId: `%fork-${uuid.slice(0, 8)}`, cli: "pi" });
+    // mu records the pane's --command on the agent row (spawn.ts: `command = opts.command`).
+    const row = insertAgent(db, {
+      name,
+      workstream: ws,
+      paneId: `%fork-${uuid.slice(0, 8)}`,
+      cli: "pi",
+      command: flag("--command"),
+    });
     const lines = readFileSync(src, "utf8").trim().split("\n");
     const header = { ...JSON.parse(lines[0] as string), id: uuid, parentSession: src };
     const body = lines.slice(1).map((l) => JSON.parse(l) as { id: string });
@@ -100,6 +116,39 @@ export function forkPane(
     writeFileSync(f, [header, ...body, prompt].map((x) => `${JSON.stringify(x)}\n`).join(""));
     files.set(uuid, f);
     last.set(uuid, prompt.id);
+    const after = o.after?.(at);
+    if (after === "timeout") return { code: null, stdout: "", stderr: "", errorCode: "ETIMEDOUT" };
+    if (after === "ctl") {
+      const message = `agent ${name} is up but its control socket is missing (/tmp/${name}.sock)`;
+      // mu cli/agents.ts: a failed --send is ONE failure document, the spawn evidence in data.
+      return {
+        code: 1,
+        stdout: JSON.stringify({
+          ok: false,
+          error: "AgentCtlUnreachableError",
+          message,
+          exit: 1,
+          data: {
+            agent: {
+              id: row.incarnation,
+              name,
+              workstream: ws,
+              cli: "pi",
+              pane_id: row.paneId,
+              command: flag("--command"),
+              ctl: "missing",
+            },
+            resolvedCommand: flag("--command"),
+            commandOverridden: true,
+            ctl: "missing",
+            ctlSocket: `/tmp/${name}.sock`,
+            send: { ok: false, error: "AgentCtlUnreachableError", message, exitCode: 1 },
+          },
+          next: null,
+        }),
+        stderr: "",
+      };
+    }
     return {
       code: 0,
       stdout: JSON.stringify({

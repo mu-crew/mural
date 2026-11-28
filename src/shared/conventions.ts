@@ -202,3 +202,13 @@ export function parseLanded(
     verified: m[6] as Landed["verified"],
   };
 }
+
+/**
+ * The launch window (spec Amendments 2026-11-28, w2fix2): a LAUNCH [v1] set with a slot not
+ * observed yet refuses Close while its note is younger than this. Every launcher writes LAUNCH
+ * before it registers, adds or spawns (D7), and its slots are observed within seconds (a
+ * register / task add) or within a fork spawn's 120s timeout; past the window an unobserved
+ * slot is a launch that never happened (its first write failed, or mural restarted) and no
+ * longer holds the Goal open.
+ */
+export const LAUNCH_WINDOW_MS = 10 * 60_000;

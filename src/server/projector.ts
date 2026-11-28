@@ -141,6 +141,14 @@ export interface Projector {
   closeRecords(ws: string, ids: readonly string[]): Promise<Record<string, CloseRecord | null>>;
   /** Verified local cwd of a session; null when unknown or remote. */
   sessionCwd(key: string): Promise<string | null>;
+  /**
+   * What exists for pi session `uuid` right now: mu agents whose pane runs it and its transcript
+   * (a fresh probe, past the negative-lookup cache). null when mu could not be read.
+   */
+  piSession(uuid: string): Promise<{
+    agents: { name: string; workstream: string }[];
+    transcript: string | null;
+  } | null>;
   blob(key: string, nodeId: string, n: number): Promise<Outcome<{ mime: string; data: Buffer }>>;
   asset(path: string): Promise<Outcome<{ mime: string; data: Buffer }>>;
   search(q: string, scope?: string, target?: string): Promise<SearchResponse>;
@@ -1269,6 +1277,19 @@ export function createProjector(o: ProjectorOptions): Projector {
 
     async agentCwd(ws, agent) {
       return (await ensure()).cwds.get(`mu:${ws}/${agent}`) ?? null;
+    },
+
+    async piSession(uuid) {
+      const r = await o.mu.readSessionAgents?.(uuid);
+      if (!r?.data) return null;
+      const key = `pi:${uuid.toLowerCase()}`;
+      await tick();
+      closedMisses.delete(key);
+      const src = lookup(await ensure(), key);
+      return {
+        agents: r.data,
+        transcript: src ? (src.sessionFile ?? key) : null,
+      };
     },
 
     async sessionCwd(key) {

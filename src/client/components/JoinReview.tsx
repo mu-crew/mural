@@ -57,6 +57,17 @@ export function slotState(s: SetSlot): string {
   return s.state ?? "observed";
 }
 
+/** Delegate call states that ended without a result (mu's settled states other than done). */
+const ENDED_WITHOUT_RESULT = new Set(["failed", "cancelled", "refused", "pruned"]);
+
+/** Settled without a result: a `wave:` slot not every call of which is done, or a `delegate:`
+ *  call that failed, was cancelled, refused or pruned. Finished, never pending. */
+export function slotIncomplete(s: SetSlot): boolean {
+  if (!s.observed || s.via !== "delegate") return false;
+  if (s.ref.startsWith("wave:")) return s.state === "incomplete";
+  return ENDED_WITHOUT_RESULT.has(s.state ?? "");
+}
+
 const textOf = (s: SetSlot) => `${s.ref} ${s.label ?? ""} ${slotState(s)}`.toLowerCase();
 
 /** Latest answer text at or above `from`, else on the active branch (see latestAnswerNode). */
@@ -66,10 +77,11 @@ export const latestAnswer = (
 ): string | null => latestAnswerNode(t, from)?.text ?? null;
 
 /** A task's frozen result: its latest report, else its close note (spec §5 preview). */
-function useTaskResult(taskKey: string | undefined) {
+function useTaskResult(taskKey: string | undefined, refreshKey?: string) {
   const [ws, id] = (taskKey ?? "").split("/");
   const task = useJson<TaskDetail>(
     taskKey && ws && id ? `/api/tasks/${encodeURIComponent(ws)}/${encodeURIComponent(id)}` : null,
+    refreshKey,
   );
   const notes = task.state === "ok" ? [...(task.data.notes ?? [])].reverse() : [];
   const report = notes.find((n) => n.kind === "report");
@@ -93,12 +105,23 @@ function Preview({
 }) {
   // A `wave:` slot (another launcher's LAUNCH note) is decided as one: no single source.
   const members = slot.members ?? [];
-  const task = useTaskResult(slot.taskKey);
+  // The slot's evidence: a pinned preview re-reads its source when it moves (a call finishes,
+  // its report lands, an arm answers), not only when it is re-pinned.
+  const evidence = JSON.stringify([
+    slot.observed,
+    slot.state,
+    slot.verdict,
+    slot.reportLength,
+    slot.answer?.entryId,
+    slot.answer?.length,
+  ]);
+  const task = useTaskResult(slot.taskKey, evidence);
   // A taskless fork arm: its answer lives in the session transcript.
   const session = useJson<ConversationTree>(
     !slot.taskKey && !members.length && slot.sessionKey && slot.observed
       ? `/api/sessions/${encodeURIComponent(slot.sessionKey)}`
       : null,
+    evidence,
   );
   // `thread:<key>@<entry>` is immutable: preview (and hash) that entry, never the moving leaf.
   const entry = /^thread:[^@]+@(.+)$/.exec(slot.ref)?.[1];
