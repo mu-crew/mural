@@ -11,15 +11,16 @@ import type { PromoteSpec } from "./actions.js";
 import { type BeautifyRunner, beautifyTask } from "./beautify.js";
 import { createFiles, type Files } from "./files.js";
 import {
+  attestSourceProblem,
   checkoutRoot,
   defaultGit,
   type Git,
   goalLanding,
-  isAncestor,
   isRef,
   isSha,
   resolveTip,
   revParse,
+  unitBase,
   verifyAttest,
 } from "./landing.js";
 import { createModels, type Models } from "./models.js";
@@ -264,21 +265,20 @@ export function createApp(opts: AppOptions): Hono {
     const close = t.data.owner ? null : await projector.closeRecord(b.workstream, b.task);
     const tip = await resolveTip(git, { worktree: wt, close });
     const named = b.source_sha.toLowerCase();
-    let source = tip?.sha ?? null;
-    if (!tip) {
-      // No tip: the user names the source. It must be a commit here, not the landed commit
-      // itself, and not the base (or before it) when mu recorded one.
-      source = await revParse(git, repo, named);
-      if (!source) return refuse(`${b.source_sha} is not a commit in ${repo}`);
-      if (source === (await revParse(git, repo, b.landed_sha)))
-        return refuse("source_sha is the landed commit: name the unit's own tip");
-      const base = close?.landing?.baseSha;
-      if (base && (await isAncestor(git, repo, source, base)) !== false)
-        return refuse(`source_sha ${b.source_sha} is the unit's base or before it`);
-    }
-    if (!source?.startsWith(named))
+    // The source is the resolved tip, else the one the user names. Either way it must be a
+    // commit here, not the landed commit, and not at/behind the unit's known base (§6 rung 2).
+    const source = tip?.sha ?? (await revParse(git, repo, named));
+    if (!source) return refuse(`${b.source_sha} is not a commit in ${repo}`);
+    const base = unitBase(tip, { worktree: wt, close });
+    const problem = await attestSourceProblem(git, repo, {
+      source,
+      landed: b.landed_sha,
+      base,
+    });
+    if (problem) return refuse(problem);
+    if (!source.startsWith(named))
       return refuse(
-        `source_sha ${b.source_sha} is not the unit's current tip ${source?.slice(0, 12)}`,
+        `source_sha ${b.source_sha} is not the unit's current tip ${source.slice(0, 12)}`,
       );
     return c.json(
       await projector.landed(b.workstream, b.task, {

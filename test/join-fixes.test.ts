@@ -556,7 +556,7 @@ describe("fix2 client 3.2: fork slots always need parentSession lineage to the L
     expect(g?.sets?.[0]?.slots[0]).toEqual({ ref: `thread:pi:${CHILD}`, observed: false });
   });
 
-  it("a fork of another arm the LAUNCH names is lineage; a stranger parent is not", () => {
+  it("only lineage to the LAUNCH source counts: not a fork of another named arm (fix5 client 2.4a), not a stranger", () => {
     const C2 = "31a216a7-30ad-71c7-a551-ffc2af6e74de";
     const g = mk({
       launch: forkLaunch([`thread:pi:${CHILD}`, `thread:pi:${C2}`, `thread:pi:${OTHER}`]),
@@ -569,7 +569,7 @@ describe("fix2 client 3.2: fork slots always need parentSession lineage to the L
               ? fk(k, "pi:41a216a7-30ad-71c7-a551-ffc2af6e74de")
               : undefined,
     });
-    expect(g?.sets?.[0]?.slots.map((s) => s.observed)).toEqual([true, true, false]);
+    expect(g?.sets?.[0]?.slots.map((s) => s.observed)).toEqual([true, false, false]);
     expect(g?.forks.map((f) => f.childSessionKey)).not.toContain(`pi:${OTHER}`);
   });
 });

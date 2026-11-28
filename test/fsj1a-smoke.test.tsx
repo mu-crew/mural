@@ -7,7 +7,16 @@
 // in-memory mu fakes, a real git repo and (seam 3) a real mu DB; mu moving is `s.tick()` on
 // the mounted <App/> (a snapshot frame with a new latestSeq), never a remount.
 
-import { addTask, claimTask, emitEvent, ensureWorkstream, insertAgent, openDb } from "@mu-crew/mu";
+import {
+  addTask,
+  claimTask,
+  closeTask,
+  deleteAgent,
+  emitEvent,
+  ensureWorkstream,
+  insertAgent,
+  openDb,
+} from "@mu-crew/mu";
 import { act } from "react";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "../src/client/App";
@@ -253,6 +262,8 @@ function muCloseDb(o: { landing: Record<string, unknown> | null }) {
   return {
     async close() {
       await claimTask(db, "merge_x", { workstream: "w", agentName: "merger_1" });
+      closeTask(db, "merge_x", { workstream: "w", evidence: "merged" });
+      deleteAgent(db, "merger_1", "w");
       emitEvent(
         db,
         "w",

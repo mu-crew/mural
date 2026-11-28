@@ -16,6 +16,7 @@ let repo: string;
 let base: string; // main's root commit
 let ff: string; // on main past base
 let off: string; // side branch only, never on main
+let tail: string; // on main after ff (ff landed beneath it)
 const sh = (...a: string[]) => execFileSync("git", ["-C", repo, ...a], { encoding: "utf8" }).trim();
 const commit = (file: string) => {
   writeFileSync(join(repo, file), file);
@@ -36,6 +37,7 @@ beforeAll(() => {
   sh("checkout", "-q", "main");
   ff = commit("ff");
   sh("tag", "v1", ff);
+  tail = commit("tail");
 });
 afterAll(cleanupTmp);
 
@@ -183,12 +185,14 @@ describe("server #4: a tip on target with an unknown base is never solid", () =>
   });
 
   it("the merge guard accepts it only via a verified attestation", async () => {
+    // The tip is the source; the landed commit is another one on main (source == landed is
+    // refused since fix5, spec §6 rung 2).
     const landed = formatLanded({
       unit: "w/merge_x",
       sourceSha: ff,
       repo,
       ref: "main",
-      landed: ff,
+      landed: tail,
       verified: "attested",
     });
     const gl = await goalLanding(

@@ -129,6 +129,28 @@ export async function resolveTip(git: Git, i: TipInputs): Promise<Tip | null> {
   return { sha: l.headSha, source: "close", ...(l.baseSha ? { base: l.baseSha } : {}) };
 }
 
+/** The unit's base, when mu knows it: the tip's own, else the live worktree's registry row,
+ *  else the agent.close record. */
+export function unitBase(tip: Tip | null, i: TipInputs): string | undefined {
+  return tip?.base ?? (i.worktree?.base || i.close?.landing?.baseSha || undefined);
+}
+
+/** Spec §6 rung 2: a source equal to the landed commit, or at/behind the unit's known base,
+ *  is never an attestation. null = acceptable, else why not. Shared by `L` and the ladder. */
+export async function attestSourceProblem(
+  git: Git,
+  repo: string,
+  a: { source: string; landed: string; base?: string | undefined },
+): Promise<string | null> {
+  const source = await revParse(git, repo, a.source);
+  if (!source) return `${a.source} is not a commit in ${repo}`;
+  if (source === (await revParse(git, repo, a.landed)))
+    return "source_sha is the landed commit: name the unit's own tip";
+  if (a.base && (await isAncestor(git, repo, source, a.base)) !== false)
+    return `source_sha ${a.source.slice(0, 12)} is the unit's base or before it`;
+  return null;
+}
+
 // LANDED [v1] lives in ../shared/conventions.ts with LAUNCH/JOIN.
 export { formatLanded, type Landed, parseLanded } from "../shared/conventions.js";
 
@@ -160,6 +182,8 @@ export interface LadderInputs {
   attested?: Landed[];
   /** Why no tip resolved, when known (shown instead of the generic label). */
   noTip?: { why: string; label: string };
+  /** The unit's base when known (see `unitBase`); a receipt at/behind it never counts. */
+  base?: string | undefined;
 }
 
 export async function ladder(git: Git, i: LadderInputs): Promise<LandingEvidence> {
@@ -187,8 +211,10 @@ export async function ladder(git: Git, i: LadderInputs): Promise<LandingEvidence
     for (const a of [...(i.attested ?? [])].reverse()) {
       if (a.verified !== "attested" || !(await sameBranch(a.ref))) continue;
       const src = a.sourceSha.toLowerCase();
-      if (tip ? !tip.startsWith(src) : !(await revParse(git, repo, src))) continue;
+      if (tip && !tip.startsWith(src)) continue;
       if ((await checkoutRoot(git, a.repo)) !== repo) continue;
+      const base = i.tip?.base ?? i.base;
+      if (await attestSourceProblem(git, repo, { source: src, landed: a.landed, base })) continue;
       if ((await isAncestor(git, repo, a.landed, ref)) === true) return a;
     }
     return null;
@@ -403,8 +429,9 @@ export async function goalLanding(
     const worktree = n.owner ? worktrees.get(n.owner) : null;
     const tip = await resolveTip(git, { worktree, close });
     const noTip = noTipReason(n.owner, close);
+    const base = unitBase(tip, { worktree, close });
     const ev = t.ok
-      ? await ladder(git, { target: target ?? undefined, tip, attested, noTip })
+      ? await ladder(git, { target: target ?? undefined, tip, attested, noTip, base })
       : await ladder(git, {});
     const unit: UnitLanding = { key: n.key, title: n.title, ...ev };
     if (!t.ok) unit.why = "task notes unreadable";

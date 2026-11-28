@@ -486,6 +486,8 @@ export interface SetSlot {
   sessionKey?: string;
   returned?: boolean;
   offBranchDelivery?: boolean;
+  /** A `wave:` slot's calls (every call of the wave in mu): identities the JOIN checks. */
+  members?: { callId: string; taskKey: string; sessionKey?: string }[];
 }
 
 export interface GoalDecision {

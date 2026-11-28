@@ -9,6 +9,7 @@ import {
   type DelegateRow,
   defaultDbPath,
   getWorktreeFor,
+  listAgents,
   listDelegates,
   listLogs,
   listNotes,
@@ -456,17 +457,43 @@ export function createMuAdapter(options: MuAdapterOptions = {}): MuAdapter {
 
     readCloseRecord: (ws, id) =>
       run((d): CloseRecord | null => {
-        // The owner is the actor of the last worker claim (owner_id set); its record is its
-        // first JSON agent.close after that claim. Prose closes (before mu 6) carry none.
+        // Exact or nothing (spec §6). The claimant is the last worker claim before the task's
+        // close: its actor (name) and owner_id (incarnation). Its record is the one agent.close
+        // of that name after the claim and before the task's next claim/release. The close op
+        // names no workstream or incarnation, so a still-registered incarnation (not closed),
+        // two closes of the name in any workstream, or a prose (pre-mu-6) close is no record.
         const key = `${ws}/${id}`;
-        const claim = listLogs(d, { workstream: ws, intent: "task.claim" })
-          .filter((r) => r.key === key && jsonField(r.payload, "owner_id") != null)
+        const ops = listLogs(d, { workstream: ws }).filter((r) => r.key === key);
+        const closed = ops.filter((r) => jsonField(r.payload, "status") === "CLOSED").at(-1);
+        if (!closed) return null;
+        const claim = ops
+          .filter(
+            (r) =>
+              r.seq < closed.seq &&
+              r.intent === "task.claim" &&
+              jsonField(r.payload, "owner_id") != null,
+          )
           .at(-1);
         if (!claim) return null;
-        for (const r of listLogs(d, { workstream: ws, intent: "agent.close", since: claim.seq }))
-          if (jsonField(r.payload, "name") === claim.source)
-            return { agent: claim.source, landing: readCloseLanding(r) };
-        return null;
+        const incarnation = jsonField(claim.payload, "owner_id");
+        if (listAgents(d).some((a) => a.incarnation === incarnation)) return null;
+        const end = ops.find(
+          (r) => r.seq > claim.seq && (r.intent === "task.claim" || r.intent === "task.release"),
+        );
+        const name = claim.source;
+        const prose = `agent close ${name}`;
+        const closes = listLogs(d, {
+          intent: "agent.close",
+          since: claim.seq,
+          ...(end ? { upTo: end.seq } : {}),
+        }).filter((r) =>
+          r.payload.startsWith("{")
+            ? jsonField(r.payload, "name") === name
+            : r.payload === prose || r.payload.startsWith(`${prose} `),
+        );
+        const [only] = closes;
+        if (closes.length !== 1 || !only?.payload.startsWith("{")) return null;
+        return { agent: name, landing: readCloseLanding(only) };
       }),
 
     readReportLengths: (taskKeys) =>

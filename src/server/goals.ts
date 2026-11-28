@@ -325,14 +325,12 @@ export function buildGoal(i: GoalInputs): GoalData | null {
       if (!entryExists(thread)) return requested;
       const src = threadRef(l.source);
       const f = i.forkOf(key);
-      // Header lineage to the LAUNCH: the source session (at the exact entry when the source
-      // names one), or another arm this LAUNCH names. Nothing else, a live agent included,
-      // stands in for it; a fork slot is only ever observed this way.
+      // Header lineage to the LAUNCH source session (at the exact entry when the source names
+      // one). Nothing else, another arm or a live agent included, stands in for it; a fork
+      // slot is only ever observed this way.
       const parent = f?.parentSessionKey.toLowerCase();
-      const named = l.slots.some((r) => r !== ref && threadRef(r)?.key === parent);
       const lineage =
-        !!f &&
-        ((!!src && parent === src.key && (!src.entry || f.originEntryId === src.entry)) || named);
+        !!f && !!src && parent === src.key && (!src.entry || f.originEntryId === src.entry);
       if (f && lineage) {
         if (!forks.some((x) => x.childSessionKey === f.childSessionKey)) forks.push(f);
         return { ref, observed: true, via: "parentSession", sessionKey: key, state: "forked" };
@@ -368,8 +366,17 @@ export function buildGoal(i: GoalInputs): GoalData | null {
     const want = ref.slice(ref.indexOf(":") + 1);
     const all = [...waves.values()];
     if (ref.startsWith("wave:")) {
-      const w = all.find((x) => x.id.replaceAll("|", "/") === want);
-      return w ? waveSlot(ref, w) : requested;
+      // The wave identity (caller, workstream, label) spelled as the ref; two identities that
+      // spell it the same way are ambiguous. The wave is all of its calls in mu, not only
+      // those judging this Goal's cone.
+      const ids = new Map<string, DelegateRow[]>();
+      for (const c of i.delegates) {
+        if (`${c.caller}/${c.workstream}/${c.wave ?? ""}` !== want) continue;
+        const id = JSON.stringify([c.caller, c.workstream, c.wave ?? ""]);
+        ids.set(id, [...(ids.get(id) ?? []), c]);
+      }
+      const [calls, ...more] = [...ids.values()];
+      return calls && more.length === 0 ? waveSlot(ref, calls) : requested;
     }
     const match = all.flatMap((w) => w.calls).find((c) => c.callId === want);
     if (!match) return requested;
@@ -390,24 +397,26 @@ export function buildGoal(i: GoalInputs): GoalData | null {
       ...(c.offBranchDelivery ? { offBranchDelivery: true } : {}),
     };
   }
-  /** A `wave:` slot is the whole wave: done only when every live call is done. */
-  function waveSlot(ref: string, w: GoalWave): SetSlot {
-    const live = w.calls.filter((c) => !c.pruned);
-    const active = live.some((c) => !SETTLED.has(c.state));
-    const state =
-      live.length > 0 && live.every((c) => c.state === "done")
-        ? "done"
-        : active || live.length === 0
-          ? "running"
-          : "incomplete";
-    const returned =
-      live.length > 0 && live.every((c) => returns.some((r) => r.callId === c.callId));
+  /** A `wave:` slot is the whole wave: done only when every call is done. */
+  function waveSlot(ref: string, live: readonly DelegateRow[]): SetSlot {
+    const state = live.every((c) => c.state === "done")
+      ? "done"
+      : live.some((c) => !SETTLED.has(c.state))
+        ? "running"
+        : "incomplete";
+    const returned = live.every((c) => returns.some((r) => r.callId === c.callId));
+    const members = live.map((c) => {
+      const taskKey = `${c.workstream}/${c.task}`;
+      const sessionKey = i.delegateSessionKey?.(taskKey);
+      return { callId: c.callId, taskKey, ...(sessionKey ? { sessionKey } : {}) };
+    });
     return {
       ref,
       observed: true,
       via: "delegate",
-      label: `${w.wave || "wave"} · ${live.length} calls`,
+      label: `${live[0]?.wave || "wave"} · ${live.length} calls`,
       state,
+      members,
       ...(returned ? { returned: true } : {}),
     };
   }

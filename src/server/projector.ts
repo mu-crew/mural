@@ -940,10 +940,21 @@ export function createProjector(o: ProjectorOptions): Projector {
       return "could not check the candidates' worktrees: mu's agent inventory is unreadable";
     const agents = snap.agents;
     const owners = new Map<string, string>(); // "ws/agent" -> slot ref
-    for (const s of set.slots) {
-      const taskKey = s.taskKey ?? (s.ref.startsWith("task:") ? s.ref.slice(5) : undefined);
-      const sessionKey =
-        s.sessionKey ?? /^thread:(pi:[^@]+)/i.exec(s.ref)?.[1]?.toLowerCase() ?? undefined;
+    // Every identity of a slot: its own, and each member call of a `wave:` slot.
+    const identities = set.slots.flatMap((s) => [
+      {
+        ref: s.ref,
+        taskKey: s.taskKey ?? (s.ref.startsWith("task:") ? s.ref.slice(5) : undefined),
+        sessionKey:
+          s.sessionKey ?? /^thread:(pi:[^@]+)/i.exec(s.ref)?.[1]?.toLowerCase() ?? undefined,
+      },
+      ...(s.members ?? []).map((m) => ({
+        ref: s.ref,
+        taskKey: m.taskKey,
+        sessionKey: m.sessionKey?.toLowerCase(),
+      })),
+    ]);
+    for (const { ref, taskKey, sessionKey } of identities) {
       for (const a of agents)
         if (
           a.workstream &&
@@ -951,9 +962,9 @@ export function createProjector(o: ProjectorOptions): Projector {
           ((taskKey && a.taskKey === taskKey) ||
             (sessionKey && a.sessionKey?.toLowerCase() === sessionKey))
         )
-          owners.set(`${a.workstream}/${a.name}`, s.ref);
+          owners.set(`${a.workstream}/${a.name}`, ref);
       const owner = taskKey ? goal.nodes.find((n) => n.key === taskKey)?.owner : null;
-      if (taskKey && owner) owners.set(`${taskKey.slice(0, taskKey.indexOf("/"))}/${owner}`, s.ref);
+      if (taskKey && owner) owners.set(`${taskKey.slice(0, taskKey.indexOf("/"))}/${owner}`, ref);
     }
     for (const [key, ref] of owners) {
       const [aws, agent] = [key.slice(0, key.indexOf("/")), key.slice(key.indexOf("/") + 1)];
@@ -1400,21 +1411,29 @@ export function createProjector(o: ProjectorOptions): Projector {
         if (!set || !j || j.set !== set.id || j.entries.length !== refs.size)
           return refuse("not a complete JOIN [v1] for a set on this goal");
         // The dedupe read must succeed: an unread note list cannot prove this is no retry.
-        const nd = (await o.mu.readTaskDetail(ws, id)).data;
-        if (!nd) return refuse(`cannot read the notes of ${ws}/${id}; not writing`);
         // The current decision and supersedes are validated on this same (latest) read, so a
-        // JOIN appended by anyone since the Goal read is seen: no duplicate, no stale predecessor.
-        const cur = currentDecision(nd.notes, set);
-        if (cur && nd.notes.find((n) => n.seq === cur.seq)?.text === text)
-          return { ok: true, code: "ok", message: "already recorded" };
-        if (j.supersedes !== cur?.seq)
-          return refuse(
-            cur
-              ? `supersedes must name the current decision (note #${cur.seq})`
-              : "no earlier decision on this set: supersedes must be omitted",
-          );
+        // JOIN appended by anyone since the Goal read is seen: no duplicate, no stale
+        // predecessor. It runs again after the (slow) checkout probe, right before the write.
+        const recheck = async (): Promise<ActionResult | null> => {
+          const nd = (await o.mu.readTaskDetail(ws, id)).data;
+          if (!nd) return refuse(`cannot read the notes of ${ws}/${id}; not writing`);
+          const cur = currentDecision(nd.notes, set);
+          if (cur && nd.notes.find((n) => n.seq === cur.seq)?.text === text)
+            return { ok: true, code: "ok", message: "already recorded" };
+          if (j.supersedes !== cur?.seq)
+            return refuse(
+              cur
+                ? `supersedes must name the current decision (note #${cur.seq})`
+                : "no earlier decision on this set: supersedes must be omitted",
+            );
+          return null;
+        };
+        const before = await recheck();
+        if (before) return before;
         const dirty = await candidateCheckouts(g.data, set, checkout);
         if (dirty) return refuse(dirty);
+        const after = await recheck();
+        if (after) return after;
         return o.actions.taskNote(ws, id, text, { review: true });
       }),
     landed: (ws, id, l) => serial(`task:${ws}/${id}`, () => o.actions.landed(ws, id, l)),

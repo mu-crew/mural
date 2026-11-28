@@ -4,7 +4,16 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { addTask, claimTask, emitEvent, ensureWorkstream, insertAgent, openDb } from "@mu-crew/mu";
+import {
+  addTask,
+  claimTask,
+  closeTask,
+  deleteAgent,
+  emitEvent,
+  ensureWorkstream,
+  insertAgent,
+  openDb,
+} from "@mu-crew/mu";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createMuAdapter } from "../src/server/adapters/mu.js";
 import { createApp } from "../src/server/http.js";
@@ -223,6 +232,9 @@ describe("mu adapter: readCloseRecord", () => {
       insertAgent(db, { name: "old_1", workstream: "w", paneId: "%2" });
       await claimTask(db, "merge_x", { workstream: "w", agentName: "merger_1" });
       await claimTask(db, "old_x", { workstream: "w", agentName: "old_1" });
+      for (const t of ["merge_x", "old_x"]) closeTask(db, t, { workstream: "w", evidence: "e" });
+      deleteAgent(db, "merger_1", "w");
+      deleteAgent(db, "old_1", "w");
       const payload = (name: string, l: unknown) => JSON.stringify({ text: "x", name, landing: l });
       // Another agent's close, and a prose (pre-mu-6) close, are never this task's record.
       emitEvent(db, "w", "agent.close", payload("someone", { head_sha: off }), "system");
