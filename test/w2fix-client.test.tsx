@@ -475,49 +475,33 @@ describe("C4: the Context shelf re-reads an unpinned arm until observed", () => 
 });
 
 describe("C9: Fork is disabled after a submit; a partial failure retries the failed arms", () => {
-  it("one submit; retry re-posts the same request id, only when the server echoes it", async () => {
-    forkSetup({ fail: (arm) => arm.prompt === "try B" });
-    const t = tapFetch();
-    // The server half (w2fix_fork) echoes `requestId`; this stack's server may not yet: add it.
-    const tapped = globalThis.fetch;
-    let echo = false;
-    vi.stubGlobal("fetch", async (input: string, init?: RequestInit) => {
-      const r = await tapped(input, init);
-      if (!echo || !String(input).endsWith("/api/actions/fork")) return r;
-      const j = await r.json();
-      const sent = JSON.parse(String(init?.body)).requestId;
-      return new Response(JSON.stringify({ ...j, data: { ...j.data, requestId: sent } }), {
-        status: r.status,
-        headers: { "content-type": "application/json" },
-      });
+  it("one submit; retry re-posts the same request id and the server re-spawns only the failed arm", async () => {
+    let failedOnce = false;
+    const { spawned } = forkSetup({
+      fail: (arm) => {
+        if (arm.prompt !== "try B" || failedOnce) return false;
+        failedOnce = true;
+        return true;
+      },
     });
+    const t = tapFetch();
     await openForkOnThread();
     await click("[data-fork-submit]");
     await until(() => !!q("[data-fork-result]"));
     expect(q('[data-fork-arm="failed"]')).not.toBeNull();
     expect((q("[data-fork-submit]") as HTMLButtonElement).disabled).toBe(true);
-    // No echo: the server does not dedupe by request id, so no retry is offered.
-    expect(q("[data-fork-retry]")).toBeNull();
-    await key("Escape");
-    await until(() => !q("[data-write-modal=fork]"));
-
-    echo = true;
-    await click("[data-fork-open]");
-    await until(() => !!q("[data-fork-mux]")?.textContent?.includes("rex"));
-    await type("Workstream", "w");
-    await typeArea("Arm 1 prompt", "try A");
-    await typeArea("Arm 2 prompt", "try B");
-    await click("[data-fork-submit]");
+    // The real fork route (w2fix_fork) echoes the request id, so a retry is offered.
     await until(() => !!q("[data-fork-retry]"));
-    expect((q("[data-fork-submit]") as HTMLButtonElement).disabled).toBe(true);
     await click("[data-fork-retry]");
     await settle();
     const forks = t.posts.filter((p) => p.path.endsWith("/api/actions/fork"));
-    expect(forks).toHaveLength(3);
-    const [, first, retry] = forks;
+    expect(forks).toHaveLength(2);
+    const [first, retry] = forks;
     expect(typeof first?.body.requestId).toBe("string");
     expect(retry?.body).toEqual(first?.body);
-    expect(forks[0]?.body.requestId).not.toBe(first?.body.requestId);
+    // Server side: arm A once, arm B twice (failed, then retried) under its original uuid.
+    expect(spawned.map((a) => a.prompt)).toEqual(["try A", "try B", "try B"]);
+    expect(spawned[2]?.uuid).toBe(spawned[1]?.uuid);
   }, 60_000);
 });
 
