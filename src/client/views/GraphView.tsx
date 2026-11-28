@@ -15,6 +15,7 @@ import { graphState } from "../lib/history";
 import { modalOpen } from "../lib/keys";
 import { blurStaleButton, isInteractiveTarget, isTypingTarget } from "../lib/nav";
 import { escapeLayerOpen } from "../lib/useEscapeCapture";
+import { muSeqKey } from "../lib/useJson";
 
 export interface GraphViewProps {
   workstreams: WorkstreamSummary[];
@@ -228,9 +229,10 @@ function Canvas(props: GraphViewProps) {
   const initialViewport = useRef(graphState.getViewport(ws)).current;
   const savedViewport = useRef<ReturnType<typeof getViewport> | null>(null);
   const searchInput = useRef<HTMLInputElement>(null);
-  const latestSeq = workstreams.find((w) => w.name === ws)?.latestSeq;
+  // Any workstream: foreign delegate nodes and checks tallies live in scratch.
+  const muKey = muSeqKey(workstreams);
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: latestSeq is a refetch trigger
+  // biome-ignore lint/correctness/useExhaustiveDependencies: muKey is a refetch trigger
   useEffect(() => {
     if (!ws) return;
     let live = true;
@@ -245,7 +247,7 @@ function Canvas(props: GraphViewProps) {
     return () => {
       live = false;
     };
-  }, [ws, showClosed, latestSeq]);
+  }, [ws, showClosed, muKey]);
 
   const flow = useMemo(
     () =>

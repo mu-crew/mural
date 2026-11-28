@@ -1,4 +1,17 @@
 import { useEffect, useState } from "react";
+import type { WorkstreamSummary } from "../../shared/types";
+
+/**
+ * A refresh key over every workstream's latestSeq: it moves when mu moves anywhere. Views whose
+ * data spans workstreams (a Goal's waves, delegates and close records live in scratch and other
+ * workstreams) key on this, not on their own workstream's seq.
+ */
+export function muSeqKey(workstreams: readonly WorkstreamSummary[] | undefined): string {
+  return (workstreams ?? [])
+    .map((w) => `${w.name}:${w.latestSeq}`)
+    .sort()
+    .join(",");
+}
 
 export type Loaded<T> =
   | { state: "loading" }

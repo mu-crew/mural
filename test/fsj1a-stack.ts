@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { vi } from "vitest";
-import type { MuResult } from "../src/server/adapters/mu.js";
+import type { MuAdapter, MuResult } from "../src/server/adapters/mu.js";
 import { createApp } from "../src/server/http.js";
 import type { CloseRecord, WorktreeFact } from "../src/server/landing.js";
 import { createProjector, type Projector } from "../src/server/projector.js";
@@ -189,14 +189,38 @@ export function stack(o: {
   goalNotes?: Note[];
   worktrees?: Record<string, WorktreeFact>;
   closeRecord?: (ws: string, id: string) => Promise<MuResult<CloseRecord | null>>;
-  /** mu delegate_calls rows (the overview's `delegates`): mutate `s.f.state.ov` to move them. */
+  /** mu delegate_calls rows (the overview's `delegates`): mutate them, then `s.bump(ws)`. */
   delegates?: unknown[];
+  /**
+   * A real mu DB: the overview's workstreams (their real latestSeq) and delegates, and the close
+   * record (unless `closeRecord`), come from it. Tasks of `w` stay in `s.tasks`.
+   */
+  mu?: MuAdapter;
 }) {
   const f = fakes({ ov: muOverview({ delegates: (o.delegates ?? []) as never }) });
   const tasks = new Map<string, StackTask & { notes: Note[] }>();
   tasks.set("g", { id: "g", status: "IN_PROGRESS", substate: "", notes: o.goalNotes ?? [] });
   for (const t of o.tasks) tasks.set(t.id, { ...t, notes: t.notes ?? [] });
   let seq = 10;
+  // The fake mu's other workstreams (without `o.mu`): their latestSeq, moved by `s.bump(ws)`.
+  const seqs = new Map<string, number>();
+  const real = o.mu;
+  f.mu.readOverview = async () => {
+    const ov = f.state.ov ?? muOverview();
+    if (real) {
+      const r = await real.readOverview();
+      if (!r.data) return { health: r.health, data: null };
+      return {
+        health: OK,
+        data: { ...ov, workstreams: r.data.workstreams, delegates: r.data.delegates },
+      };
+    }
+    const workstreams = [
+      { name: "w", latestSeq: seq, openTasks: 0, closedTasks: 0 },
+      ...[...seqs].map(([name, latestSeq]) => ({ name, latestSeq, openTasks: 0, closedTasks: 0 })),
+    ];
+    return { health: OK, data: { ...ov, workstreams } };
+  };
   const node = (t: StackTask): WorkNode => ({
     key: `w/${t.id}`,
     id: t.id,
@@ -244,7 +268,9 @@ export function stack(o: {
     };
   };
   f.mu.readWorktree = async (_ws, agent) => ({ health: OK, data: o.worktrees?.[agent] ?? null });
-  f.mu.readCloseRecord = o.closeRecord ?? (async () => ({ health: OK, data: null }));
+  f.mu.readCloseRecord =
+    o.closeRecord ??
+    (async (ws, id) => (await real?.readCloseRecord?.(ws, id)) ?? { health: OK, data: null });
   const append = (id: string, text: string, kind: string) => {
     const t = tasks.get(id);
     if (!t) throw new Error(`no task ${id}`);
@@ -293,14 +319,12 @@ export function stack(o: {
         body: JSON.stringify(body),
       })
     ).json() as Promise<{ ok: boolean; code: string; message?: string }>;
-  /** mu moved: bump the workstream's latestSeq and push a snapshot to the mounted App. */
-  const tick = async () => {
-    seq++;
-    const snap = await projector.snapshot();
-    await emitSnapshot({
-      ...snap,
-      workstreams: [{ name: "w", latestSeq: seq, openTasks: 0, closedTasks: 0 }],
-    });
+  /** The fake mu moved in `ws` (as a write there would): its latestSeq advances. */
+  const bump = (ws: string) => {
+    if (ws === "w") seq++;
+    else seqs.set(ws, (seqs.get(ws) ?? 0) + 1);
   };
-  return { f, tasks, projector, app, route, post, tick };
+  /** Push the projector's real snapshot (every workstream's real latestSeq) to the mounted App. */
+  const tick = async () => emitSnapshot(await projector.tick());
+  return { f, tasks, projector, app, route, post, tick, bump };
 }

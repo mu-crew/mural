@@ -88,7 +88,7 @@ export interface GoalViewProps {
     jumpTarget?: string;
     blocked: boolean;
   };
-  /** Bumped when mu state moves (workstream latestSeq): the Goal re-fetches silently. */
+  /** Bumped when mu state moves in any workstream (latestSeq): the Goal re-fetches silently. */
   refreshKey?: string | number | undefined;
   /** Something on the Goal was written (JOIN, attest, close): re-fetch it now. */
   onChanged?: () => void;

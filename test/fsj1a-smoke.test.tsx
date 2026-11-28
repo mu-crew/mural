@@ -5,7 +5,8 @@
 // session file the projector resolves from a pane, which the stack has none of (the stacked
 // Esc / v cases are in ui-fix5-client). Seams 2-5 run the real projector + Hono app over
 // in-memory mu fakes, a real git repo and (seam 3) a real mu DB; mu moving is `s.tick()` on
-// the mounted <App/> (a snapshot frame with a new latestSeq), never a remount.
+// the mounted <App/> (the projector's real snapshot frame: every workstream's latestSeq, moved
+// by `s.bump(ws)` or a real mu DB write), never a remount. Seam 6 moves mu outside w only.
 
 import {
   addTask,
@@ -14,8 +15,11 @@ import {
   deleteAgent,
   emitEvent,
   ensureWorkstream,
+  finishDelegate,
   insertAgent,
+  markDelegate,
   openDb,
+  registerDelegateCall,
 } from "@mu-crew/mu";
 import { act } from "react";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -293,6 +297,7 @@ describe("seam 3: merge_* landing across `mu agent close`", () => {
     closers.push(() => s.projector.close());
     s.route();
     await mount(<App />);
+    await s.tick(); // the SSE stream's first frame, as on connect
     await setTarget(g.repo, "main");
     expect(unitEl("w/merge_x")?.getAttribute("data-rung")).toBe("landed");
     expect(unitEl("w/merge_x")?.className).not.toContain("border-dashed");
@@ -313,7 +318,8 @@ describe("seam 3: merge_* landing across `mu agent close`", () => {
       (await mu.readCloseRecord?.(ws, id)) ?? { health: OK, data: null };
     const t = s.tasks.get("merge_x");
     if (t) t.owner = null;
-    // mu moved: the mounted App's refresh advances (no remount); the landing read follows.
+    // mu moved in w: the mounted App's refresh advances (no remount); the landing read follows.
+    s.bump("w");
     await s.tick();
     await until(() => unitEl("w/merge_x")?.getAttribute("title")?.includes("(close)") === true);
     expect(unitEl("w/merge_x")?.getAttribute("data-rung")).toBe("landed");
@@ -396,11 +402,13 @@ describe("seam 3b: a wave finishes on the mounted App, then C", () => {
     closers.push(() => s.projector.close());
     s.route();
     await mount(<App />);
+    await s.tick(); // the SSE stream's first frame, as on connect
     await until(() => !!q("[data-close-refused]"));
     expect(q("[data-close-refused]")?.textContent).toContain("wave w1 is still running");
 
     call.state = "done";
     call.verdict = "CONFIRMED";
+    s.bump("scratch"); // the call lives in scratch: only scratch's latestSeq moves
     await s.tick();
     await until(() => !q("[data-close-refused]"));
     await key("C");
@@ -410,6 +418,119 @@ describe("seam 3b: a wave finishes on the mounted App, then C", () => {
     await until(() => !!closeDialog()?.querySelector("[role=status], [role=alert]"));
     expect(closeDialog()?.querySelector("[role=status]")).not.toBeNull();
     expect(s.f.calls.filter((c) => c.startsWith("close:"))).toHaveLength(1);
+  });
+});
+
+/** A live (open) mu DB with workstreams w and scratch, and a read-only adapter over it. */
+function muLive() {
+  const path = `${mkTmp("mural-smoke-mu-")}/mu.db`;
+  const db = openDb({ path });
+  ensureWorkstream(db, "w");
+  ensureWorkstream(db, "scratch");
+  const mu = createMuAdapter({ dbPath: path });
+  closers.push(() => {
+    mu.close();
+    db.close();
+  });
+  return { db, mu };
+}
+const seqOf = async (mu: ReturnType<typeof createMuAdapter>, ws: string) =>
+  (await mu.readOverview()).data?.workstreams.find((w) => w.name === ws)?.latestSeq;
+
+describe("seam 6: mu moves outside the Goal's workstream (real mu DB, mounted <App/>)", () => {
+  it("a scratch-only delegate refuse, then finish (--no-record), moves the C guard", async () => {
+    const { db, mu } = muLive();
+    addTask(db, { localId: "a", workstream: "w", title: "a" });
+    const caller = "pi:00000000-0000-0000-0000-00000000000a";
+    const call = (callId: string, wave: string) =>
+      registerDelegateCall(db, {
+        callId,
+        caller,
+        workstream: "scratch",
+        wave,
+        request: { text: "judge", label: callId },
+        record: { workstream: "w", task: "a" },
+        state: "starting",
+      });
+    call("c1", "w1");
+    markDelegate(db, "c1", "running");
+    call("c2", "w2");
+    const s = stack({ tasks: [{ id: "a", status: "CLOSED", substate: "done" }], mu });
+    closers.push(() => s.projector.close());
+    s.route();
+    await mount(<App />);
+    await s.tick();
+    await until(() => q("[data-close-refused]")?.textContent?.includes("wave w2") === true);
+    expect(q("[data-close-refused]")?.textContent).toContain("wave w1 is still running");
+    const w0 = await seqOf(mu, "w");
+
+    // The starting call is refused (it parks its task): a settled state, written in scratch only.
+    // (queued -> refused parks nothing, so mu's latestSeq does not move at all: no key can see
+    // it; the client keeps refusing C until the next move, the safe direction.)
+    markDelegate(db, "c2", "refused");
+    await s.tick();
+    await until(() => !q("[data-close-refused]")?.textContent?.includes("wave w2"));
+    expect(q("[data-close-refused]")?.textContent).toContain("wave w1 is still running");
+
+    // `mu delegates finish --no-record`: the judged task is untouched; only scratch moves.
+    finishDelegate(db, "c1", { outcome: "done", text: "fine", author: "d1", record: false });
+    expect(await seqOf(mu, "w")).toBe(w0);
+    await s.tick();
+    await until(() => !q("[data-close-refused]"));
+    await key("C");
+    expect(closeDialog()).not.toBeNull();
+    expect(closeDialog()?.querySelector("[data-close-refused]")).toBeNull();
+    expect(closeDialog()?.querySelector("[data-submit]")).not.toBeNull();
+  });
+
+  it("a namesake `agent close` in another workstream turns a solid landed merge_x dashed", async () => {
+    const g = landingRepo();
+    const { db, mu } = muLive();
+    addTask(db, { localId: "merge_x", workstream: "w", title: "merge" });
+    insertAgent(db, { name: "merger_1", workstream: "w", paneId: "%1" });
+    await claimTask(db, "merge_x", { workstream: "w", agentName: "merger_1" });
+    closeTask(db, "merge_x", { workstream: "w", evidence: "merged" });
+    deleteAgent(db, "merger_1", "w");
+    const landing = {
+      repo_root: g.repo,
+      target_ref: "refs/heads/main",
+      base_sha: g.base,
+      head_sha: g.feat,
+      preserved_ref: null,
+    };
+    emitEvent(
+      db,
+      "w",
+      "agent.close",
+      JSON.stringify({ text: "x", name: "merger_1", landing }),
+      "system",
+    );
+    const s = stack({
+      tasks: [{ id: "merge_x", status: "CLOSED", substate: "done", owner: null }],
+      mu,
+    });
+    closers.push(() => s.projector.close());
+    s.route();
+    await mount(<App />);
+    await s.tick();
+    await setTarget(g.repo, "main");
+    await until(() => unitEl("w/merge_x")?.getAttribute("title")?.includes("(close)") === true);
+    expect(unitEl("w/merge_x")?.getAttribute("data-rung")).toBe("landed");
+    expect(unitEl("w/merge_x")?.className).not.toContain("border-dashed");
+    expect(q("[data-close-refused]")).toBeNull();
+    const w0 = await seqOf(mu, "w");
+
+    // Another workstream's merger_1 closes: the close op names no workstream (mu #17), so the
+    // record for w/merge_x is ambiguous and the server stops proving it. Only x moves.
+    ensureWorkstream(db, "x");
+    insertAgent(db, { name: "merger_1", workstream: "x", paneId: "%2" });
+    deleteAgent(db, "merger_1", "x");
+    emitEvent(db, "x", "agent.close", JSON.stringify({ text: "y", name: "merger_1" }), "system");
+    expect(await seqOf(mu, "w")).toBe(w0);
+    await s.tick();
+    await until(() => unitEl("w/merge_x")?.getAttribute("data-rung") !== "landed");
+    expect(unitEl("w/merge_x")?.className).toContain("border-dashed");
+    expect(q("[data-close-refused]")).not.toBeNull();
   });
 });
 

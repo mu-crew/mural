@@ -38,7 +38,7 @@ import {
   useOutbox,
 } from "./lib/outbox";
 import { escapeLayerOpen, useEscapeCapture } from "./lib/useEscapeCapture";
-import { useJson } from "./lib/useJson";
+import { muSeqKey, useJson } from "./lib/useJson";
 import {
   filterAgentsByWs,
   filterGoalsByWs,
@@ -326,16 +326,15 @@ export function App() {
   const route = formatRoute(stateToRoute(view, activeWorkstream, detail, goal));
   const goalPicks = useJson<GoalPick[]>("/api/goals");
   // Feeds the persistent FocusBar (status + progress) while outside the Goal board.
-  // Re-read when the Goal's workstream moves (mu latestSeq) or the Goal page wrote to it.
+  // Re-read when mu moves in ANY workstream (a Goal's waves, delegates and close records live
+  // in scratch and elsewhere) or the Goal page wrote to it.
   const [goalRev, setGoalRev] = useState(0);
-  const goalSeq = goal
-    ? snapshot?.workstreams.find((w) => w.name === goal.workstream)?.latestSeq
-    : undefined;
+  const muKey = muSeqKey(snapshot?.workstreams);
   const goalRes = useJson<GoalData>(
     goal
       ? `/api/goals/${encodeURIComponent(goal.workstream)}/${encodeURIComponent(goal.id)}`
       : null,
-    `${goalSeq ?? ""}:${goalRev}`,
+    `${muKey}:${goalRev}`,
   );
   const goalData =
     goal && goalRes.state === "ok" && goalRes.data.goalKey === `${goal.workstream}/${goal.id}`
@@ -845,9 +844,7 @@ export function App() {
             <TaskDetailView
               workstream={detail.workstream}
               id={detail.id}
-              refreshKey={
-                snapshot?.workstreams.find((w) => w.name === detail.workstream)?.latestSeq
-              }
+              refreshKey={muKey}
               {...(detail.bindings ? { bindings: detail.bindings } : {})}
               onOpenSession={openSession}
               onOpenGraph={onOpenGraph}
@@ -863,7 +860,7 @@ export function App() {
                 agents={allAgents}
                 steerFor={steerFor}
                 keysEnabled={keysEnabled}
-                refreshKey={goalSeq}
+                refreshKey={muKey}
                 onChanged={() => setGoalRev((n) => n + 1)}
                 onSelect={(selected) => setGoal((g) => (g ? { ...g, selected } : g))}
                 onAllGoals={showAllGoals}
