@@ -304,7 +304,8 @@ function Result({ r }: { r: ActionResult | null }) {
   );
 }
 
-function AttestDialog({
+/** `L`: attest a landed sha for one unit (Goal board and, Slice 1b, inside Join Review). */
+export function AttestDialog({
   workstream,
   unit,
   explicit,

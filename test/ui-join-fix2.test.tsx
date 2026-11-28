@@ -222,12 +222,14 @@ describe("fix2 client 2.3: a peek opened over Join Review owns the keys and is a
 });
 
 describe("fix2 client 4.5: help matches where L works", () => {
-  it("the help says L / C are Goal keys outside a join review", async () => {
+  // Slice 1b (amended §3): L also works inside a join review; C stays a Goal-board key.
+  it("the help says C is a Goal key outside a join review, and L works inside one", async () => {
     const { SHORTCUT_SECTIONS } = await import("../src/client/components/ShortcutHelp");
     const rows = SHORTCUT_SECTIONS.find((s) => s.title === "Goal")?.rows ?? [];
     const join = rows.find(([k]) => k.startsWith("y / n / d"));
-    expect(join?.[1]).toMatch(/Esc the review first for L \/ C/);
-    expect(rows.find(([k]) => k === "L")?.[1]).toMatch(/not inside a join review/);
+    expect(join?.[1]).toMatch(/Esc the review first for C/);
+    expect(rows.find(([k]) => k === "L")?.[1]).toMatch(/inside a join review/);
+    expect(rows.find(([k]) => k === "C")?.[1]).toMatch(/not inside a join review/);
   });
 });
 
@@ -280,7 +282,7 @@ describe("fix2 regression: an immutable fork ref previews and hashes the referen
         }}
       />,
     );
-    await key("p");
+    await key("Enter");
     await settle();
     expect(q("[data-preview-body]")?.textContent).toBe("frozen answer");
     await keys("y", "a");
@@ -311,7 +313,7 @@ describe("fix2 regression: an immutable fork ref previews and hashes the referen
         }}
       />,
     );
-    await key("p");
+    await key("Enter");
     await settle();
     expect(q("[data-preview-body]")?.textContent).toBe("later answer");
     expect(q("[data-join-preview]")?.textContent).toMatch(/moving/);

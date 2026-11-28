@@ -92,6 +92,8 @@ export interface GoalViewProps {
   refreshKey?: string | number | undefined;
   /** Something on the Goal was written (JOIN, attest, close): re-fetch it now. */
   onChanged?: () => void;
+  /** Open with this set's Join Review (`J` on a Next set card). */
+  review?: string | undefined;
 }
 
 /** A result exists (spec §2.5 available): a delegate is done, a task is closed. A fork arm's
@@ -349,6 +351,7 @@ export function GoalBody({
   steerFor,
   onChanged,
   refreshKey,
+  review,
 }: GoalViewProps & { data: GoalData }) {
   const goalKey = data.goalKey;
   const goalStateKey = `goal:${goalKey}`;
@@ -437,7 +440,7 @@ export function GoalBody({
   const landedUnits = landing.data?.target
     ? new Set(landing.data.units.filter((u) => u.solid).map((u) => u.key))
     : null;
-  const [reviewId, setReviewId] = useState<string | null>(null);
+  const [reviewId, setReviewId] = useState<string | null>(review ?? null);
   const reviewSet = sets.find((s) => s.id === reviewId);
   const setsRef = useRef(sets);
   setsRef.current = sets;
@@ -838,6 +841,7 @@ export function GoalBody({
               goal={id}
               set={reviewSet}
               keysEnabled={keysEnabled && !peek}
+              landing={landing}
               onClose={() => setReviewId(null)}
               {...(onChanged ? { onRecorded: onChanged } : {})}
               {...(sets.length > 1 ? { onNextSet: () => setReviewId(nextSet(false)) } : {})}
@@ -1287,6 +1291,7 @@ export function GoalBody({
                 {...(peek.turn ? { turn: peek.turn } : {})}
                 onTurnChange={(t) => setPeek((p) => (p ? { ...p, turn: t } : p))}
                 onOpenPreview={(t) => openPeek({ ...peek, preview: t })}
+                goal={{ workstream, id }}
               />
             </ResizablePanel>
           </div>

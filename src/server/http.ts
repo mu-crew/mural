@@ -25,6 +25,7 @@ import {
 } from "./landing.js";
 import { createModels, type Models } from "./models.js";
 import type { Outcome, Projector } from "./projector.js";
+import { isOriginRef, promoteNote, registerReviewRoutes } from "./review-actions.js";
 import { createSessionStreams, type SessionStreams } from "./session-stream.js";
 import type { SplitLauncher } from "./split.js";
 import { readWorktreeDiff } from "./worktree-diff.js";
@@ -568,8 +569,15 @@ export function createApp(opts: AppOptions): Hono {
   app.post("/api/actions/promote", async (c) => {
     const b = await body(c);
     if (!b || !str(b.workstream) || !str(b.goal) || !str(b.id) || !str(b.title) || !opt(b.note))
-      return bad(c, "need { workstream, goal, id, title, note?, spawn? }");
+      return bad(c, "need { workstream, goal, id, title, note?, spawn?, origin? }");
     if (isString(b.note) && isReservedNote(b.note)) return reserved(c);
+    // `p` Promote an arm (spec §2.2): the origin goes in the note; an arm is never dispatched.
+    if (b.origin !== undefined && !isOriginRef(b.origin)) return bad(c, "origin must be a ref");
+    if (b.origin !== undefined && b.spawn !== undefined)
+      return c.json({ ok: false, code: "refused", message: "a promoted arm is never dispatched" });
+    const note = isOriginRef(b.origin)
+      ? await promoteNote(projector, b.workstream, b.goal, b.origin, b.note as string | undefined)
+      : b.note;
     let spawn: PromoteSpec["spawn"];
     if (b.spawn !== undefined) {
       const s = b.spawn;
@@ -596,7 +604,7 @@ export function createApp(opts: AppOptions): Hono {
         goal: b.goal,
         id: b.id,
         title: b.title,
-        ...(isString(b.note) ? { note: b.note } : {}),
+        ...(isString(note) ? { note } : {}),
         ...(spawn ? { spawn } : {}),
       }),
     );
@@ -649,6 +657,7 @@ export function createApp(opts: AppOptions): Hono {
     );
   });
 
+  registerReviewRoutes(app, projector);
   app.all("/api/*", (c) => c.json({ error: "not found" }, 404));
 
   // Static SPA with index.html fallback for client routes.

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { ActionResult, NextItem, NextKind } from "../../shared/types";
 import { KindBadge, PlacementBadge, SourceBadge } from "../components/Badges";
+import { SetCardRow } from "../components/SetCardRow";
 import {
   HarnessAvatar,
   harnessOfKey,
@@ -14,6 +15,7 @@ import { describeResult, type Tone } from "../lib/api";
 import { fuzzyFilter } from "../lib/fuzzy";
 import { modalOpen } from "../lib/keys";
 import { blurStaleButton, isInteractiveTarget, isTypingTarget, navIndex } from "../lib/nav";
+import type { SetCard } from "../lib/set-cards";
 import { escapeLayerOpen } from "../lib/useEscapeCapture";
 import { loadViewState, saveViewState } from "../lib/view-state";
 
@@ -58,6 +60,9 @@ interface Props {
   /** Disable window key handling (e.g. while an overlay is open). */
   keysEnabled?: boolean;
   initialFilter?: NextFilter;
+  /** Candidate sets needing a decision (spec §5): listed first; `J` / Enter opens the review. */
+  sets?: SetCard[];
+  onJoin?: (card: SetCard) => void;
 }
 
 const TONE: Record<Tone, string> = {
@@ -75,6 +80,8 @@ export function NextView({
   onAction,
   keysEnabled = true,
   initialFilter = {},
+  sets = [],
+  onJoin,
 }: Props) {
   const [filter, setFilter] = useState<NextFilter>(initialFilter);
   const [index, setIndex] = useState(() => loadViewState("next").index ?? 0);
@@ -86,8 +93,13 @@ export function NextView({
   const [confirmAbort, setConfirmAbort] = useState<string | null>(null);
   const [status, setStatus] = useState<{ id: string; tone: Tone; text: string } | null>(null);
   const [pending, setPending] = useState<string | null>(null);
+  // Rows: set cards first (indices 0..cards-1), then the items.
+  const cards = filter.kind
+    ? []
+    : fuzzyFilter(sets, filter.query ?? "", (c) => `${c.key} ${c.set.kind} set ${c.reason}`);
   const shown = filterNext(items, filter);
-  const sel = Math.min(index, Math.max(shown.length - 1, 0));
+  const total = cards.length + shown.length;
+  const sel = Math.min(index, Math.max(total - 1, 0));
 
   // Restore saved scroll position on mount and persist it as the user scrolls.
   useEffect(() => {
@@ -129,14 +141,19 @@ export function NextView({
         }
         return;
       }
-      const n = navIndex(e.key, sel, shown.length);
+      const n = navIndex(e.key, sel, total);
+      const card = cards[sel];
+      const item = shown[sel - cards.length];
       if (n !== null) {
         e.preventDefault();
         blurStaleButton();
         setIndex(n);
-      } else if (e.key === "Enter" && shown[sel] && !isInteractiveTarget(e.target)) {
+      } else if (card && (e.key === "J" || (e.key === "Enter" && !isInteractiveTarget(e.target)))) {
         e.preventDefault();
-        onOpen(shown[sel]);
+        onJoin?.(card);
+      } else if (e.key === "Enter" && item && !isInteractiveTarget(e.target)) {
+        e.preventDefault();
+        onOpen(item);
       } else if (e.key === "Escape") {
         setFilter({});
       } else if (e.key === "/") {
@@ -146,7 +163,7 @@ export function NextView({
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [keysEnabled, sel, shown, onOpen]);
+  }, [keysEnabled, sel, shown, onOpen, cards, total, onJoin]);
 
   const act = async (item: NextItem, a: NextItem["actions"][number]) => {
     if (a === "abort") {
@@ -189,15 +206,18 @@ export function NextView({
           </button>
         ))}
       </div>
-      {shown.length === 0 ? (
+      {total === 0 ? (
         <p className="py-8 text-center text-sm text-zinc-500">Nothing needs you.</p>
       ) : (
         <ul ref={listRef} className="flex flex-col gap-2">
+          {cards.map((c, i) => (
+            <SetCardRow key={c.key} card={c} current={i === sel} onJoin={() => onJoin?.(c)} />
+          ))}
           {shown.map((item, i) => (
             <li
               key={item.id}
               data-testid="next-item"
-              aria-current={i === sel}
+              aria-current={i + cards.length === sel}
               data-shape={nextShape(item)}
               data-role={item.role ? roleOf(item.role) : undefined}
               className={`border p-3 ${
@@ -206,7 +226,7 @@ export function NextView({
                 nextShape(item) === "task"
                   ? "rounded-none border-l-4 border-l-zinc-400"
                   : "rounded-2xl rounded-bl-sm"
-              } ${i === sel ? "ring-2 ring-blue-400" : ""}`}
+              } ${i + cards.length === sel ? "ring-2 ring-blue-400" : ""}`}
             >
               <div className="flex flex-wrap items-center gap-2">
                 {nextShape(item) === "task" ? (

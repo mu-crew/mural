@@ -39,6 +39,7 @@ import {
   TaskLinksContext,
 } from "../components/Markdown";
 import { PromptRail } from "../components/PromptRail";
+import { RelayMark, ThreadReviewBar } from "../components/ReviewGestures";
 import { TelemetryStrip } from "../components/TelemetryStrip";
 import {
   type ActiveTab,
@@ -128,6 +129,8 @@ export interface ThreadViewProps {
   agentState?: string | undefined;
   /** Role of the agent behind this thread (orchestrator / worker / delegate). */
   agentRole?: AgentRoleInfo | undefined;
+  /** The pinned Goal: `p` promotes this arm to a task blocking it. */
+  goal?: { workstream: string; id: string } | undefined;
 }
 
 type StartComment = (p: PendingComment) => void;
@@ -464,6 +467,7 @@ function TurnCard({
             </TurnBoundary>
           )}
         </div>
+        <RelayMark text={node.text} />
         <div className="ml-4 flex flex-wrap gap-2">
           <TurnImages node={node} tree={tree} />
         </div>
@@ -592,6 +596,7 @@ function ThreadBody({
   telemetry,
   agentState,
   agentRole,
+  goal,
 }: ThreadViewProps & {
   tree: ConversationTree;
   runningTool?: RunningTool | undefined;
@@ -1293,6 +1298,8 @@ function ThreadBody({
               )}
             </div>
           )}
+
+          <ThreadReviewBar sessionKey={sessionKey} tree={tree} goal={goal} />
 
           <div className="flex min-h-0 flex-1">
             <div className="flex min-h-0 min-w-0 flex-1 flex-col">

@@ -37,6 +37,7 @@ import {
   scopeOutbox,
   useOutbox,
 } from "./lib/outbox";
+import { type SetCard, useSetCards } from "./lib/set-cards";
 import { escapeLayerOpen, useEscapeCapture } from "./lib/useEscapeCapture";
 import { muSeqKey, useJson } from "./lib/useJson";
 import {
@@ -204,6 +205,8 @@ export interface GoalPin {
   workstream: string;
   id: string;
   selected?: string;
+  /** Open with this set's Join Review (`J` on a Next set card); never persisted. */
+  review?: string;
 }
 
 export function routeToState(r: Route): {
@@ -340,6 +343,7 @@ export function App() {
     goal && goalRes.state === "ok" && goalRes.data.goalKey === `${goal.workstream}/${goal.id}`
       ? goalRes.data
       : undefined;
+  const setCards = useSetCards(goalData);
   const allCandidates = goalPicks.state === "ok" ? goalPicks.data : [];
   const candidates = useMemo(
     () => filterGoalsByWs(allCandidates, wsFilter),
@@ -640,6 +644,11 @@ export function App() {
     setDetail(null);
     setView("goal");
   }, []);
+  const openJoin = useCallback((c: SetCard) => {
+    setGoal({ workstream: c.workstream, id: c.goal, review: c.set.id });
+    setDetail(null);
+    setView("goal");
+  }, []);
   const returnToGoal = useCallback(() => {
     if (goal) openGoal(goal.workstream, goal.id);
   }, [goal, openGoal]);
@@ -780,7 +789,7 @@ export function App() {
       <TopBar
         view={view}
         onView={(v) => (v === "goal" && goal ? returnToGoal() : onSwitchView(v))}
-        nextCount={next.length}
+        nextCount={next.length + setCards.length}
         agentsCount={agents.length}
         graphCount={graphCount}
         health={snapshot?.health}
@@ -823,6 +832,7 @@ export function App() {
               telemetry={findAgent(detail.sessionKey)?.telemetry}
               agentState={findAgent(detail.sessionKey)?.state}
               agentRole={findAgent(detail.sessionKey)?.role}
+              goal={goal ? { workstream: goal.workstream, id: goal.id } : undefined}
               crumbs={
                 detail.workstream && detail.current
                   ? {
@@ -856,6 +866,7 @@ export function App() {
                 key={`${goal.workstream}/${goal.id}`}
                 workstream={goal.workstream}
                 id={goal.id}
+                review={goal.review}
                 selected={goal.selected}
                 agents={allAgents}
                 steerFor={steerFor}
@@ -878,6 +889,8 @@ export function App() {
               onOpen={onOpenNext}
               onAction={onNextAction}
               keysEnabled={keysEnabled}
+              sets={setCards}
+              onJoin={openJoin}
             />
           ) : view === "agents" ? (
             <AgentsView

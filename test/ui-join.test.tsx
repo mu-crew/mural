@@ -157,18 +157,18 @@ describe("Join Review r10 smoke", () => {
   it("pins two across a filter change; never more than two bodies; third pin evicts the oldest", async () => {
     await mount(waveSet);
     await keys("j", "j", "j", "j"); // d05 (28K report)
-    await key("p");
+    await key("Enter");
     await settle();
     expect(q("[data-preview-body]").textContent).toHaveLength(28254);
     await key("j"); // d06
-    await key("p");
+    await key("Enter");
     await settle();
     await typeIn("Filter candidates", "judge 1");
     expect(document.querySelectorAll("[data-join-preview]")).toHaveLength(2);
     // pins survive the filter although neither row matches "judge 1"
     expect(rows().some((r) => r.getAttribute("data-join-row") === id(5))).toBe(false);
     await typeIn("Filter candidates", "");
-    await keys(..."jjjjjj", "p"); // filter reset the cursor to d01: walk to d07
+    await keys(..."jjjjjj", "Enter"); // filter reset the cursor to d01: walk to d07
     await settle();
     const previews = [...document.querySelectorAll("[data-join-preview]")].map((e) =>
       e.getAttribute("data-join-preview"),
@@ -180,13 +180,13 @@ describe("Join Review r10 smoke", () => {
   it("a missing source and an unobserved slot are stated, not invented", async () => {
     await mount(waveSet);
     await keys("G"); // d77, never launched
-    await key("p");
+    await key("Enter");
     await settle();
     expect(q("[data-preview-missing]").textContent).toContain("not observed");
     await keys("0", "]", "j", "j", "j", "j", "j", "j", "j", "j", "j"); // d20: done, no report
     expect(cur()).toBe(id(20));
     expect(q(`[data-join-row="${id(20)}"]`).textContent).toContain("report missing");
-    await key("p");
+    await key("Enter");
     await settle();
     expect(document.body.textContent).toContain("source missing");
     expect(document.querySelectorAll("[data-join-preview]")).toHaveLength(2);

@@ -250,7 +250,7 @@ describe("finding 3: fork and close-note previews", () => {
     await mountEl(
       <JoinReview workstream="w" goal="g" set={forks()} onClose={() => {}} post={vi.fn()} />,
     );
-    await key("p");
+    await key("Enter");
     await settle();
     expect(q("[data-preview-body]")?.textContent).toBe("active answer");
   });
@@ -276,7 +276,7 @@ describe("finding 3: fork and close-note previews", () => {
     await mountEl(
       <JoinReview workstream="w" goal="g" set={set} onClose={() => {}} post={vi.fn()} />,
     );
-    await key("p");
+    await key("Enter");
     await settle();
     expect(q("[data-preview-body]")?.textContent).toBe("CLOSE: done, tip: x");
     expect(q("[data-join-preview]")?.textContent).toContain("close note");
@@ -402,7 +402,7 @@ describe("finding 7: evidence hashes, stale buttons, single verdict", () => {
         }}
       />,
     );
-    await key("p");
+    await key("Enter");
     await settle();
     await keys("y", "j", "n", "a");
     await settle();

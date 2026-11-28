@@ -1,0 +1,146 @@
+// @vitest-environment happy-dom
+// @vitest-environment-options {"url":"http://localhost:4317/"}
+// s1b_review: Next set cards (spec §2.2, §5) on the real projector + Hono app over a REAL mu DB
+// (delegate calls registered and finished through the mu SDK): one card per undecided set of
+// the pinned Goal, `J` opens its Join Review, the card leaves on JOIN and resurfaces when new
+// evidence arrives. Results without a VERDICT line read "no verdict".
+import {
+  addTask,
+  ensureWorkstream,
+  finishDelegate,
+  markDelegate,
+  openDb,
+  registerDelegateCall,
+} from "@mu-crew/mu";
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { App } from "../src/client/App";
+import { createMuAdapter } from "../src/server/adapters/mu.js";
+import { formatLaunch } from "../src/shared/conventions.js";
+import {
+  key,
+  keys,
+  mount,
+  q,
+  settle,
+  stack,
+  stubEventSource,
+  unmount,
+  until,
+} from "./fsj1a-stack.js";
+import { cleanupTmp, mkTmp } from "./tmp.js";
+
+afterAll(cleanupTmp);
+const closers: (() => void)[] = [];
+beforeEach(() => {
+  localStorage.clear();
+  stubEventSource();
+  window.location.hash = "#/goal/w/g";
+});
+afterEach(async () => {
+  await unmount();
+  for (const c of closers.splice(0)) c();
+  vi.unstubAllGlobals();
+});
+
+function muLive() {
+  const path = `${mkTmp("mural-s1b-next-")}/mu.db`;
+  const db = openDb({ path });
+  ensureWorkstream(db, "w");
+  ensureWorkstream(db, "scratch");
+  const mu = createMuAdapter({ dbPath: path });
+  closers.push(() => {
+    mu.close();
+    db.close();
+  });
+  return { db, mu };
+}
+
+const card = (id: string) => q(`[data-set-card="${id}"]`);
+const toNext = async () => {
+  await keys("g", "n");
+  await settle();
+  expect(q('section[aria-label="Next"]')).not.toBeNull();
+};
+
+describe("Next set cards on a real mu DB", () => {
+  it("appear for an undecided set, J opens its review, leave on JOIN, resurface on new evidence", async () => {
+    const { db, mu } = muLive();
+    addTask(db, { localId: "a", workstream: "w", title: "a" });
+    const caller = "pi:00000000-0000-4000-8000-00000000000a";
+    for (const callId of ["c1", "c2"])
+      registerDelegateCall(db, {
+        callId,
+        caller,
+        workstream: "scratch",
+        wave: "w1",
+        request: { text: "judge", label: callId },
+        record: { workstream: "w", task: "a" },
+        state: "starting",
+      });
+    markDelegate(db, "c1", "running");
+    finishDelegate(db, "c1", { outcome: "done", text: "looks fine", author: "d1", record: false });
+    markDelegate(db, "c2", "running");
+    const s = stack({
+      tasks: [{ id: "a", status: "CLOSED", substate: "done" }],
+      goalNotes: [
+        {
+          seq: 1,
+          kind: "note",
+          author: "mural",
+          at: "",
+          text: formatLaunch({
+            set: "s1",
+            kind: "wave",
+            source: "task:w/g",
+            checkout: { kind: "none" },
+            slots: ["delegate:c1", "delegate:c2"],
+          }),
+        },
+      ],
+      mu,
+    });
+    closers.push(() => s.projector.close());
+    s.route();
+    await mount(<App />);
+    await s.tick();
+    await until(() => !!q('[data-set="s1"]'));
+
+    await toNext();
+    await until(() => !!card("s1"));
+    expect(card("s1")?.getAttribute("data-reason")).toBe("undecided");
+    expect(card("s1")?.textContent).toContain("w/g");
+    expect(card("s1")?.textContent).toContain("0/2 decided");
+
+    // J on the focused set card: the Goal opens with that set's Join Review.
+    await key("J");
+    await until(() => !!q('[data-join-review="s1"]'));
+    expect(window.location.hash).toMatch(/^#\/goal\/w\/g/);
+    const verdictOf = (ref: string) =>
+      q(`[data-join-row="${ref}"] [data-verdict-label]`)?.textContent ?? "";
+    expect(verdictOf("delegate:c1")).toBe("no verdict");
+
+    await keys("y", "j", "d", "a");
+    await until(() => !!q("[data-join-result]"));
+    expect(q("[data-join-result]")?.getAttribute("role")).toBe("status");
+    await s.tick();
+    await until(() => !!q('[data-set="s1"] [data-set-decision]'));
+    await key("Escape");
+    expect(q("[data-join-review]")).toBeNull();
+
+    await toNext();
+    await settle();
+    expect(card("s1")).toBeNull();
+
+    // New evidence: the deferred call finishes (mu SDK), mu moves in scratch only.
+    finishDelegate(db, "c2", {
+      outcome: "done",
+      text: "VERDICT: REFUTED\nbroken",
+      author: "d2",
+      record: false,
+    });
+    await s.tick();
+    await until(() => !!card("s1"));
+    expect(card("s1")?.getAttribute("data-reason")).toBe("new_evidence");
+    expect(card("s1")?.textContent).toContain("new evidence since decision");
+  });
+});

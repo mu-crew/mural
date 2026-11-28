@@ -4,6 +4,7 @@
 // untouched item is never an implicit drop (refutation r10). At most two full previews.
 import { useEffect, useMemo, useRef, useState } from "react";
 import { formatJoin, type Verdict } from "../../shared/conventions";
+import { latestAnswerNode } from "../../shared/relay";
 import type {
   ActionResult,
   ConversationTree,
@@ -14,9 +15,11 @@ import type {
 import { describeResult, postAction } from "../lib/api";
 import { BUCKET_LABEL, pageRows, rosterBucket } from "../lib/goal-layout";
 import { modalOpen } from "../lib/keys";
-import { blurStaleButton, navIndex } from "../lib/nav";
+import { blurStaleButton, isInteractiveTarget, navIndex } from "../lib/nav";
 import { useEscapeCapture } from "../lib/useEscapeCapture";
 import { useJson } from "../lib/useJson";
+import { AttestDialog, type GoalLanding, type UnitLanding } from "./LandingPanel";
+import { PromoteArmDialog, relayResultText } from "./ReviewGestures";
 
 export const JOIN_PAGE = 10;
 export const MAX_PREVIEWS = 2;
@@ -54,21 +57,11 @@ export function slotState(s: SetSlot): string {
 
 const textOf = (s: SetSlot) => `${s.ref} ${s.label ?? ""} ${slotState(s)}`.toLowerCase();
 
-/**
- * Latest assistant answer at or above `from` (an immutable ref's entry), else on the active
- * branch (walk up from the active leaf). An entry the transcript lacks has no answer.
- */
-export function latestAnswer(
+/** Latest answer text at or above `from`, else on the active branch (see latestAnswerNode). */
+export const latestAnswer = (
   t: Pick<ConversationTree, "activeLeafId" | "nodes">,
   from?: string,
-): string | null {
-  const start = from ?? t.activeLeafId;
-  for (let n = start ? t.nodes[start] : undefined; n; ) {
-    if (n.role === "assistant" && !n.retracted && n.text.trim()) return n.text;
-    n = n.parentId ? t.nodes[n.parentId] : undefined;
-  }
-  return null;
-}
+): string | null => latestAnswerNode(t, from)?.text ?? null;
 
 function Preview({
   slot,
@@ -174,10 +167,13 @@ export function JoinReview({
   onNextSet,
   keysEnabled = true,
   post = postAction,
+  landing,
 }: {
   workstream: string;
   goal: string;
   set: GoalSet;
+  /** The Goal's landing read: `L` attests the focused row's code unit (spec §3, Slice 1b). */
+  landing?: GoalLanding;
   onClose: () => void;
   onRecorded?: () => void;
   /** `v`: switch to the next candidate set on the Goal (decided or not). */
@@ -192,6 +188,10 @@ export function JoinReview({
   const [rationale, setRationale] = useState("");
   const [result, setResult] = useState<{ ok: boolean; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
+  // Dialogs opened over the review (Esc layers above it): `p` promote, `L` attest.
+  const [promoting, setPromoting] = useState<SetSlot | null>(null);
+  const [attesting, setAttesting] = useState<UnitLanding | null>(null);
+  const [relayed, setRelayed] = useState<{ ok: boolean; text: string } | null>(null);
   const root = useRef<HTMLElement>(null);
   const filterInput = useRef<HTMLInputElement>(null);
   const rationaleInput = useRef<HTMLInputElement>(null);
@@ -275,8 +275,30 @@ export function JoinReview({
     if (r.ok) onRecorded?.();
   };
 
-  const act = useRef({ decide, pin, record, onNextSet });
-  act.current = { decide, pin, record, onNextSet };
+  // `p`: an observed arm only; a launch never observed has nothing to promote.
+  const promote = () => {
+    const s = shown[at];
+    if (s?.observed) setPromoting(s);
+  };
+  // `L`: the focused row's code unit (its task), when the landing read lists it.
+  const attest = () => {
+    const s = shown[at];
+    const k = s?.taskKey ?? (s?.ref.startsWith("task:") ? s.ref.slice(5) : undefined);
+    const u = k ? landing?.data?.units.find((x) => x.key === k) : undefined;
+    if (u) setAttesting(u);
+  };
+  // `R`: the rows marked keep, else the focused row, to the set's asking thread.
+  const relay = async () => {
+    const kept = set.slots.filter((s) => decisions.get(s.ref) === "keep").map((s) => s.ref);
+    const refs = kept.length ? kept : shown[at] ? [(shown[at] as SetSlot).ref] : [];
+    if (!refs.length) return;
+    setRelayed({ ok: true, text: `relaying ${refs.length} result(s)…` });
+    const r = await post("relay", { workstream, goal, set: set.id, refs });
+    setRelayed({ ok: r.ok, text: relayResultText(r) });
+  };
+
+  const act = useRef({ decide, pin, record, onNextSet, promote, attest, relay });
+  act.current = { decide, pin, record, onNextSet, promote, attest, relay };
   const nav = useRef({ at, shown: shown.length, pages, keysEnabled });
   nav.current = { at, shown: shown.length, pages, keysEnabled };
   useEffect(() => {
@@ -290,7 +312,10 @@ export function JoinReview({
       if (n !== null || e.key === "[" || e.key === "]") blurStaleButton();
       if (n !== null) setCursor(n);
       else if (e.key in KEY_VERDICT) act.current.decide(KEY_VERDICT[e.key] as Verdict);
-      else if (e.key === "p") act.current.pin();
+      else if (e.key === "Enter" && !isInteractiveTarget(e.target)) act.current.pin();
+      else if (e.key === "p") act.current.promote();
+      else if (e.key === "R") void act.current.relay();
+      else if (e.key === "L") act.current.attest();
       else if (e.key === "]" || e.key === "[") {
         const d = e.key === "]" ? JOIN_PAGE : -JOIN_PAGE;
         setCursor(Math.max(0, Math.min(nav.current.shown - 1, Math.max(nav.current.at, 0) + d)));
@@ -392,6 +417,11 @@ export function JoinReview({
               {s.verdict && !slotState(s).includes(s.verdict.toLowerCase()) && (
                 <span data-verdict-label>{s.verdict}</span>
               )}
+              {!s.verdict && s.via === "delegate" && s.state === "done" && !s.members && (
+                <span data-verdict-label="none" title="the result has no VERDICT line">
+                  no verdict
+                </span>
+              )}
               {s.reportLength !== undefined ? (
                 <span data-report-length className="text-zinc-500">
                   {s.reportLength} chars
@@ -432,8 +462,9 @@ export function JoinReview({
           Next
         </button>
         <span className="text-zinc-600">
-          j/k move · y keep · n drop · d defer · p pin ({pins.length}/{MAX_PREVIEWS}) · [ ] page · a
-          record{onNextSet ? " · v next set" : ""}
+          j/k move · y keep · n drop · d defer · Enter pin ({pins.length}/{MAX_PREVIEWS}) · [ ] page
+          · a record · p promote · R relay{landing ? " · L attest" : ""}
+          {onNextSet ? " · v next set" : ""}
         </span>
       </nav>
       {pinned.length > 0 && (
@@ -473,6 +504,47 @@ export function JoinReview({
           dirty check: the candidates' worktrees, by mural at record time
         </span>
       </div>
+      {relayed && (
+        <p
+          data-relay-result
+          role={relayed.ok ? "status" : "alert"}
+          className={relayed.ok ? "text-zinc-300" : "text-red-400"}
+        >
+          {relayed.text}
+        </p>
+      )}
+      {promoting && (
+        <PromoteArmDialog
+          workstream={workstream}
+          goal={goal}
+          origin={promoting.ref}
+          title={promoting.label}
+          post={post}
+          onClose={(changed) => {
+            setPromoting(null);
+            if (changed) onRecorded?.();
+          }}
+        />
+      )}
+      {attesting && landing && (
+        <AttestDialog
+          workstream={workstream}
+          unit={attesting}
+          explicit={
+            landing.data?.target
+              ? { repo: landing.data.target.repo, target: landing.data.target.ref }
+              : landing.explicit
+          }
+          post={post}
+          onClose={(changed) => {
+            setAttesting(null);
+            if (changed) {
+              landing.refresh();
+              onRecorded?.();
+            }
+          }}
+        />
+      )}
       {result && (
         <p
           role={result.ok ? "status" : "alert"}
