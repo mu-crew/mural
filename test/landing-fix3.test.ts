@@ -229,7 +229,9 @@ describe("mu adapter: readCloseRecord", () => {
       addTask(db, { localId: "merge_x", workstream: "w", title: "merge" });
       addTask(db, { localId: "old_x", workstream: "w", title: "old" });
       insertAgent(db, { name: "merger_1", workstream: "w", paneId: "%1" });
+      emitEvent(db, "w", "agent.spawn", "agent spawn merger_1 (cli=pi, pane=%1)", "op"); // mu agent spawn's op
       insertAgent(db, { name: "old_1", workstream: "w", paneId: "%2" });
+      emitEvent(db, "w", "agent.spawn", "agent spawn old_1 (cli=pi, pane=%2)", "op"); // mu agent spawn's op
       await claimTask(db, "merge_x", { workstream: "w", agentName: "merger_1" });
       await claimTask(db, "old_x", { workstream: "w", agentName: "old_1" });
       for (const t of ["merge_x", "old_x"]) closeTask(db, t, { workstream: "w", evidence: "e" });

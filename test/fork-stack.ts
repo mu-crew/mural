@@ -20,7 +20,29 @@ const msg = (id: string, parentId: string | null, role: string, text: string) =>
   message: { role, content: [{ type: "text", text }] },
 });
 
-export function forkStack(o: { linked: boolean; writeChildOf?: number }) {
+/** pi's namesession extension (and /model, effort changes) append non-turn entries at EOF. */
+const tailEntries = (parent: string) => [
+  { type: "session_info", id: "s3", parentId: parent, timestamp: T, name: "Plan It" },
+  {
+    type: "custom",
+    customType: "namesession",
+    data: { name: "Plan It", prompts: 1 },
+    id: "n4",
+    parentId: "s3",
+    timestamp: T,
+  },
+];
+
+export function forkStack(o: {
+  linked: boolean;
+  writeChildOf?: number;
+  /** The source ends on pi's session_info + custom:namesession entries (copied by --fork). */
+  tail?: boolean;
+  /** The child arm answered its prompt (an assistant entry after c1). */
+  answered?: boolean;
+  /** Spawn attempt n (0-based, across requests) fails when this returns true. */
+  failSpawn?: (attempt: number) => boolean;
+}) {
   const dir = mkTmp("mural-fork-");
   const files = new Map<string, string>();
   const src = join(dir, `2026-11-28T00-00-00-000Z_${SRC}.jsonl`);
@@ -30,11 +52,13 @@ export function forkStack(o: { linked: boolean; writeChildOf?: number }) {
       { type: "session", version: 3, id: SRC, timestamp: T, cwd: dir },
       msg("e1", null, "user", "plan it"),
       msg("e2", "e1", "assistant", "here is a plan"),
+      ...(o.tail ? tailEntries("e2") : []),
     ]
       .map(line)
       .join(""),
   );
   files.set(SRC, src);
+  let attempts = 0;
   const spawned: SpawnArm[] = [];
   /** Whether a LAUNCH note was on the Goal when each arm launched. */
   const launchedAfterNote: boolean[] = [];
@@ -46,6 +70,8 @@ export function forkStack(o: { linked: boolean; writeChildOf?: number }) {
       fork: {
         env: { MU_MUX: "rex" },
         spawn: async (arm): Promise<ActionResult> => {
+          if (o.failSpawn?.(attempts++))
+            return { ok: false, code: "failed", message: "pane failed" };
           launchedAfterNote.push(
             !!s.tasks.get("g")?.notes.some((n) => n.text.startsWith("LAUNCH [v1]")),
           );
@@ -82,12 +108,14 @@ export function forkStack(o: { linked: boolean; writeChildOf?: number }) {
         { type: "session", version: 3, id: uuid, timestamp: T, cwd: dir, parentSession: src },
         msg("e1", null, "user", "plan it"),
         msg("e2", "e1", "assistant", "here is a plan"),
-        msg("c1", "e2", "user", "try A"),
+        ...(o.tail ? tailEntries("e2") : []),
+        msg("c1", o.tail ? "n4" : "e2", "user", "try A"),
+        ...(o.answered ? [msg("c2", "c1", "assistant", "arm A's own answer")] : []),
       ]
         .map(line)
         .join(""),
     );
     files.set(uuid, f);
   };
-  return { s, dir, spawned, launchedAfterNote };
+  return { s, dir, spawned, launchedAfterNote, child };
 }

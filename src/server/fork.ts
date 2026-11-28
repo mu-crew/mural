@@ -7,6 +7,9 @@
 //     (--cwd <source cwd> | --worktree --root <repo> --from <sha>) --send - --json
 // with the arm's prompt on stdin. mu's help says --cwd conflicts with --worktree, so a
 // worktree arm names only --root/--from. An unpinned fork writes nothing to mu.
+// Idempotent per `requestId` (in-process): a retry of the same request reuses its set id,
+// pre-minted uuids and checkout, writes the LAUNCH only if it was not written, and re-spawns
+// only the arms that failed. Never a second LAUNCH for one request.
 import { randomUUID } from "node:crypto";
 import type { Hono } from "hono";
 import { formatLaunch, isRef, parseLaunch } from "../shared/conventions.js";
@@ -28,6 +31,9 @@ const NAME_RE = /^[a-z0-9_][a-z0-9_-]*$/;
 const PI_KEY = /^pi:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i;
 const ENTRY_RE = /^[A-Za-z0-9_-]+$/;
 const T_SPAWN = 120_000;
+const REQ_RE = /^[A-Za-z0-9_-]{1,64}$/;
+/** Requests remembered for retry (oldest forgotten first). */
+const MAX_REQUESTS = 200;
 export const FORK_AGENT = "fork";
 
 export interface ForkSource {
@@ -46,6 +52,21 @@ export interface SpawnArm {
   checkout: { kind: "cwd"; cwd: string } | { kind: "worktree"; root: string; base: string };
 }
 
+/** What one request has done so far: the retry's starting point. */
+export interface ForkProgress {
+  /** The request, minus its id: a retry must ask for exactly the same fork. */
+  fingerprint: string;
+  set: string;
+  uuids: string[];
+  checkout?: SpawnArm["checkout"];
+  launched: boolean;
+  arms: (ForkArmResult | undefined)[];
+}
+
+/** The fork request as the route takes it: the client's per-submit id makes retries safe. */
+export type ForkCall = ForkRequest & { requestId?: string };
+export type ForkCallResult = ForkResultData & { requestId?: string };
+
 export interface ForkDeps {
   /** The source session, or why it cannot be forked. */
   source(sessionKey: string): Promise<ForkSource | string>;
@@ -58,6 +79,8 @@ export interface ForkDeps {
   mux: string;
   uuid?: () => string;
   setId?: () => string;
+  /** Progress per requestId; without it every call is a new fork. */
+  requests?: Map<string, ForkProgress>;
 }
 
 /** Shell-quote for the pane's `--command` string (Rex runs it through its shell wrapper). */
@@ -102,7 +125,19 @@ const fail = (code: ActionResult["code"], message: string): ActionResult => ({
   message,
 });
 
-export async function forkSession(d: ForkDeps, r: ForkRequest): Promise<ActionResult> {
+const fingerprint = (r: ForkRequest) =>
+  JSON.stringify([
+    r.sessionKey.toLowerCase(),
+    r.entryId,
+    r.workstream,
+    r.arms.map((a) => a.prompt),
+    r.goal ? [r.goal.workstream, r.goal.id] : null,
+    !!r.worktree,
+  ]);
+
+export async function forkSession(d: ForkDeps, r: ForkCall): Promise<ActionResult> {
+  if (r.requestId !== undefined && !REQ_RE.test(r.requestId))
+    return fail("usage", "requestId must match ^[A-Za-z0-9_-]{1,64}$");
   if (!NAME_RE.test(r.workstream)) return fail("bad_target", "workstream must match ^[a-z0-9_-]+$");
   if (r.goal && (!NAME_RE.test(r.goal.workstream) || !NAME_RE.test(r.goal.id)))
     return fail("bad_target", "goal must be a mu task (^[a-z0-9_-]+$)");
@@ -116,6 +151,15 @@ export async function forkSession(d: ForkDeps, r: ForkRequest): Promise<ActionRe
       `chat-fork worktrees are capped at ${MAX_WORKTREE_ARMS} arms; fork fewer arms or without worktrees`,
     );
 
+  const known = r.requestId !== undefined ? d.requests?.get(r.requestId) : undefined;
+  if (known && known.fingerprint !== fingerprint(r))
+    return fail(
+      "refused",
+      `request ${r.requestId} already launched a different fork (set ${known.set}); nothing launched`,
+    );
+  if (known?.arms.length === r.arms.length && known.arms.every((a) => a?.status === "spawned"))
+    return done(d, r, known);
+
   const src = await d.source(r.sessionKey);
   if (typeof src === "string") return fail("unsupported", src);
   // Whole-session fork copies the session up to its active leaf: any other entry would fork
@@ -126,8 +170,8 @@ export async function forkSession(d: ForkDeps, r: ForkRequest): Promise<ActionRe
       `leaf mismatch: ${r.entryId} is not the session's active leaf (${src.activeLeafId ?? "none"}); a whole-session fork copies the leaf`,
     );
 
-  let checkout: SpawnArm["checkout"] = { kind: "cwd", cwd: src.cwd };
-  if (r.worktree) {
+  let checkout: SpawnArm["checkout"] = known?.checkout ?? { kind: "cwd", cwd: src.cwd };
+  if (r.worktree && !known?.checkout) {
     const top = await d.git(src.cwd, ["rev-parse", "--show-toplevel"]).catch(() => null);
     const head = await d.git(src.cwd, ["rev-parse", "--verify", "HEAD"]).catch(() => null);
     const root = top?.code === 0 ? top.stdout.trim() : "";
@@ -140,13 +184,28 @@ export async function forkSession(d: ForkDeps, r: ForkRequest): Promise<ActionRe
     checkout = { kind: "worktree", root, base };
   }
 
-  // Pre-mint every arm's session id before any write: the LAUNCH slots name them.
+  // Pre-mint every arm's session id before any write: the LAUNCH slots name them. A retry
+  // keeps the request's ids, so its LAUNCH (written once) still names every arm.
   const uuid = d.uuid ?? randomUUID;
-  const uuids = r.arms.map(() => uuid());
-  const set = d.setId?.() ?? `fork-${randomUUID().slice(0, 8)}`;
+  const p: ForkProgress = known ?? {
+    fingerprint: fingerprint(r),
+    uuids: r.arms.map(() => uuid()),
+    set: d.setId?.() ?? `fork-${randomUUID().slice(0, 8)}`,
+    launched: false,
+    arms: [],
+  };
+  p.checkout = checkout;
+  if (r.requestId !== undefined && d.requests && !known) {
+    d.requests.set(r.requestId, p);
+    for (const k of d.requests.keys()) {
+      if (d.requests.size <= MAX_REQUESTS) break;
+      d.requests.delete(k);
+    }
+  }
+  const { uuids, set } = p;
   const slots = uuids.map((u) => `thread:pi:${u}`);
 
-  if (r.goal) {
+  if (r.goal && !p.launched) {
     const known = await d.goalKnows(r.goal.workstream, r.goal.id, src.sessionKey);
     if (known !== true) return fail("refused", known);
     const text = formatLaunch({
@@ -164,10 +223,11 @@ export async function forkSession(d: ForkDeps, r: ForkRequest): Promise<ActionRe
     const w = await d.note(r.goal.workstream, r.goal.id, text);
     if (!w.ok)
       return { ...w, message: `LAUNCH [v1] not written, nothing launched: ${w.message ?? w.code}` };
+    p.launched = true;
   }
 
-  const arms: ForkArmResult[] = [];
   for (const [index, a] of r.arms.entries()) {
+    if (p.arms[index]?.status === "spawned") continue;
     const u = uuids[index] as string;
     const res = await d.spawn({
       workstream: r.workstream,
@@ -178,7 +238,7 @@ export async function forkSession(d: ForkDeps, r: ForkRequest): Promise<ActionRe
     });
     const base = { index, uuid: u, slot: `thread:pi:${u}` };
     if (!res.ok) {
-      arms.push({ ...base, status: "failed", message: res.message ?? res.code });
+      p.arms[index] = { ...base, status: "failed", message: res.message ?? res.code };
       continue;
     }
     const data = (res.data ?? {}) as {
@@ -188,20 +248,26 @@ export async function forkSession(d: ForkDeps, r: ForkRequest): Promise<ActionRe
     const agent = typeof data.agent?.name === "string" ? data.agent.name : undefined;
     const delivered = typeof data.send?.delivered === "boolean" ? data.send.delivered : undefined;
     const err = typeof data.send?.error === "string" ? data.send.error : undefined;
-    arms.push({
+    p.arms[index] = {
       ...base,
       status: "spawned",
       ...(agent ? { agent } : {}),
       ...(delivered !== undefined ? { delivered } : {}),
       ...(delivered === false ? { message: err ?? "prompt not delivered" } : {}),
-    });
+    };
   }
+  return done(d, r, p);
+}
+
+function done(d: ForkDeps, r: ForkCall, p: ForkProgress): ActionResult {
+  const arms = p.arms.filter((a): a is ForkArmResult => !!a);
   const failed = arms.filter((a) => a.status === "failed").length;
-  const data: ForkResultData = {
-    set,
+  const data: ForkCallResult = {
+    set: p.set,
     ...(r.goal ? { launch: { workstream: r.goal.workstream, id: r.goal.id } } : {}),
     arms,
     mux: d.mux,
+    ...(r.requestId !== undefined ? { requestId: r.requestId } : {}),
   };
   return failed === 0
     ? { ok: true, code: "ok", data }
@@ -259,6 +325,17 @@ export function registerForkRoutes(app: Hono, o: ForkRouteOptions): void {
   const env = o.env ?? process.env;
   const mux = forkMux(env);
   const spawn = o.spawn ?? createForkSpawner({ env });
+  const requests = new Map<string, ForkProgress>();
+  // One request id runs one attempt at a time: a double-submitted retry waits, then no-ops.
+  const inFlight = new Map<string, Promise<unknown>>();
+  const serial = <T>(id: string | undefined, f: () => Promise<T>): Promise<T> => {
+    if (id === undefined) return f();
+    const run = (inFlight.get(id) ?? Promise.resolve()).then(f, f);
+    const tail = run.catch(() => {});
+    inFlight.set(id, tail);
+    void tail.then(() => inFlight.get(id) === tail && inFlight.delete(id));
+    return run;
+  };
   app.get("/api/fork/context", async (c) => {
     const key = c.req.query("session") ?? "";
     const gws = c.req.query("goalWs");
@@ -299,36 +376,44 @@ export function registerForkRoutes(app: Hono, o: ForkRouteOptions): void {
       !Array.isArray(b.arms) ||
       !b.arms.every((a) => isObj(a) && isStr(a.prompt)) ||
       !okGoal ||
-      !(b.worktree === undefined || typeof b.worktree === "boolean")
+      !(b.worktree === undefined || typeof b.worktree === "boolean") ||
+      !(b.requestId === undefined || isStr(b.requestId))
     )
       return c.json(
         {
           ok: false,
           code: "usage",
-          message: "need { sessionKey, entryId, workstream, arms: {prompt}[], goal?, worktree? }",
+          message:
+            "need { sessionKey, entryId, workstream, arms: {prompt}[], goal?, worktree?, requestId? }",
         },
         400,
       );
     const g = goal as { workstream: string; id: string } | undefined;
+    const requestId = b.requestId as string | undefined;
+    const req: ForkCall = {
+      sessionKey: b.sessionKey,
+      entryId: b.entryId,
+      workstream: b.workstream,
+      arms: (b.arms as { prompt: string }[]).map((a) => ({ prompt: a.prompt })),
+      ...(g ? { goal: { workstream: g.workstream, id: g.id } } : {}),
+      ...(b.worktree ? { worktree: true } : {}),
+      ...(requestId !== undefined ? { requestId } : {}),
+    };
     return c.json(
-      await forkSession(
-        {
-          source: (k) => projectorSource(projector, k),
-          goalKnows: (ws, id, k) => projectorGoalKnows(projector, ws, id, k),
-          // Serialised with every other write on the Goal task.
-          note: (ws, id, text) => projector.taskNote(ws, id, text),
-          spawn,
-          git: o.git ?? defaultGit,
-          mux,
-        },
-        {
-          sessionKey: b.sessionKey,
-          entryId: b.entryId,
-          workstream: b.workstream,
-          arms: (b.arms as { prompt: string }[]).map((a) => ({ prompt: a.prompt })),
-          ...(g ? { goal: { workstream: g.workstream, id: g.id } } : {}),
-          ...(b.worktree ? { worktree: true } : {}),
-        },
+      await serial(requestId, () =>
+        forkSession(
+          {
+            source: (k) => projectorSource(projector, k),
+            goalKnows: (ws, id, k) => projectorGoalKnows(projector, ws, id, k),
+            // Serialised with every other write on the Goal task.
+            note: (ws, id, text) => projector.taskNote(ws, id, text),
+            spawn,
+            git: o.git ?? defaultGit,
+            mux,
+            requests,
+          },
+          req,
+        ),
       ),
     );
   });

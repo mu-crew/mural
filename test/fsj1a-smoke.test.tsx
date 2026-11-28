@@ -263,6 +263,7 @@ function muCloseDb(o: { landing: Record<string, unknown> | null }) {
   ensureWorkstream(db, "w");
   addTask(db, { localId: "merge_x", workstream: "w", title: "merge" });
   insertAgent(db, { name: "merger_1", workstream: "w", paneId: "%1" });
+  emitEvent(db, "w", "agent.spawn", "agent spawn merger_1 (cli=pi, pane=%1)", "op"); // mu agent spawn's op
   return {
     async close() {
       await claimTask(db, "merge_x", { workstream: "w", agentName: "merger_1" });
@@ -488,6 +489,7 @@ describe("seam 6: mu moves outside the Goal's workstream (real mu DB, mounted <A
     const { db, mu } = muLive();
     addTask(db, { localId: "merge_x", workstream: "w", title: "merge" });
     insertAgent(db, { name: "merger_1", workstream: "w", paneId: "%1" });
+    emitEvent(db, "w", "agent.spawn", "agent spawn merger_1 (cli=pi, pane=%1)", "op"); // mu agent spawn's op
     await claimTask(db, "merge_x", { workstream: "w", agentName: "merger_1" });
     closeTask(db, "merge_x", { workstream: "w", evidence: "merged" });
     deleteAgent(db, "merger_1", "w");
@@ -524,6 +526,7 @@ describe("seam 6: mu moves outside the Goal's workstream (real mu DB, mounted <A
     // record for w/merge_x is ambiguous and the server stops proving it. Only x moves.
     ensureWorkstream(db, "x");
     insertAgent(db, { name: "merger_1", workstream: "x", paneId: "%2" });
+    emitEvent(db, "x", "agent.spawn", "agent spawn merger_1 (cli=pi, pane=%2)", "op"); // mu agent spawn's op
     deleteAgent(db, "merger_1", "x");
     emitEvent(db, "x", "agent.close", JSON.stringify({ text: "y", name: "merger_1" }), "system");
     expect(await seqOf(mu, "w")).toBe(w0);

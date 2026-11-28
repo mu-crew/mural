@@ -82,12 +82,23 @@ const agentClose = (db: Db, ws: string, name: string, payload: string) => {
   deleteAgent(db, name, ws);
   emitEvent(db, ws, "agent.close", payload, "system");
 };
+/** `mu agent spawn <name> -w <ws>`: the agent row, then mu's agent.spawn op (prose payload). */
+const spawn = (db: Db, ws: string, name: string, pane: string) => {
+  insertAgent(db, { name, workstream: ws, paneId: pane });
+  emitEvent(
+    db,
+    ws,
+    "agent.spawn",
+    `agent spawn ${name} (cli=pi, role=full-access, pane=${pane}, ctl=ok)`,
+    "op",
+  );
+};
 const finish = (db: Db) => closeTask(db, "merge_unit", { workstream: "w", evidence: "done" });
 
 describe("server 1: readCloseRecord identifies the claimant exactly", () => {
   it("the exact case: the claimant's one typed close after its claim is the record", async () => {
     const r = await closeRecordOf(async (db) => {
-      insertAgent(db, { name: "worker", workstream: "w", paneId: "%1" });
+      spawn(db, "w", "worker", "%1");
       await claimTask(db, "merge_unit", { workstream: "w", agentName: "worker" });
       finish(db);
       agentClose(db, "w", "worker", closeJson("worker", HEAD));
@@ -97,8 +108,8 @@ describe("server 1: readCloseRecord identifies the claimant exactly", () => {
 
   it("a namesake in another workstream closing too is ambiguous: no record", async () => {
     const r = await closeRecordOf(async (db) => {
-      insertAgent(db, { name: "worker", workstream: "x", paneId: "%1" });
-      insertAgent(db, { name: "worker", workstream: "w", paneId: "%2" });
+      spawn(db, "x", "worker", "%1");
+      spawn(db, "w", "worker", "%2");
       await claimTask(db, "merge_unit", {
         workstream: "w",
         agentName: "worker",
@@ -113,8 +124,8 @@ describe("server 1: readCloseRecord identifies the claimant exactly", () => {
 
   it("a namesake's close while the claimant incarnation is still registered is not its record", async () => {
     const r = await closeRecordOf(async (db) => {
-      insertAgent(db, { name: "worker", workstream: "x", paneId: "%1" });
-      insertAgent(db, { name: "worker", workstream: "w", paneId: "%2" });
+      spawn(db, "x", "worker", "%1");
+      spawn(db, "w", "worker", "%2");
       await claimTask(db, "merge_unit", {
         workstream: "w",
         agentName: "worker",
@@ -129,7 +140,7 @@ describe("server 1: readCloseRecord identifies the claimant exactly", () => {
 
   it("a release (then --self) ends the claim: a later close of the name is not the record", async () => {
     const r = await closeRecordOf(async (db) => {
-      insertAgent(db, { name: "worker", workstream: "w", paneId: "%1" });
+      spawn(db, "w", "worker", "%1");
       await claimTask(db, "merge_unit", { workstream: "w", agentName: "worker" });
       releaseTask(db, "merge_unit", { workstream: "w" });
       await claimTask(db, "merge_unit", { workstream: "w", self: true, actor: "op" });
@@ -141,8 +152,8 @@ describe("server 1: readCloseRecord identifies the claimant exactly", () => {
 
   it("a claim after the task closed is not the claimant; nor is the earlier owner's later close", async () => {
     const r = await closeRecordOf(async (db) => {
-      insertAgent(db, { name: "a", workstream: "w", paneId: "%1" });
-      insertAgent(db, { name: "b", workstream: "w", paneId: "%2" });
+      spawn(db, "w", "a", "%1");
+      spawn(db, "w", "b", "%2");
       await claimTask(db, "merge_unit", { workstream: "w", agentName: "a" });
       finish(db);
       releaseTask(db, "merge_unit", { workstream: "w" });
@@ -155,11 +166,11 @@ describe("server 1: readCloseRecord identifies the claimant exactly", () => {
 
   it("a pre-v6 prose close of the name in the window, then name reuse: no record", async () => {
     const r = await closeRecordOf(async (db) => {
-      insertAgent(db, { name: "worker", workstream: "w", paneId: "%1" });
+      spawn(db, "w", "worker", "%1");
       await claimTask(db, "merge_unit", { workstream: "w", agentName: "worker" });
       finish(db);
       agentClose(db, "w", "worker", "agent close worker (pane=%1)");
-      insertAgent(db, { name: "worker", workstream: "w", paneId: "%3" });
+      spawn(db, "w", "worker", "%3");
       agentClose(db, "w", "worker", closeJson("worker", HEAD));
     });
     expect(r).toBeNull();
@@ -167,14 +178,52 @@ describe("server 1: readCloseRecord identifies the claimant exactly", () => {
 
   it("two typed closes of the name after the claim (name reuse) are ambiguous", async () => {
     const r = await closeRecordOf(async (db) => {
+      spawn(db, "w", "worker", "%1");
+      await claimTask(db, "merge_unit", { workstream: "w", agentName: "worker" });
+      finish(db);
+      agentClose(db, "w", "worker", closeJson("worker", HEAD));
+      spawn(db, "w", "worker", "%3");
+      agentClose(db, "w", "worker", closeJson("worker", OFF));
+    });
+    expect(r).toBeNull();
+  });
+});
+
+describe("S6: a reaped claimant's close record needs its name spawned in exactly one workstream", () => {
+  it("two workers named `worker` in w and x: w's is ghost-reaped, x's close is not its record", async () => {
+    const r = await closeRecordOf(async (db) => {
+      spawn(db, "w", "worker", "%1");
+      spawn(db, "x", "worker", "%2");
+      await claimTask(db, "merge_unit", { workstream: "w", agentName: "worker" });
+      finish(db);
+      deleteAgent(db, "worker", "w"); // ghost reap: the row goes, no agent.close op
+      agentClose(db, "x", "worker", closeJson("worker", HEAD));
+    });
+    expect(r).toBeNull();
+  });
+
+  it("no agent.spawn op of the name (spawn unrecorded): no record", async () => {
+    const r = await closeRecordOf(async (db) => {
       insertAgent(db, { name: "worker", workstream: "w", paneId: "%1" });
       await claimTask(db, "merge_unit", { workstream: "w", agentName: "worker" });
       finish(db);
       agentClose(db, "w", "worker", closeJson("worker", HEAD));
-      insertAgent(db, { name: "worker", workstream: "w", paneId: "%3" });
-      agentClose(db, "w", "worker", closeJson("worker", OFF));
     });
     expect(r).toBeNull();
+  });
+
+  it("spawned only in x, claiming in w: its close in x is the record; a close keyed elsewhere is not", async () => {
+    const r = await closeRecordOf(async (db) => {
+      spawn(db, "x", "worker", "%1");
+      await claimTask(db, "merge_unit", {
+        workstream: "w",
+        agentName: "worker",
+        agentWorkstream: "x",
+      });
+      finish(db);
+      agentClose(db, "x", "worker", closeJson("worker", HEAD));
+    });
+    expect(r).toMatchObject({ agent: "worker", landing: { headSha: HEAD } });
   });
 });
 

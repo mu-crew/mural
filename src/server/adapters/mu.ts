@@ -1,7 +1,7 @@
 // mu adapter: read-only projection of @mu-crew/mu (SDK reads only, never raw SQL).
 // Spec: docs/specs/2026-11-26-mural.md §4/§5; spike: docs/spikes/spike-1-sdk.md.
 
-import { existsSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
 import {
   type ActorRole,
   type DashboardAttention,
@@ -149,7 +149,8 @@ export interface MuAdapter {
   ): Promise<MuResult<{ path: string; root: string; base: string } | null>>;
   /** The `agent.close` record (mu 6 landing) of the task's last owner; null data when none. */
   readCloseRecord?(ws: string, id: string): Promise<MuResult<CloseRecord | null>>;
-  /** mu's worktree registry row at exactly `path` (SDK `getWorktreeAt`); null data when none. */
+  /** mu's worktree registry row at `path`: exact (SDK `getWorktreeAt`), else the row whose
+   *  realpath is `path`'s realpath (a symlinked MU_STATE_DIR or cwd); null data when none. */
   readWorktreeAt?(path: string): Promise<MuResult<WorktreeFact | null>>;
   /** The checkouts of every agent that claimed the task (its `task.claim` ops), whether or not
    *  the task still names it as owner or mu still has its agent row (see the method). */
@@ -620,15 +621,32 @@ export function createMuAdapter(options: MuAdapterOptions = {}): MuAdapter {
           (r) => r.seq > claim.seq && (r.intent === "task.claim" || r.intent === "task.release"),
         );
         const name = claim.source;
+        // The close op names no workstream or incarnation (upstream #17): it is this claimant's
+        // only when mu's ops show the name spawned in exactly one workstream, and the close is
+        // in that one. Namesakes in two workstreams, or no recorded spawn, are no record.
+        const spawnedIn = new Set(
+          listLogs(d, { intent: "agent.spawn" })
+            .filter((r) =>
+              r.payload.startsWith("{")
+                ? jsonField(r.payload, "name") === name
+                : r.payload === `agent spawn ${name}` ||
+                  r.payload.startsWith(`agent spawn ${name} `),
+            )
+            .map((r) => r.workstreamName),
+        );
+        const [home] = spawnedIn;
+        if (spawnedIn.size !== 1 || !home) return null;
         const prose = `agent close ${name}`;
         const closes = listLogs(d, {
           intent: "agent.close",
           since: claim.seq,
           ...(end ? { upTo: end.seq } : {}),
-        }).filter((r) =>
-          r.payload.startsWith("{")
-            ? jsonField(r.payload, "name") === name
-            : r.payload === prose || r.payload.startsWith(`${prose} `),
+        }).filter(
+          (r) =>
+            r.workstreamName === home &&
+            (r.payload.startsWith("{")
+              ? jsonField(r.payload, "name") === name
+              : r.payload === prose || r.payload.startsWith(`${prose} `)),
         );
         const [only] = closes;
         if (closes.length !== 1 || !only?.payload.startsWith("{")) return null;
@@ -637,7 +655,17 @@ export function createMuAdapter(options: MuAdapterOptions = {}): MuAdapter {
 
     readWorktreeAt: (path) =>
       run((d) => {
-        const w = getWorktreeAt(d, path);
+        // pi records the physical cwd; mu may register the path through a symlinked
+        // MU_STATE_DIR (or the other way round): compare realpaths on both sides.
+        const real = (p: string) => {
+          try {
+            return realpathSync(p);
+          } catch {
+            return p;
+          }
+        };
+        const want = real(path);
+        const w = getWorktreeAt(d, path) ?? listWorktrees(d).find((r) => real(r.path) === want);
         return w ? { path: w.path, root: w.root, base: w.base } : null;
       }),
 

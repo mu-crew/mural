@@ -317,6 +317,8 @@ export function buildTree(
   entries: Json[],
   sourceFile: string,
   degraded: string[],
+  /** Raw id of the last entry the child shares with its fork parent (forkOriginEntryId). */
+  forkOriginEntry?: string,
 ): ConversationTree {
   const header = entries.find((e) => e?.type === "session");
   const nodes: Record<string, TurnNode> = {};
@@ -530,7 +532,10 @@ export function buildTree(
   if (typeof header?.cwd === "string" && header.cwd) tree.cwd = header.cwd;
   if (Object.keys(tel).length > 0) tree.telemetry = tel;
   if (typeof header?.parentSession === "string") {
-    tree.forkedFrom = { sessionRef: header.parentSession };
+    // The TurnNode owning the fork point, by the same rule as activeLeafId: a source ending
+    // on session_info / custom (namesession) / model entries forked at the turn they follow.
+    const origin = forkOriginEntry ? resolve(forkOriginEntry) : null;
+    tree.forkedFrom = { sessionRef: header.parentSession, ...(origin ? { nodeId: origin } : {}) };
   }
   if (degraded.length) tree.degraded = degraded;
   return tree;
@@ -563,17 +568,13 @@ export class PiJsonlReader {
     }
     this.advance(c, sourceFile);
     const degraded = c.malformed ? ["malformed_lines"] : [];
-    c.tree = buildTree(binding, c.entries, sourceFile, degraded);
-    const ref = c.tree.forkedFrom?.sessionRef;
-    if (c.tree.forkedFrom && ref && existsSync(ref)) {
-      const parentUuid = uuidFromSessionFile(ref);
-      const origin = forkOriginEntryId(c.entries, ref);
-      c.tree.forkedFrom = {
-        ...c.tree.forkedFrom,
-        ...(parentUuid ? { sessionKey: uuidSessionKey("pi", parentUuid) } : {}),
-        ...(origin ? { nodeId: origin } : {}),
-      };
-    }
+    const parent = c.entries.find((e) => e?.type === "session")?.parentSession;
+    const ref = typeof parent === "string" && existsSync(parent) ? parent : undefined;
+    const origin = ref ? forkOriginEntryId(c.entries, ref) : undefined;
+    c.tree = buildTree(binding, c.entries, sourceFile, degraded, origin);
+    const parentUuid = ref ? uuidFromSessionFile(ref) : undefined;
+    if (c.tree.forkedFrom && parentUuid)
+      c.tree.forkedFrom = { ...c.tree.forkedFrom, sessionKey: uuidSessionKey("pi", parentUuid) };
     return c.tree;
   }
 

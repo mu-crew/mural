@@ -3,7 +3,7 @@
 // (`mu task release`). Fork arm: the session's cwd -> mu's worktree registry (getWorktreeAt).
 // Subtask: the agents that claimed the task (task.claim ops). Real disposable mu DB, real adapter.
 import { execFileSync } from "node:child_process";
-import { realpathSync, rmSync, writeFileSync } from "node:fs";
+import { realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   addBlockEdge,
@@ -55,10 +55,15 @@ function repoWithWorktree(): { repo: string; wt: string; base: string } {
 }
 
 /** `mu agent spawn <name> -w w --worktree`: the agent row and its registry row. */
-function spawn(db: Db, name: string, at: { repo: string; wt: string; base: string }) {
-  insertAgent(db, { name, workstream: "w", paneId: `%${name}`, cwd: at.wt, base: at.base });
+function spawn(
+  db: Db,
+  name: string,
+  at: { repo: string; wt: string; base: string },
+  registeredAs = at.wt,
+) {
+  insertAgent(db, { name, workstream: "w", paneId: `%${name}`, cwd: registeredAs, base: at.base });
   registerWorktree(db, {
-    path: at.wt,
+    path: registeredAs,
     agent: name,
     workstream: "w",
     root: at.repo,
@@ -213,4 +218,25 @@ describe("slice2 2: a fork arm's dirty checkout, found by its session's cwd", ()
     s.launch("fork", `thread:pi:${SRC}`, `thread:pi:${ARM}`);
     expect(await s.join(`thread:pi:${ARM}`)).toMatchObject({ ok: true });
   });
+
+  // S5: mu registers the path through a symlinked MU_STATE_DIR while pi records the physical
+  // cwd (or the other way round): the lookup compares realpaths on both sides.
+  for (const side of ["registry", "transcript"] as const)
+    it(`the ${side} names the checkout through a symlink: the dirty worktree still refuses JOIN`, async () => {
+      const s = stack();
+      const at = repoWithWorktree();
+      const alias = join(realpathSync(mkTmp("mural-s2j-alias-")), "wt");
+      symlinkSync(at.wt, alias);
+      spawn(s.db, "arm-1", at, side === "registry" ? alias : at.wt);
+      deleteAgent(s.db, "arm-1", "w");
+      writeFileSync(join(at.wt, "wip.txt"), "wip");
+      s.cwds.set(`pi:${ARM}`, side === "registry" ? at.wt : alias);
+      s.actedAs(`pi:${SRC}`);
+      s.actedAs(`pi:${ARM}`);
+      s.launch("fork", `thread:pi:${SRC}`, `thread:pi:${ARM}`);
+      const r = await s.join(`thread:pi:${ARM}`);
+      expect(r).toMatchObject({ ok: false, code: "refused" });
+      expect(r.message).toContain("dirty worktree:");
+      expect(s.taskNotes()).toEqual([]);
+    });
 });
