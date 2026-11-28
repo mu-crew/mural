@@ -15,14 +15,14 @@ Recorded 2026-11-27, against `mu` 5.7.0 and `murmur` 3.0 in `/Users/mtrojer/hack
 | 5 | murmur | A status read that does not write (`localStatus` syncs the store) | Missing read API | Resolved upstream (murmur `027a1b2`); mural adopts once murmur 3.1 is published |
 | 6 | mu | Query ops by actor session / intent / workstream | Missing read API | Resolved by #3's `listSessionRoles` (mu `23d8e0fd`); mural adopts once mu 6 is published |
 | 7 | murmur | `murmur stop` reports success on delivery, not on effect; pi ignores the Escape mid-tool | Bug: false success | Resolved (murmur `5f35283`, `61d4824`); adopted in mural |
-| 8 | mu | `mu-run.ts` propagates `MU_ACTOR_SESSION` / `MU_ACTOR_ANCHOR` (fsj U1) | Missing provenance | Resolved on mu main (`162b96ab`, `ae928186`), unreleased; mural adopts after the mu 6 install |
-| 9 | mu | `agent.close` / `task.close` persist repo root, target ref, base / head SHA, preserved ref (fsj U2) | Data loss on teardown | Resolved on mu main (`25330e8d`, `b1a693e5`), unreleased; mural Slice 2 reads it after the mu 6 install |
-| 10 | mu | `task close --if-ready` fails on a rejected required blocker; `--why` / `--evidence` read stdin (fsj U3) | Bug: false `done` closes | Built (`f38f70cf`, crew-rex task closed), not yet on mu main |
-| 11 | mu | Transcript-settle delivery independent of shell `mu wait` cursors; `owed` kept across Esc (fsj U4) | Bug: 26.4% lost returns | Built (`a51e8c34`, crew-rex task closed), not yet on mu main |
+| 8 | mu | `mu-run.ts` propagates `MU_ACTOR_SESSION` / `MU_ACTOR_ANCHOR` (fsj U1) | Missing provenance | Resolved in mu 6.0.0 (`162b96ab`, `ae928186`) |
+| 9 | mu | `agent.close` / `task.close` persist repo root, target ref, base / head SHA, preserved ref (fsj U2) | Data loss on teardown | Resolved in mu 6.0.0 (`25330e8d`, `b1a693e5`); mural reads it (`dd52ed9`, `readCloseLanding`) |
+| 10 | mu | `task close --if-ready` fails on a rejected required blocker; `--why` / `--evidence` read stdin (fsj U3) | Bug: false `done` closes | Resolved in mu 6.0.0 (`68d7c999`..`13344230`, durable finding mark); mural adopts in Slice 2 |
+| 11 | mu | Transcript-settle delivery independent of shell `mu wait` cursors; `owed` kept across Esc (fsj U4) | Bug: 26.4% lost returns | Resolved in mu 6.0.0 (settle lane, `MU_WAIT_SETTLE`; changelog in `5b3b2d39`) |
 | 12 | pi | `pi --fork <src> --at-entry / --before-entry <id> --session-id <uuid>`, `originEntryId` in the header, prompt-1 flush (fsj U5) | Missing feature | Forwarded to pi as an external ask, with the requirement that a fork emits its own OSC 7577 resume record (Rex / vtmux restore) |
 | 13 | mu | Typed action context `{initiator, onBehalfOf, origin, actionId}` on register / spawn / note (fsj U6) | Missing provenance | Needs a design first (sync v3, shared with #14) |
 | 14 | mu | Typed `DecisionSet` + per-unit landing receipt, sync v3 (fsj U7) | Missing record | Needs a design first (sync v3, shared with #13) |
-| 15 | mu | Keep-driving settle entries carry the structured list of shown answers (`details.shown`) | Missing record: returns from settles are corroborated from text | Open |
+| 15 | mu | Keep-driving settle entries carry the structured list of shown answers (`details.shown`) | Missing record: returns from settles are corroborated from text | Open: mu 6.0.0 `extension/nudge.ts` `entry()` still writes no `details`; until then mural shows keep-driving settles as "return not recorded" |
 | 16 | pi | Code mode records each nested tool's result id (e.g. `mu_delegate`'s `call_id`) in `details.calls[]` | Missing record: code-mode-issued calls have no caller turn | Open |
 
 Status updated 2026-11-27 against mu main `a3003d25` and murmur main `61d4824`, neither

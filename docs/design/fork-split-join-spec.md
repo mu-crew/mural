@@ -13,7 +13,7 @@ The goal loop: **pin a goal → fork or split the work → watch it run → resu
 ## 2. Core decisions (converged)
 
 1. **The unit is a candidate set.** A fork or split adds candidates to a set; a join resolves the set. A candidate is a typed, immutable ref: `thread:pi:<uuid>@<entryId>`, `task:<ws>/<id>`, `delegate:<callId>`, `wave:<caller>/<ws>/<label>`. Refs never point at a moving leaf. Shape taken from attempt 5's `DecisionSet` (the judges' top steal). Chats stay threads and obligations stay tasks; they meet in the set, not by turning one into the other.
-2. **Speculation is taskless.** A forked conversation is not a `mu` task, has no `blocks` edge, never enters `ready` or auto-dispatch. Only an explicit human **Promote** (`p`) turns an arm into an obligation (`mu task add … --blocks <parent>`). Next shows **one card per undecided set**, not one per arm (refutation r6).
+2. **Speculation is taskless.** A forked conversation is not a `mu` task, has no `blocks` edge, never enters `ready` or auto-dispatch. Only an explicit human **Promote** (`p`) turns an arm into an obligation (`mu task add … --blocks <parent>`). Next shows **one card per undecided set**, not one per arm (refutation r6); Next set cards ship in Slice 1b (amended 2026-11-28).
 3. **Goal membership is written, never inferred.** A launch attached to a Goal writes one `LAUNCH [v1]` note on the Goal *before* launching (D7); each slot is confirmed by observation (r1, r3). A fork with no pinned Goal is allowed, writes nothing to `mu`, and shows on the Context shelf through its pi header lineage (D2); if promoted later, its record is labelled "recorded after launch".
 4. **mural acts as itself.** mural scrubs inherited `PI_SESSION_*` / `MU_ACTOR_*` before every CLI call, registers its own waves as `--caller mural:<installation-id>`, and writes notes with `--author mural`. The selected thread and turn are shown as context, never stamped as the actor (r9, confirmed).
 5. **Join states are separate, each with a receipt** (extends graph-spec's three-state join):
@@ -39,10 +39,10 @@ The goal loop: **pin a goal → fork or split the work → watch it run → resu
 | `s` | Goal | **Split → wave** | `mu delegates register --caller mural:<id> --wave <label> --record <ws>/<goal> --cwd <repo> --label … --text -`, then bounded `mu delegates run <call>` | `LAUNCH [v1]` |
 | `s` | Goal | **Split → subtasks** | `mu task add <id> -w <ws> --blocks <parent> --note -` per part, diamond edges with `mu task block`, workers via `mu agent spawn --task <id> --worktree --root <repo> --from <sha>` (capped concurrency, queued) | `LAUNCH [v1]` |
 | `p` | Thread / Join Review | **Promote** an arm to an obligation | `mu task add … --blocks <parent> --note -` | origin in the note |
-| `v` / `J` | Goal / Next | **Join Review** for a set | read-only | — |
+| `v` / `J` | Goal (`v`, Slice 1a) / Next (`J`, Slice 1b) | **Join Review** for a set | read-only | — |
 | `a` | Join Review | **Record decision** (keep / drop / defer with rationale) | `mu task note <goal> -w <ws> --author mural --review -` | `JOIN [v1]` |
 | `R` | Join Review / Thread | **Return / relay** selected results to the asking turn | `mu agent send` / `murmur prompt` with stdin | nothing; "relayed by mural" once observed |
-| `L` | Join Review | **Attest landing** of a code unit | read-only `git merge-base --is-ancestor <landed_sha> <ref>` | `LANDED [v1]` |
+| `L` | Goal (Slice 1a); inside Join Review in Slice 1b | **Attest landing** of a code unit | read-only `git merge-base --is-ancestor <landed_sha> <ref>` | `LANDED [v1]` |
 | `C` | Goal | **Close the parent** | `mu task close <id> -w <ws> --why=<text> --evidence=<text>` (argv, never `-`, r7) | mu close |
 
 Keyboard follows the app model: `j`/`k` move, `Enter` opens, `Esc` closes the topmost layer, `?` lists all. `f` is not bound in the Graph tab (Fit owns it there).
@@ -55,7 +55,7 @@ All three are **mural conventions inside untyped notes** (r2). mural parses a no
 LAUNCH [v1] set=<setId> kind=fork|wave|subtasks
 source: thread:pi:<uuid>@<entryId> | task:<ws>/<id>
 checkout: none | worktree root=<repo> base=<sha>
-slot 1: thread:pi:<pre-minted uuid> | delegate:<label> | task:<ws>/<id>
+slot 1: thread:pi:<pre-minted uuid> | delegate:<callId> | wave:<caller>/<ws>/<label> | task:<ws>/<id>
 slot 2: …
 ```
 
@@ -72,11 +72,13 @@ rationale: <free text>
 LANDED [v1] unit=<sourceRef>@<sourceSha> target=<repo>:<ref> landed=<sha> verified=ancestor|attested
 ```
 
+Slots are matched exactly: a `delegate:` slot by its durable call id, a `wave:` slot by its wave identity (all its calls), a `thread:` slot by `parentSession` lineage. Labels are never matched to calls (amended 2026-11-28, course check; label matching produced R1 #6 and R2 #6). A launcher that only knows the label at LAUNCH time writes a `wave:` slot.
+
 Rules: `kept ∪ dropped ∪ deferred` must equal the set's candidates before `a` enables (unread or hidden items are never implicit drops, r10). `JOIN` writes are idempotent on retry and preceded by a dirty-worktree check (r7 ordering). Existing prose `ACCEPT:` notes are shown as "untyped acceptance" and never upgraded.
 
 ## 5. Views
 
-- **Goal page:** each set is one row (`⑂` fork set, `❐ ×N` wave, `▭` subtask split) with a state tally (`available · answered · returned · decided · landed`). Slots show "launch requested" (dashed) until observed. Next shows one card per undecided set and resurfaces it when new evidence arrives.
+- **Goal page:** each set is one row (`⑂` fork set, `❐ ×N` wave, `▭` subtask split) with a state tally (`available · answered · returned · decided · landed`). Slots show "launch requested" (dashed) until observed. Next shows one card per undecided set and resurfaces it when new evidence arrives (Slice 1b).
 - **Join Review:** a paged, keyboard-first roster (10 rows per page), one compact row per candidate: id, label or title, state, optional verdict, report length, receipts. At most **two full previews** side by side, pins kept by id across filters. Decision controls per row (`y` keep, `n` drop, `d` defer; `j`/`k` keep their meaning of moving); rationale field; `a` records.
 - **Thread:** fork lineage (`⑂` from the pi header `parentSession`) in the header; `⇠` markers only for observed returns on the active branch; "relayed by mural" distinct.
 - **Context shelf:** unpinned forks, with their lineage, until promoted.
@@ -85,8 +87,8 @@ Rules: `kept ∪ dropped ∪ deferred` must equal the set's candidates before `a
 
 `C` is **refused** (client-side in Slice 1, labelled so) when the parent has a rejected *required* blocker (including a merger; listing it as dropped does not waive it), a wave still running, or a merge task whose tip is detached (not on the target ref). Otherwise `C` closes, and the Goal shows the strongest landing evidence per code unit:
 
-1. **landed** (solid): `git merge-base --is-ancestor <tip> <repo>:<targetRef>`, tip resolved from the live worktree, then `refs/heads/mu/<ws>/<agent>-*`, then the latest `report` / `close` SHA.
-2. **landed (attested)** (solid): a human names `landed_sha` with `L`, mural verifies it with `--is-ancestor`, writes `LANDED [v1] verified=attested`.
+1. **landed** (solid): `git merge-base --is-ancestor <tip> <repo>:<targetRef>` on a named branch, with a **known base** and `base..tip` non-empty. Tip and base come from the live worktree, else from mu's `agent.close` landing record (U2, `readCloseLanding`). No branch-name or note-text guessing (amended 2026-11-28, course check). Closes made before mu 6 have no record and fall to rung 4 until attested with `L`.
+2. **landed (attested)** (solid): a human names `landed_sha` with `L` on a CLOSED/done unit, mural verifies it with `--is-ancestor`, writes `LANDED [v1] verified=attested`. It counts only for its recorded source and target; a source equal to the landed commit or at/behind the base is refused.
 3. **patch-matched** (dashed): `git cherry` equivalence only.
 4. **closed (mu) · landing unverified** (dashed): everything else. "No code" is refused when `base..tip` is non-empty.
 
@@ -110,9 +112,9 @@ U1–U4 are small and independent (Slice 2); U5 is an external parallel track; U
 
 | Slice | Scope (all mural unless noted) | Done when |
 |---|---|---|
-| **1a** | env scrub; reader fixes (`⇠` only on the active branch, wake pointers and off-branch deliveries excluded, `codemode` call ids, `custom_message` entries, `answered ●`); Join Review (paged roster, 2 previews, `a` → `JOIN [v1]` with dirty check, idempotent); landing ladder + `L` attest; client-side close guard; `LAUNCH [v1]` indexing in `goals.ts` | a fixture of 20 mixed results (half without verdicts, one 28K report, one missing source), 77 roster entries and 5 forks is fully reviewable by keyboard (r10 smoke test); `C` refuses the hill2 case |
-| **1b** | `f` whole-session fork (smoke-gated, leaf-mismatch refused, "copies full history"); `s` waves (`mural:<id>`, bounded runner) and subtasks (diamond-wired, worktrees default-on, capped); `p` Promote; `R` relay | r1 and r9 smoke tests pass on a disposable repo, **on both tmux and Rex** (Rex runs `--command` through its shell wrapper): `ctl=ok`, `send.delivered`, child `parentSession` set, prompt sent once; a `mural:` wave registers, runs and records |
-| **2** | `mu` U1–U4; mural moves the close guard server-side and drops the provenance workaround | the corresponding mural fallbacks deleted |
+| **1a** | env scrub; reader fixes (`⇠` only on the active branch and only from structured delivery records, wake pointers and off-branch deliveries excluded, `custom_message` entries, `answered ●`; code-mode call ids stay unattributed until pi ask #16); Join Review (paged roster, 2 previews, `a` → `JOIN [v1]` with dirty check, idempotent); landing ladder + `L` attest; client-side close guard; `LAUNCH [v1]` indexing in `goals.ts` | a fixture of 20 mixed results (half without verdicts, one 28K report, one missing source), 77 roster entries and 5 forks is fully reviewable by keyboard (r10 smoke test); `C` refuses the hill2 case |
+| **1b** | Next set cards + `J`; `L` inside Join Review; `f` whole-session fork (smoke-gated, leaf-mismatch refused, "copies full history"); `s` waves (`mural:<id>`, bounded runner) and subtasks (diamond-wired, worktrees default-on, capped); `p` Promote; `R` relay | r1 and r9 smoke tests pass on a disposable repo, **on both tmux and Rex** (Rex runs `--command` through its shell wrapper): `ctl=ok`, `send.delivered`, child `parentSession` set, prompt sent once; a `mural:` wave registers, runs and records |
+| **2** | `mu` U1–U4 (all in mu 6.0.0; U2 already read by the 1a ladder); mural moves the close guard server-side and drops the provenance workaround | the corresponding mural fallbacks deleted |
 | **3** | pi U5; mural enables Prompt Rail fork before / at entry and continuing a historical branch | `HISTORICAL_BANNER` replaced by "Continue from here" |
 | **4** | `mu` U6–U7 (sync v3); mural reads typed decisions and receipts, migrates `[v1]` notes | decisions and landings draw solid from typed records |
 
@@ -127,3 +129,7 @@ U1–U4 are small and independent (Slice 2); U5 is an external parallel track; U
 - **The whole-session fork launch is unverified** until the r1 smoke test passes (ctl handshake through `--command "pi --fork …"`). Slice 1b ships `f` only behind it.
 - **Conventions can drift from the typed records.** Mitigation: versioned sentinels, strict parsing, dashed rendering, and a planned migration in Slice 4.
 - **Attestation can be misused.** Mitigation: an attested `landed_sha` must still pass `--is-ancestor`; unverified closes are drawn dashed and labelled.
+
+## Amendments
+
+- **2026-11-28 (course check, user-approved).** Next set cards, `J` and `L` inside Join Review move to Slice 1b. Landing rung 1 needs a known base, from the live worktree or mu's `agent.close` landing record; no tip guessing. Delegate slots match by exact call id only. Returns come only from structured delivery records (mu #15 for keep-driving settles); code-mode call ids stay unattributed (pi #16). Evidence: the `COURSE CHECK 2026-11-27` note on `mural-fsj1a/fsj_slice1a`.
