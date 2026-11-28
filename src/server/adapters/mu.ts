@@ -14,6 +14,7 @@ import {
   listDelegates,
   listLogs,
   listNotes,
+  listSessionRoles,
   listTasks,
   listWorkstreamEdges,
   loadDashboard,
@@ -25,7 +26,6 @@ import {
   type TaskRow,
   WorkstreamNotFoundError,
 } from "@mu-crew/mu";
-import { ORCHESTRATION_INTENTS } from "../../shared/orchestration.js";
 import type {
   AdapterHealth,
   AgentSummary,
@@ -79,10 +79,6 @@ const DELEGATE_STATUS: Record<string, string> = {
   cancelled: "CLOSED",
 };
 
-export { ORCHESTRATION_INTENTS };
-
-const ORCH_WINDOW = 20_000;
-
 /** A top-level field of a JSON-object op payload; undefined for prose or other JSON. */
 /** Task op intents that end a claim, whatever their payload says (mu src/tasks, agents/reap). */
 const OWNER_ENDS = new Set([
@@ -127,9 +123,9 @@ export interface MuAdapter {
   readTaskDetail(ws: string, id: string): Promise<MuResult<TaskDetail>>;
   /** Ops of a workstream that carry an exact `actorSession` (oldest first). */
   readProvenance(ws: string): Promise<MuResult<Provenance[]>>;
-  /** Sessions that issued orchestration ops (task.add, agent.spawn, …) -> their workstreams. */
   /** Length of the latest `report` note per delegate task key (`ws/task`); absent when none. */
   readReportLengths?(taskKeys: readonly string[]): Promise<MuResult<Record<string, number>>>;
+  /** Sessions mu recorded as orchestrator (ops `actor_role`) -> those workstreams. */
   readOrchestrators?(): Promise<MuResult<Record<string, string[]>>>;
   /** mu's worktree registry row for an agent (newest for the name); null data when it has
    *  none. With `incarnation`, only the checkout that live incarnation's own agent row names
@@ -506,16 +502,12 @@ export function createMuAdapter(options: MuAdapterOptions = {}): MuAdapter {
 
     readOrchestrators: () =>
       run((d): Record<string, string[]> => {
-        // Incremental: the first read takes the most recent window, later reads only new ops.
-        const rows =
-          orch.seq === 0 ? listLogs(d, { limit: ORCH_WINDOW }) : listLogs(d, { since: orch.seq });
-        for (const r of rows) {
-          if (r.seq > orch.seq) orch.seq = r.seq;
-          if (!r.actorSession || !ORCHESTRATION_INTENTS.has(r.intent ?? "")) continue;
-          // `ops.key` is `ws`, `ws/task`, `ws/task#n` or `ws/a->ws/b`; '' = machine-wide.
-          const ws = r.key.split("/")[0]?.split("#")[0];
+        // mu's recorded roles, one aggregate query without payloads; later reads only new ops.
+        for (const r of listSessionRoles(d, { since: orch.seq })) {
+          if (r.lastSeq > orch.seq) orch.seq = r.lastSeq;
+          if (r.role !== "orchestrator" || !r.workstream) continue;
           const set = orch.by.get(r.actorSession) ?? new Set<string>();
-          if (ws) set.add(ws);
+          set.add(r.workstream);
           orch.by.set(r.actorSession, set);
         }
         return Object.fromEntries([...orch.by].map(([k, v]) => [k, [...v].sort()]));
@@ -533,6 +525,7 @@ export function createMuAdapter(options: MuAdapterOptions = {}): MuAdapter {
             taskKey: r.key.split("#")[0] as string,
             verb: r.intent ?? r.kind,
             at: r.createdAt,
+            ...(r.actorRole ? { role: r.actorRole } : {}),
             receipt: {
               source: "mu:ops",
               precision: turnId?.includes(":") ? "tool_call" : turnId ? "entry" : "entity",

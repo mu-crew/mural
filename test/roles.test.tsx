@@ -6,7 +6,7 @@ import { classifyRole } from "../src/server/roles";
 import type { AgentRoleInfo, AgentSummary } from "../src/shared/types";
 
 describe("classifyRole", () => {
-  it("recorded roles win; orchestrator is otherwise only inferred from mu ops", () => {
+  it("pane / registry roles win; otherwise orchestrator is mu's recorded ops actor_role", () => {
     expect(classifyRole({ muAgent: true, paneRole: "orchestrator" })).toMatchObject({
       role: "orchestrator",
       source: "murmur:@mu_role",
@@ -19,7 +19,7 @@ describe("classifyRole", () => {
     expect(classifyRole({ muAgent: false, orchestrates: ["crew-rex"] })).toEqual({
       role: "orchestrator",
       source: "mu:ops",
-      inferred: true,
+      inferred: false,
       orchestrates: ["crew-rex"],
     });
     // A mu worker that also issued ops stays a worker.
@@ -28,10 +28,10 @@ describe("classifyRole", () => {
   });
 });
 
-const role = (r: AgentRoleInfo["role"], inferred = false): AgentRoleInfo => ({
+const role = (r: AgentRoleInfo["role"]): AgentRoleInfo => ({
   role: r,
-  source: inferred ? "mu:ops" : "mu:agents",
-  inferred,
+  source: r === "orchestrator" ? "mu:ops" : "mu:agents",
+  inferred: false,
 });
 const ag = (id: string, r: AgentRoleInfo["role"]): AgentSummary => ({
   id,
@@ -59,8 +59,11 @@ describe("orderAgents", () => {
 });
 
 describe("RoleBadge / AgentsView", () => {
-  it("dashes inferred roles and hides standalone by default", () => {
-    expect(renderToStaticMarkup(<RoleBadge role={role("orchestrator", true)} />)).toContain(
+  it("draws recorded roles solid and hides standalone by default", () => {
+    expect(renderToStaticMarkup(<RoleBadge role={role("orchestrator")} />)).toContain(
+      "recorded by mu (ops actor_role)",
+    );
+    expect(renderToStaticMarkup(<RoleBadge role={role("orchestrator")} />)).not.toContain(
       "border-dashed",
     );
     expect(renderToStaticMarkup(<RoleBadge role={role("worker")} />)).not.toContain(

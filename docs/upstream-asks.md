@@ -10,10 +10,10 @@ Recorded 2026-11-27, against `mu` 5.7.0 and `murmur` 3.0 in `/Users/mtrojer/hack
 |---|------|-----|----------|--------|
 | 1 | murmur | Keep idle panes that have no OSC 7577 resume record | Bug: breaks `Send` | Resolved upstream (murmur `f9102a9`, `fa6351d`; node/bun hosts `381504b`, `2db7154`); nothing to change in mural |
 | 2 | mu | A ctl command to switch model / effort on a running pi agent | Missing feature | Resolved (mu `c6620d42`, `a8858435`); adopted in mural |
-| 3 | mu | Record an orchestrator role for interactive sessions, not just `--orchestrator` spawns | Missing provenance | Resolved upstream (mu `23d8e0fd`, `c4f3f790`, `c683b72b`); mural adopts once mu 6 is published |
-| 4 | mu | `LogRow.workstreamName` returns the raw op key, not the workstream | Bug: contract mismatch | Resolved upstream (mu `ed5c12a8`, `1333a31f`); mural adopts once mu 6 is published |
+| 3 | mu | Record an orchestrator role for interactive sessions, not just `--orchestrator` spawns | Missing provenance | Resolved in mu 6.0.0 (`23d8e0fd`, `c4f3f790`, `c683b72b`); adopted in mural (`listSessionRoles`) |
+| 4 | mu | `LogRow.workstreamName` returns the raw op key, not the workstream | Bug: contract mismatch | Resolved in mu 6.0.0 (`ed5c12a8`, `1333a31f`); adopted in mural (key-prefix parsing deleted) |
 | 5 | murmur | A status read that does not write (`localStatus` syncs the store) | Missing read API | Resolved upstream (murmur `027a1b2`); mural adopts once murmur 3.1 is published |
-| 6 | mu | Query ops by actor session / intent / workstream | Missing read API | Resolved by #3's `listSessionRoles` (mu `23d8e0fd`); mural adopts once mu 6 is published |
+| 6 | mu | Query ops by actor session / intent / workstream | Missing read API | Resolved by #3's `listSessionRoles` (mu `23d8e0fd`); adopted in mural (no ops window) |
 | 7 | murmur | `murmur stop` reports success on delivery, not on effect; pi ignores the Escape mid-tool | Bug: false success | Resolved (murmur `5f35283`, `61d4824`); adopted in mural |
 | 8 | mu | `mu-run.ts` propagates `MU_ACTOR_SESSION` / `MU_ACTOR_ANCHOR` (fsj U1) | Missing provenance | Resolved in mu 6.0.0 (`162b96ab`, `ae928186`) |
 | 9 | mu | `agent.close` / `task.close` persist repo root, target ref, base / head SHA, preserved ref (fsj U2) | Data loss on teardown | Resolved in mu 6.0.0 (`25330e8d`, `b1a693e5`); mural reads it (`dd52ed9`, `readCloseLanding`) |
@@ -129,11 +129,14 @@ orchestrator of that workstream; mural shows a solid (recorded) badge.
 
 **Resolved upstream (mu `23d8e0fd`, `c4f3f790`, `c683b72b`).** Every op stamps `actor_role`
 (`orchestrator|worker|delegate`, null for system actors), and `listSessionRoles(db, { since })`
-returns `{ actorSession, workstream, role, lastSeq }` without payloads. **mural: pending the mu 6
-release.** The installed SDK build predates it (no `listSessionRoles`), so `src/server/roles.ts`
-still infers. When it lands: read recorded roles (solid badge, source `mu:ops`, not inferred)
-and keep inference only for sessions whose ops predate `actor_role`. mural's copy of
-`ORCHESTRATION_INTENTS` already follows mu (no `task.reap`).
+returns `{ actorSession, workstream, role, lastSeq }` without payloads. **Adopted in mural.**
+`readOrchestrators()` (`src/server/adapters/mu.ts`) reads `listSessionRoles` incrementally
+(`since` = last `lastSeq`) and keeps sessions mu recorded as `orchestrator`, per workstream;
+`classifyRole` reports them as recorded (solid badge, source `mu:ops`). `readProvenance()`
+carries each op's `actorRole`, and the Goal orchestrator pill counts only goal ops mu recorded
+as `orchestrator`. mural's `ORCHESTRATION_INTENTS` copy and its inference are deleted. A session
+whose ops all predate `actor_role` (capture revision < 8) has no recorded role and shows as
+standalone: mural does not guess.
 
 ## 4. mu: `LogRow.workstreamName` is the raw op key
 
@@ -155,9 +158,9 @@ the key in one place in mu), or fix the doc comment if `key` is the intended con
 under `crew-rex/…`; mural can drop the prefix parsing.
 
 **Resolved upstream (mu `ed5c12a8`; `1333a31f` moved mu's own renderers to `LogRow.key`).**
-**mural: pending the mu 6 release.** The installed SDK build predates the fix and still returns
-the key, so `readOrchestrators()` keeps its key-prefix parsing; with #3 adopted,
-`readOrchestrators()` goes away altogether.
+**Adopted in mural.** The key-prefix parsing went with the old `readOrchestrators()` body; the
+workstream now comes from mu (`SessionRole.workstream`, the same derivation as
+`LogRow.workstreamName`).
 
 ## 5. murmur: no status read that doesn't write
 
@@ -213,8 +216,8 @@ role), which makes this query unnecessary for roles.
 **Verify.** One call returns every orchestration op by session without loading payloads; mural
 drops the window and the key parsing.
 
-**Resolved by #3** (`listSessionRoles`, mu `23d8e0fd`): one call, no payloads. mural drops the
-20,000-row window together with #3, once mu 6 is published.
+**Resolved by #3** (`listSessionRoles`, mu `23d8e0fd`): one call, no payloads. Adopted with #3:
+the 20,000-row `listLogs` window and its key parsing are gone.
 
 ## 7. murmur: `stop` reports success without stopping pi
 

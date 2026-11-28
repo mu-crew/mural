@@ -140,8 +140,8 @@ lands (see [upstream-asks.md](upstream-asks.md)):
 | Ask | When it lands, mural… |
 |-----|-----------------------|
 | #5 murmur pure status read | ✅ adopted (murmur 3.1): the `murmur status --json --cached` subprocess poll is gone; status is `readStatus` in process on the read-only store (`src/server/adapters/murmur.ts`), proven not to write; `murmur collect` stays on the CLI |
-| #3 recorded orchestrator role / #6 actor-intent query | drops `readOrchestrators` and `ORCHESTRATION_INTENTS` inference; roles become recorded (solid badges); the Goal orchestrator pill uses the recorded role |
-| #4 `workstreamName` | drops the key-prefix parsing in `readOrchestrators` |
+| #3 recorded orchestrator role / #6 actor-intent query | **Done (mu 6):** `readOrchestrators` reads `listSessionRoles`; `ORCHESTRATION_INTENTS` inference deleted; roles are recorded (solid badges); the Goal orchestrator pill counts goal ops mu recorded as `orchestrator` |
+| #4 `workstreamName` | **Done (mu 6):** key-prefix parsing deleted; the workstream comes from mu |
 | #2 ctl model switch | flips `MID_STREAM_SWITCH_SUPPORTED` and wires `ModelSelector` to the new `mu agent` verb |
 | #7 confirmed `murmur stop` | maps `stopped: true` to Done, `false` to an error; removes the blanket "unconfirmed" |
 | #1 idle panes | removes the `pane_gone` dead end for idle standalone panes; nothing to delete in mural |

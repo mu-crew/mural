@@ -169,22 +169,42 @@ describe("mu adapter", () => {
   });
 });
 
-describe("readOrchestrators", () => {
-  it("maps sessions that issued orchestration intents to their workstreams", async () => {
+// Explicit roles need the scope's `workstream`: mu re-resolves the role in the SDK's own nested
+// scope when the target workstream differs from the outer one.
+describe("readOrchestrators (recorded actor_role, mu 6)", () => {
+  it("maps sessions mu recorded as orchestrator to their workstreams, by recorded role only", async () => {
     ensureWorkstream(db, "v");
-    withOpContext(db, { actor: "me", actorSession: "pi:orch" }, () =>
-      addTask(db, { localId: "x", workstream: "v", title: "X" }),
+    // Recorded orchestrator on a non-orchestration intent: inference would have missed it.
+    withOpContext(
+      db,
+      { actor: "me", actorSession: "pi:orch", actorRole: "orchestrator", workstream: "v" },
+      () => addTask(db, { localId: "x", workstream: "v", title: "X" }),
     );
     add("a");
-    // A worker's note is not an orchestration intent.
-    withOpContext(db, { actor: "worker-1", actorSession: "pi:work" }, () =>
-      addNote(db, "a", "hello", { workstream: "w" }),
+    withOpContext(
+      db,
+      { actor: "me", actorSession: "pi:orch", actorRole: "orchestrator", workstream: "w" },
+      () => addNote(db, "a", "steer", { workstream: "w" }),
+    );
+    // A recorded worker issuing task.add is not an orchestrator: inference would have said so.
+    withOpContext(
+      db,
+      { actor: "worker-1", actorSession: "pi:work", actorRole: "worker", workstream: "w" },
+      () => addTask(db, { localId: "y", workstream: "w", title: "Y" }),
     );
     const a = createMuAdapter({ dbPath: path });
     const r = await a.readOrchestrators?.();
-    a.close();
-    expect(r?.data?.["pi:orch"]).toEqual(["v"]);
+    expect(r?.data?.["pi:orch"]).toEqual(["v", "w"]);
     expect(r?.data?.["pi:work"]).toBeUndefined();
+    // Incremental: a later read picks up only new ops and keeps earlier ones.
+    ensureWorkstream(db, "u");
+    withOpContext(
+      db,
+      { actor: "me", actorSession: "pi:orch", actorRole: "orchestrator", workstream: "u" },
+      () => addTask(db, { localId: "z", workstream: "u", title: "Z" }),
+    );
+    expect((await a.readOrchestrators?.())?.data?.["pi:orch"]).toEqual(["u", "v", "w"]);
+    a.close();
   });
 });
 
@@ -210,7 +230,20 @@ describe("readProvenance", () => {
       receipt: { source: "mu:ops", precision: "tool_call", durability: "durable" },
     });
     expect(rows[1]).toMatchObject({ turnId: "e2", receipt: { precision: "entry" } });
+    expect(rows[0]?.role).toBeUndefined();
     expect(rows.every((x) => x.verb.length > 0 && x.at.length > 0)).toBe(true);
+  });
+  it("carries mu's recorded actor_role per op", async () => {
+    add("a");
+    withOpContext(
+      db,
+      { actor: "me", actorSession: "pi:lead", actorRole: "orchestrator", workstream: "w" },
+      () => addNote(db, "a", "steer", { workstream: "w" }),
+    );
+    const a = createMuAdapter({ dbPath: path });
+    const rows = ((await a.readProvenance("w")).data ?? []).filter((x) => x.verb === "task.note");
+    a.close();
+    expect(rows).toMatchObject([{ sessionKey: "pi:lead", role: "orchestrator" }]);
   });
   it("unhealthy DB -> null data", async () => {
     const a = createMuAdapter({ dbPath: join(dir, "nope.db") });

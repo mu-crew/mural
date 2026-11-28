@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ORCHESTRATION_INTENTS } from "../../shared/orchestration";
 import type {
   ActionTarget,
   AgentRoleInfo,
@@ -178,11 +177,7 @@ function PeekArtifact({
 
 const DEAD = new Set(["dead", "crashed", "exited", "gone"]);
 
-/**
- * Live sessions that issued orchestration ops (task.add, agent.spawn, …) on this goal's tasks
- * and own none of them. Inferred from provenance, so never overrides a *recorded* role: a
- * registered worker or a delegate that touched a goal task is not an orchestrator.
- */
+/** Live sessions with goal-task ops mu recorded as `orchestrator` that own none of the tasks. */
 export function orchestratorsOf(
   data: Pick<GoalData, "provenance">,
   agents: AgentSummary[],
@@ -190,8 +185,7 @@ export function orchestratorsOf(
 ): { agent: AgentSummary; ops: number; verbs: string[] }[] {
   const by = new Map<string, { ops: number; verbs: Set<string> }>();
   for (const p of data.provenance) {
-    if (!p.sessionKey || workerKeys.has(p.sessionKey) || !ORCHESTRATION_INTENTS.has(p.verb))
-      continue;
+    if (!p.sessionKey || workerKeys.has(p.sessionKey) || p.role !== "orchestrator") continue;
     const e = by.get(p.sessionKey) ?? { ops: 0, verbs: new Set<string>() };
     e.ops++;
     e.verbs.add(p.verb);
@@ -201,8 +195,6 @@ export function orchestratorsOf(
   for (const [key, e] of by) {
     const agent = agents.find((a) => a.sessionKey === key || a.id === key);
     if (!agent || DEAD.has(agent.state.toLowerCase())) continue;
-    const recorded = agent.role && !agent.role.inferred ? agent.role.role : undefined;
-    if (recorded === "worker" || recorded === "delegate") continue;
     out.push({ agent, ops: e.ops, verbs: [...e.verbs] });
   }
   return out.sort((a, b) => b.ops - a.ops);
@@ -583,8 +575,7 @@ export function GoalBody({
     );
     return { taskKey, taskId: node?.id ?? taskKey, info, liveAgent };
   });
-  // Orchestrators: live sessions that wrote mu ops on this goal's tasks (provenance), but
-  // own none of them. Attributed by receipt, never by workstream membership alone.
+  // Orchestrators: mu's recorded role, on this goal's ops or (no goal ops) on the workstream.
   const workerKeys = new Set(
     liveOwnerList.map((o) => o.liveAgent?.sessionKey ?? o.info.sessionKey).filter(Boolean),
   );
@@ -848,25 +839,23 @@ export function GoalBody({
                 Active agents ({liveOwnerList.length + orchestrators.length})
               </span>
               {orchestrators.map(({ agent, ops, verbs }) => {
-                // Solid only when mu/murmur recorded the role; goal provenance alone is inferred.
                 const role: AgentRoleInfo =
                   agent.role?.role === "orchestrator"
                     ? agent.role
-                    : { role: "orchestrator", source: "mu:ops", inferred: true };
+                    : { role: "orchestrator", source: "mu:ops", inferred: false };
                 return (
                   <button
                     key={`orch:${agent.sessionKey ?? agent.id}`}
                     type="button"
                     data-orchestrator={agent.sessionKey ?? agent.id}
                     data-role="orchestrator"
-                    data-role-inferred={role.inferred ? "true" : undefined}
                     title={
                       ops > 0
                         ? `orchestrator — ${ops} mu op${ops === 1 ? "" : "s"} on this goal (${verbs.join(", ")}) · mu:ops · durable`
-                        : `orchestrator of ${workstream} (${agent.role?.inferred ? "inferred from mu ops" : "recorded"})`
+                        : `orchestrator of ${workstream} (recorded)`
                     }
                     onClick={() => openPeek({ sessionKey: agent.sessionKey ?? agent.id })}
-                    className={`inline-flex items-center gap-2 rounded-full py-1 pl-1 pr-3 text-xs font-semibold hover:brightness-125 ${ROLE_STYLE.orchestrator.pill} ${role.inferred ? "border-dashed" : ""}`}
+                    className={`inline-flex items-center gap-2 rounded-full py-1 pl-1 pr-3 text-xs font-semibold hover:brightness-125 ${ROLE_STYLE.orchestrator.pill}`}
                   >
                     <RoleBadge role={role} />
                     <span

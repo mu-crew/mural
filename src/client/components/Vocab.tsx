@@ -377,7 +377,6 @@ export function GlyphLegend({
               </span>
             </li>
           ))}
-          <li className="text-zinc-500">dashed badge = role inferred from mu ops</li>
         </ul>
       </section>
     </div>
@@ -435,12 +434,12 @@ export const ROLE_RANK: Record<AgentRole, number> = {
 const ROLE_SOURCE: Record<AgentRoleInfo["source"], string> = {
   "mu:agents": "recorded by mu (agent registry)",
   "murmur:@mu_role": "recorded by mu at spawn (@mu_role)",
-  "mu:ops": "inferred from mu ops this session issued",
+  "mu:ops": "recorded by mu (ops actor_role)",
   "delegate-sessions": "recorded: mu delegate session",
   none: "no role recorded",
 };
 
-/** Role badge. Inferred roles get a dashed border (dashed = inferred, never recorded). */
+/** Role badge. Every role is recorded (mu / murmur), so the border is always solid. */
 export function RoleBadge({
   role,
   hideStandalone = true,
@@ -456,9 +455,8 @@ export function RoleBadge({
   return (
     <span
       data-role={r}
-      data-role-inferred={role?.inferred ? "true" : undefined}
       title={`${st.label}: ${why}${ws}`}
-      className={`inline-flex shrink-0 items-center gap-1 rounded-full border px-1.5 py-px text-[10px] font-semibold uppercase tracking-wide ${st.badge} ${role?.inferred ? "border-dashed" : ""}`}
+      className={`inline-flex shrink-0 items-center gap-1 rounded-full border px-1.5 py-px text-[10px] font-semibold uppercase tracking-wide ${st.badge}`}
     >
       <span aria-hidden="true">{st.glyph}</span>
       {st.label}

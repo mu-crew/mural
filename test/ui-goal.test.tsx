@@ -340,28 +340,28 @@ describe("FocusBar outside the Goal board", () => {
 });
 
 describe("orchestratorsOf", () => {
-  const prov = (sessionKey: string, verb: string) =>
+  const prov = (sessionKey: string, verb: string, role?: "orchestrator" | "worker") =>
     ({
       sessionKey,
       verb,
       taskKey: "ws/a",
       turnId: "t",
       at: "2026-01-01T00:00:00Z",
+      ...(role ? { role } : {}),
       receipt: { source: "mu:ops", precision: "tool_call", durability: "durable" },
     }) as GoalData["provenance"][number];
   const ag = (sessionKey: string, name: string, o: Partial<AgentSummary> = {}) =>
     ({ id: sessionKey, sessionKey, name, harness: "pi", state: "busy", ...o }) as AgentSummary;
-  it("counts only orchestration ops by live, non-owner sessions", () => {
+  it("counts only ops mu recorded as orchestrator, by live non-owner sessions", () => {
     const data = {
       provenance: [
-        prov("pi:orch", "task.add"),
-        prov("pi:orch", "agent.spawn"),
-        prov("pi:orch", "task.close"), // not an orchestration intent
-        prov("pi:owner", "task.add"), // owns a goal task
-        prov("pi:noter", "task.note"), // only contributed a note
-        prov("pi:gone", "task.add"), // not live
-        prov("pi:dead", "task.add"),
-        prov("pi:recw", "task.add"), // recorded worker of another task
+        prov("pi:orch", "task.add", "orchestrator"),
+        prov("pi:orch", "task.note", "orchestrator"), // recorded role, whatever the intent
+        prov("pi:orch", "task.close"), // no recorded role
+        prov("pi:owner", "task.add", "orchestrator"), // owns a goal task
+        prov("pi:w", "task.add", "worker"), // recorded worker: never inferred from the intent
+        prov("pi:gone", "task.add", "orchestrator"), // not live
+        prov("pi:dead", "task.add", "orchestrator"),
       ],
     };
     const out = orchestratorsOf(
@@ -369,14 +369,13 @@ describe("orchestratorsOf", () => {
       [
         ag("pi:orch", "lead"),
         ag("pi:owner", "w1"),
-        ag("pi:noter", "helper"),
+        ag("pi:w", "w2"),
         ag("pi:dead", "old", { state: "dead" }),
-        ag("pi:recw", "w2", { role: { role: "worker", source: "mu:agents", inferred: false } }),
       ],
       new Set(["pi:owner"]),
     );
     expect(out.map((o) => [o.agent.name, o.ops, o.verbs])).toEqual([
-      ["lead", 2, ["task.add", "agent.spawn"]],
+      ["lead", 2, ["task.add", "task.note"]],
     ]);
   });
 });
@@ -387,6 +386,7 @@ describe("Goal orchestrator pill", () => {
     verb: "task.add",
     taskKey: "ws/a",
     at: "2026-01-01T00:00:00Z",
+    role: "orchestrator",
     receipt: { source: "mu:ops", precision: "entity", durability: "durable" },
   } as GoalData["provenance"][number];
   const lead = (role?: AgentSummary["role"]) =>
@@ -405,22 +405,39 @@ describe("Goal orchestrator pill", () => {
     };
     return renderToStaticMarkup(<GoalBody workstream="ws" id="g" data={d} agents={[a]} />);
   };
-  it("is dashed when only goal provenance suggests the role", () => {
-    expect(render(lead())).toContain('data-role-inferred="true"');
+  it("is solid from goal ops mu recorded as orchestrator", () => {
+    const h = render(lead());
+    expect(h).toContain('data-orchestrator="pi:lead"');
+    const pill = h.slice(
+      h.indexOf('data-orchestrator="pi:lead"'),
+      h.indexOf("</button>", h.indexOf('data-orchestrator="pi:lead"')),
+    );
+    expect(pill).toContain("recorded by mu (ops actor_role)");
+    expect(pill).not.toContain("border-dashed");
   });
   it("a dead workstream-level orchestrator is not shown as active", () => {
     const d = goalData("ws", "g", [task("ws", "g")], []);
     const dead = {
-      ...lead({ role: "orchestrator", source: "mu:ops", inferred: true, orchestrates: ["ws"] }),
+      ...lead({ role: "orchestrator", source: "mu:ops", inferred: false, orchestrates: ["ws"] }),
       state: "dead",
     };
     const h = renderToStaticMarkup(<GoalBody workstream="ws" id="g" data={d} agents={[dead]} />);
     expect(h).not.toContain('data-orchestrator="pi:lead"');
   });
-  it("is solid when mu/murmur recorded the orchestrator role", () => {
-    const h = render(lead({ role: "orchestrator", source: "murmur:@mu_role", inferred: false }));
+  it("shows a recorded workstream orchestrator with no goal ops", () => {
+    const d = goalData("ws", "g", [task("ws", "g")], []);
+    const h = renderToStaticMarkup(
+      <GoalBody
+        workstream="ws"
+        id="g"
+        data={d}
+        agents={[
+          lead({ role: "orchestrator", source: "mu:ops", inferred: false, orchestrates: ["ws"] }),
+        ]}
+      />,
+    );
     expect(h).toContain('data-orchestrator="pi:lead"');
-    expect(h).not.toContain('data-role-inferred="true"');
+    expect(h).toContain("orchestrator of ws (recorded)");
   });
 });
 

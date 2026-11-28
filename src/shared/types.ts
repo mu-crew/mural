@@ -540,6 +540,8 @@ export interface Provenance {
   taskKey: string;
   verb: string;
   at: string;
+  /** mu's recorded `actor_role` for the op; absent when mu recorded none. */
+  role?: "orchestrator" | "worker" | "delegate";
   receipt: Receipt;
 }
 
