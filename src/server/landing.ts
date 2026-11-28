@@ -401,7 +401,12 @@ export async function goalLanding(
   git: Git,
   deps: LandingDeps,
   goal: GoalData,
-  explicit: { repo?: string | undefined; target?: string | undefined } = {},
+  explicit: {
+    repo?: string | undefined;
+    target?: string | undefined;
+    /** Split launches this server has in flight on the Goal (the Close guard's input). */
+    launching?: readonly string[] | undefined;
+  } = {},
 ): Promise<GoalLanding> {
   const done = (n: WorkNode) => n.status === "CLOSED" && n.substate === "done";
   const relevant = goal.nodes.filter(
@@ -468,7 +473,7 @@ export async function goalLanding(
     units,
     merges,
     detached: merges.filter((m) => m.state === "detached").map((m) => m.key),
-    guard: closeGuard(goal, merges, problems),
+    guard: closeGuard(goal, merges, problems, explicit.launching),
   };
 }
 
@@ -483,8 +488,12 @@ export function closeGuard(
   goal: GoalData,
   merges: readonly MergeVerdict[] = [],
   landingProblems: readonly string[] = [],
+  launching: readonly string[] = [],
 ): CloseGuard {
   const reasons: string[] = [];
+  // A split this server is still launching on the Goal: its LAUNCH slots may have no
+  // registration yet, so neither the slots below nor mu's --if-ready can see its calls.
+  for (const l of launching) reasons.push(`split ${l} is still launching`);
   // A rejected required blocker is mu's to judge (work refuses, a finding is decided): its
   // "landing unknown" is not mural's reason on top.
   const rejected = new Set<string>();

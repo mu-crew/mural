@@ -9,7 +9,7 @@
 
 import { formatLaunch, isReservedNote, type Launch, parseLaunch } from "../shared/conventions.js";
 import type { ActionResult, TaskDetail, WorkGraph } from "../shared/types.js";
-import { buildEnv, createCliActions, defaultExec, type Exec, mapMu } from "./actions.js";
+import { buildEnv, defaultExec, type Exec, mapMu } from "./actions.js";
 import type { MuAdapter } from "./adapters/mu.js";
 import { dependencyCone } from "./goals.js";
 import { checkoutRoot, defaultGit, type Git, revParse } from "./landing.js";
@@ -74,8 +74,16 @@ export interface SplitLauncher {
   pump(): Promise<void>;
   /** Find mural's subtask splits in mu, pump once, then poll. */
   start(): Promise<void>;
-  status(): SplitRunnerStatus;
-  /** SIGINT every child (mu cancels the call), wait for them, start nothing new. */
+  /** The runner's state; with `goal` (`ws/id`), only what belongs to that Goal (same shape). */
+  status(goal?: string): SplitRunnerStatus;
+  /** Labels of the split launches this server has in flight (queued included) on a Goal. */
+  inFlight(goal: string): string[];
+  /**
+   * Run a Close of `goal` fenced against split launches in this server: refused while one is
+   * in flight, and no launch on the Goal starts while `fn` runs.
+   */
+  fenceClose(goal: string, fn: () => Promise<ActionResult>): Promise<ActionResult>;
+  /** Fence new writes, abort pending CLI calls (SIGINT children), await in-flight launches. */
   stop(): Promise<void>;
 }
 
@@ -174,6 +182,8 @@ function runFailure(stdout: string, stderr: string, code: number | null, fallbac
 const hasSet = (notes: readonly { text: string }[], set: string) =>
   notes.some((n) => n.text.startsWith(`LAUNCH [v1] set=${set} `));
 
+const sameLaunch = (a: Launch, b: Launch | null) => JSON.stringify(a) === JSON.stringify(b);
+
 /** mural's subtask LAUNCH sets on a Goal, strictly parsed against its cone (first per id wins). */
 function subtaskSets(notes: TaskDetail["notes"], graph: WorkGraph, goalKey: string): Launch[] {
   const cone = dependencyCone(graph.edges, goalKey);
@@ -195,12 +205,22 @@ export function createSplitLauncher(o: SplitLauncherOptions): SplitLauncher {
   const git = o.git ?? defaultGit;
   const cap = o.cap ?? SPLIT_CAP_DEFAULT;
   const env = () => buildEnv(o.env ?? process.env);
-  const cli = createCliActions({ exec, env: o.env ?? process.env, muBin: mu });
-  const write = async (args: string[], input?: string) =>
-    mapMu(
-      await exec(mu, args, { timeout: T_WRITE, maxBuffer: MAX_BUFFER, env: env(), input }),
-      "write",
-    );
+  /** Aborted by stop(): every pending launch write is SIGINTed and no new one starts. */
+  const writes = new AbortController();
+  const write = async (args: string[], input?: string): Promise<ActionResult> => {
+    if (stopped) return fail("refused", "mural is shutting down: nothing more written");
+    const out = await exec(mu, args, {
+      timeout: T_WRITE,
+      maxBuffer: MAX_BUFFER,
+      env: env(),
+      input,
+      signal: writes.signal,
+      killSignal: "SIGINT",
+    });
+    if (out.errorCode === "ABORT_ERR")
+      return fail("refused", "mural is shutting down: the pending mu call was aborted");
+    return mapMu(out, "write");
+  };
 
   const runs = new Map<string, AbortController>();
   const runErrors: Record<string, string> = {};
@@ -210,11 +230,20 @@ export function createSplitLauncher(o: SplitLauncherOptions): SplitLauncher {
   const watched = new Set<string>();
   /** Goals mid-launch: their LAUNCH can name tasks not added yet. */
   const launching = new Set<string>();
+  /** Goal -> labels of the launches accepted and not yet settled (waiting ones included). */
+  const inFlight = new Map<string, string[]>();
+  /** Goals whose Close is running: no launch on them starts. */
+  const closing = new Set<string>();
+  const launches = new Set<Promise<unknown>>();
+  /** Which Goal a runner error / child belongs to (call id or subtask key -> `ws/id`). */
+  const goalOf = new Map<string, string>();
   const children = new Set<Promise<unknown>>();
   let stopped = false;
   let timer: ReturnType<typeof setInterval> | null = null;
 
-  // Per-Goal serialisation of launches.
+  // Launches serialise per workstream: a wave's identity is (caller, workstream, label) and the
+  // caller is this launcher's, part ids are workstream-scoped, and a label is refused once it is
+  // used anywhere in the workstream; so two launches in one workstream never preflight at once.
   const chains = new Map<string, Promise<unknown>>();
   const serial = <T>(k: string, fn: () => Promise<T>): Promise<T> => {
     const prev = chains.get(k) ?? Promise.resolve();
@@ -289,6 +318,7 @@ export function createSplitLauncher(o: SplitLauncherOptions): SplitLauncher {
     for (const r of mine) {
       if (free <= 0 || stopped) break;
       if (r.state !== "queued" || runs.has(r.callId) || r.callId in runErrors) continue;
+      if (r.record) goalOf.set(r.callId, `${r.record.workstream}/${r.record.task}`);
       startRun(r.callId);
       free--;
     }
@@ -296,12 +326,17 @@ export function createSplitLauncher(o: SplitLauncherOptions): SplitLauncher {
 
   async function pumpSubtasks() {
     let busy = spawns.size;
-    const ready: { ws: string; id: string; root: string; base: string }[] = [];
+    const ready: { ws: string; id: string; root: string; base: string; goal: string }[] = [];
     for (const goalKey of [...watched]) {
       if (launching.has(goalKey)) continue;
       const [ws = "", id = ""] = goalKey.split("/");
       const [d, g] = await Promise.all([o.mu.readTaskDetail(ws, id), o.mu.readWorkstreamGraph(ws)]);
       if (!d.data || !g.data) continue;
+      // A closed Goal gets no new workers (S3): its split is over, whatever is left open.
+      if (d.data.status === "CLOSED") {
+        watched.delete(goalKey);
+        continue;
+      }
       const graph = g.data;
       const byKey = new Map(graph.nodes.map((n) => [n.key, n]));
       const sets = subtaskSets(d.data.notes, graph, goalKey);
@@ -322,15 +357,19 @@ export function createSplitLauncher(o: SplitLauncherOptions): SplitLauncher {
           const waiting = graph.edges.some(
             (e) => e.kind === "blocks" && e.to === key && byKey.get(e.from)?.status !== "CLOSED",
           );
-          if (n.status !== "OPEN" || n.substate || waiting || key in spawnErrors) continue;
+          // mu's `ready` view: OPEN/todo (not parked, not triage) with no open blocker. Any
+          // other or unknown substate is not dispatched.
+          if (n.status !== "OPEN" || n.substate !== "todo" || waiting || key in spawnErrors)
+            continue;
           if (!ready.some((r) => `${r.ws}/${r.id}` === key))
-            ready.push({ ws, id: n.id, root, base });
+            ready.push({ ws, id: n.id, root, base, goal: goalKey });
         }
       }
       if (sets.length > 0 && open === 0) watched.delete(goalKey);
     }
     for (const r of ready) {
       if (busy >= cap || stopped) break;
+      goalOf.set(`${r.ws}/${r.id}`, r.goal);
       startSpawn(r.ws, r.id, r.root, r.base);
       busy++;
     }
@@ -370,40 +409,117 @@ export function createSplitLauncher(o: SplitLauncherOptions): SplitLauncher {
     }
   }
 
-  async function precheck(s: SplitLaunchSpec): Promise<ActionResult | null> {
+  /** The Goal as mu has it now: open, or why the launch must not write (S3). */
+  async function goalOpen(s: SplitLaunchSpec): Promise<ActionResult | TaskDetail> {
     const goal = (await o.mu.readTaskDetail(s.workstream, s.goal)).data;
     if (!goal) return fail("not_found", `cannot read goal ${s.workstream}/${s.goal}`);
-    if (hasSet(goal.notes, s.label))
-      return fail("conflict", `set ${s.label} already has a LAUNCH note on this goal`);
-    return null;
+    if (goal.status === "CLOSED")
+      return fail("refused", `goal ${s.workstream}/${s.goal} is closed: nothing launched on it`);
+    return goal;
   }
+  const isResult = (x: ActionResult | TaskDetail): x is ActionResult => "ok" in x;
 
-  async function launchWave(s: SplitLaunchSpec): Promise<ActionResult> {
-    const ov = (await o.mu.readOverview()).data;
-    if (!ov) return fail("substrate", "cannot read mu's delegate calls");
+  /**
+   * Everything a launch needs, checked before it writes anything (S7): the Goal open, the label
+   * unused in the workstream (a LAUNCH note on any task, a wave of that name), the ids it will
+   * mint free in mu (closed and hidden tasks, delegate calls), and a LAUNCH note that parses
+   * back to itself. Returns the LAUNCH note's text.
+   */
+  async function preflight(
+    s: SplitLaunchSpec,
+  ): Promise<{ ok: false; r: ActionResult } | { ok: true; text: string; launch: Launch }> {
+    const no = (r: ActionResult) => ({ ok: false as const, r });
+    const goal = await goalOpen(s);
+    if (isResult(goal)) return no(goal);
+    if (hasSet(goal.notes, s.label))
+      return no(fail("conflict", `set ${s.label} already has a LAUNCH note on this goal`));
+    const [g, ov] = await Promise.all([
+      o.mu.readWorkstreamGraph(s.workstream, { closed: true }),
+      o.mu.readOverview(),
+    ]);
+    if (!g.data) return no(fail("substrate", `cannot read workstream ${s.workstream}`));
+    if (!ov.data) return no(fail("substrate", "cannot read mu's delegate calls"));
+    const graph = g.data;
+    if (ov.data.delegates.some((r) => r.workstream === s.workstream && r.wave === s.label))
+      return no(fail("conflict", `wave ${s.label} already has calls in ${s.workstream}`));
+    for (const n of graph.nodes) {
+      if (n.kind !== "task" || n.id === s.goal) continue;
+      const d = (await o.mu.readTaskDetail(s.workstream, n.id)).data;
+      if (!d) return no(fail("substrate", `cannot read ${n.key}: is label ${s.label} in use?`));
+      if (hasSet(d.notes, s.label))
+        return no(fail("conflict", `label ${s.label} is already used by a LAUNCH on ${n.key}`));
+    }
+    const root = await checkoutRoot(git, s.repo);
+    if (!root) return no(fail("usage", `${s.repo} is not a git checkout`));
+    let launch: Launch;
+    if (s.mode === "wave") {
+      const ids = s.parts.map((p) => `${s.workstream}-${s.label}-${p.id}`);
+      const taken = ids.filter((id) => ov.data?.delegates.some((r) => r.callId === id));
+      if (taken.length) return no(fail("conflict", `call ids already in mu: ${taken.join(", ")}`));
+      launch = {
+        set: s.label,
+        kind: "wave",
+        source: `task:${s.workstream}/${s.goal}`,
+        checkout: { kind: "none" },
+        slots: [`wave:${o.caller}/${s.workstream}/${s.label}`],
+      };
+    } else {
+      if (!topoOrder(s.parts)) return no(fail("usage", "the parts' after edges form a cycle"));
+      const ids = new Set(graph.nodes.map((n) => n.id));
+      const taken: string[] = [];
+      for (const p of s.parts)
+        if (ids.has(p.id) || (await o.mu.readTaskDetail(s.workstream, p.id)).data) taken.push(p.id);
+      if (taken.length)
+        return no(fail("conflict", `task ids already in ${s.workstream}: ${taken.join(", ")}`));
+      const base = await revParse(git, root, s.base ?? "HEAD");
+      if (!base) return no(fail("usage", `${s.base ?? "HEAD"} is not a commit in ${root}`));
+      launch = {
+        set: s.label,
+        kind: "subtasks",
+        source: `task:${s.workstream}/${s.goal}`,
+        checkout: { kind: "worktree", root, base },
+        slots: s.parts.map((p) => `task:${s.workstream}/${p.id}`),
+      };
+    }
+    // The checkout root is one \S+ token in LAUNCH [v1]: a path it cannot carry refuses.
+    let text: string;
+    try {
+      text = formatLaunch(launch);
+    } catch (e) {
+      return no(fail("usage", `cannot write the LAUNCH note: ${(e as Error).message}`));
+    }
     if (
-      ov.delegates.some(
-        (r) => r.caller === o.caller && r.workstream === s.workstream && r.wave === s.label,
+      !sameLaunch(
+        launch,
+        parseLaunch({ author: "mural", text }, () => true),
       )
     )
-      return fail(
-        "conflict",
-        `wave ${s.label} already has calls from ${o.caller} in ${s.workstream}`,
+      return no(
+        fail(
+          "usage",
+          `checkout ${root} cannot be written in a LAUNCH [v1] note (no whitespace in the path)`,
+        ),
       );
-    const slot = `wave:${o.caller}/${s.workstream}/${s.label}`;
-    const text = formatLaunch({
-      set: s.label,
-      kind: "wave",
-      source: `task:${s.workstream}/${s.goal}`,
-      checkout: { kind: "none" },
-      slots: [slot],
-    });
-    const noted = await cli.taskNote(s.workstream, s.goal, text);
+    return { ok: true, text, launch };
+  }
+
+  const noteLaunch = (s: SplitLaunchSpec, text: string) =>
+    write(["task", "note", s.goal, "-w", s.workstream, "--author", "mural", "--json", "-"], text);
+
+  async function launchWave(s: SplitLaunchSpec, text: string, slot: string): Promise<ActionResult> {
+    const noted = await noteLaunch(s, text);
     if (!noted.ok)
       return { ...noted, message: `LAUNCH not written: ${noted.message ?? noted.code}` };
     const registered: string[] = [];
+    const partial = (r: ActionResult, callId: string) => ({
+      ...r,
+      message: `registered ${registered.length}/${s.parts.length}; ${callId}: ${r.message ?? r.code}`,
+      data: { set: s.label, slot, registered },
+    });
     for (const p of s.parts) {
       const callId = `${s.workstream}-${s.label}-${p.id}`;
+      const goal = await goalOpen(s);
+      if (isResult(goal)) return partial(goal, callId);
       const r = await write(
         [
           "delegates",
@@ -427,45 +543,34 @@ export function createSplitLauncher(o: SplitLauncherOptions): SplitLauncher {
         ],
         s.brief ? `${s.brief}\n\n${p.text}` : p.text,
       );
-      if (!r.ok)
-        return {
-          ...r,
-          message: `registered ${registered.length}/${s.parts.length}; ${callId}: ${r.message ?? r.code}`,
-          data: { set: s.label, slot, registered },
-        };
+      if (!r.ok) return partial(r, callId);
       registered.push(callId);
     }
     void pump();
     return { ok: true, code: "ok", data: { set: s.label, slot, registered, cap } };
   }
 
-  async function launchSubtasks(s: SplitLaunchSpec): Promise<ActionResult> {
-    const order = topoOrder(s.parts);
-    if (!order) return fail("usage", "the parts' after edges form a cycle");
-    const graph = (await o.mu.readWorkstreamGraph(s.workstream)).data;
-    if (!graph) return fail("substrate", `cannot read workstream ${s.workstream}`);
-    const taken = s.parts.filter((p) => graph.nodes.some((n) => n.id === p.id)).map((p) => p.id);
-    if (taken.length)
-      return fail("conflict", `task ids already in ${s.workstream}: ${taken.join(", ")}`);
-    const root = await checkoutRoot(git, s.repo);
-    if (!root) return fail("usage", `${s.repo} is not a git checkout`);
-    const base = await revParse(git, root, s.base ?? "HEAD");
-    if (!base) return fail("usage", `${s.base ?? "HEAD"} is not a commit in ${root}`);
+  async function launchSubtasks(
+    s: SplitLaunchSpec,
+    text: string,
+    l: Launch,
+  ): Promise<ActionResult> {
+    const order = topoOrder(s.parts) ?? [];
     const goalKey = `${s.workstream}/${s.goal}`;
-    const text = formatLaunch({
-      set: s.label,
-      kind: "subtasks",
-      source: `task:${goalKey}`,
-      checkout: { kind: "worktree", root, base },
-      slots: s.parts.map((p) => `task:${s.workstream}/${p.id}`),
-    });
     launching.add(goalKey);
     try {
-      const noted = await cli.taskNote(s.workstream, s.goal, text);
+      const noted = await noteLaunch(s, text);
       if (!noted.ok)
         return { ...noted, message: `LAUNCH not written: ${noted.message ?? noted.code}` };
       const added: string[] = [];
+      const partial = (r: ActionResult, id: string) => ({
+        ...r,
+        message: `added ${added.length}/${s.parts.length}; ${id}: ${r.message ?? r.code}`,
+        data: { set: s.label, added },
+      });
       for (const p of order) {
+        const goal = await goalOpen(s);
+        if (isResult(goal)) return partial(goal, p.id);
         const title = (p.text.trim().split("\n")[0] ?? p.id).trim();
         const args = [
           "task",
@@ -482,35 +587,57 @@ export function createSplitLauncher(o: SplitLauncherOptions): SplitLauncher {
         if (p.after?.length) args.push("--blocked-by", p.after.join(","));
         args.push("--note", "-", "--note-author", "mural", "--json");
         const r = await write(args, s.brief ? `${p.text.trim()}\n\n${s.brief}` : p.text.trim());
-        if (!r.ok)
-          return {
-            ...r,
-            message: `added ${added.length}/${s.parts.length}; ${p.id}: ${r.message ?? r.code}`,
-            data: { set: s.label, added },
-          };
+        if (!r.ok) return partial(r, p.id);
         added.push(p.id);
       }
       watched.add(goalKey);
-      return { ok: true, code: "ok", data: { set: s.label, added, root, base, cap } };
+      const co = l.checkout.kind === "worktree" ? l.checkout : null;
+      return {
+        ok: true,
+        code: "ok",
+        data: { set: s.label, added, root: co?.root, base: co?.base, cap },
+      };
     } finally {
       launching.delete(goalKey);
-      void pump();
+      if (!stopped) void pump();
     }
   }
 
+  const goalOfKey = (k: string) => goalOf.get(k);
+  const pick = <T>(rec: Record<string, T>, goal?: string) =>
+    goal === undefined
+      ? { ...rec }
+      : Object.fromEntries(Object.entries(rec).filter(([k]) => goalOfKey(k) === goal));
+  const keep = (keys: Iterable<string>, goal?: string) =>
+    [...keys].filter((k) => goal === undefined || goalOfKey(k) === goal);
+
   return {
-    async launch(body) {
+    launch(body) {
       const p = parseSplitLaunch(body);
-      if (!p.ok) return fail("usage", p.message);
+      if (!p.ok) return Promise.resolve(fail("usage", p.message));
       const s = p.spec;
-      if (stopped) return fail("refused", "mural is shutting down");
-      if (s.mode === "wave" && !(await checkoutRoot(git, s.repo)))
-        return fail("usage", `${s.repo} is not a git checkout`);
-      return serial(`${s.workstream}/${s.goal}`, async () => {
-        const bad = await precheck(s);
-        if (bad) return bad;
-        return s.mode === "wave" ? launchWave(s) : launchSubtasks(s);
+      if (stopped) return Promise.resolve(fail("refused", "mural is shutting down"));
+      const goalKey = `${s.workstream}/${s.goal}`;
+      if (closing.has(goalKey))
+        return Promise.resolve(fail("refused", `goal ${goalKey} is being closed`));
+      // Marked synchronously: from here a Close of this Goal refuses until the launch settles.
+      inFlight.set(goalKey, [...(inFlight.get(goalKey) ?? []), s.label]);
+      const run = serial(s.workstream, async () => {
+        if (stopped) return fail("refused", "mural is shutting down");
+        const pre = await preflight(s);
+        if (!pre.ok) return pre.r;
+        return s.mode === "wave"
+          ? launchWave(s, pre.text, pre.launch.slots[0] as string)
+          : launchSubtasks(s, pre.text, pre.launch);
+      }).finally(() => {
+        const left = inFlight.get(goalKey) ?? [];
+        left.splice(left.indexOf(s.label), 1);
+        if (left.length) inFlight.set(goalKey, left);
+        else inFlight.delete(goalKey);
       });
+      launches.add(run);
+      void run.finally(() => launches.delete(run));
+      return run;
     },
     pump,
     async start() {
@@ -521,16 +648,38 @@ export function createSplitLauncher(o: SplitLauncherOptions): SplitLauncher {
         timer.unref?.();
       }
     },
-    status: () => ({
+    status: (goal) => ({
       cap,
-      waves: { running: [...runs.keys()], errors: { ...runErrors } },
-      subtasks: { spawning: [...spawns.keys()], errors: { ...spawnErrors }, watched: [...watched] },
+      waves: { running: keep(runs.keys(), goal), errors: pick(runErrors, goal) },
+      subtasks: {
+        spawning: keep(spawns.keys(), goal),
+        errors: pick(spawnErrors, goal),
+        watched: [...watched].filter((g) => goal === undefined || g === goal),
+      },
     }),
+    inFlight: (goal) => [...(inFlight.get(goal) ?? [])],
+    async fenceClose(goal, fn) {
+      const labels = inFlight.get(goal);
+      if (labels?.length)
+        return fail(
+          "refused",
+          `mural guard: split ${labels.join(", ")} is still launching on ${goal}; close after it settles`,
+        );
+      if (closing.has(goal)) return fail("refused", `goal ${goal} is already being closed`);
+      closing.add(goal);
+      try {
+        return await fn();
+      } finally {
+        closing.delete(goal);
+      }
+    },
     async stop() {
       stopped = true;
       if (timer) clearInterval(timer);
       timer = null;
+      writes.abort();
       for (const ac of [...runs.values(), ...spawns.values()]) ac.abort();
+      await Promise.allSettled([...launches]);
       await Promise.allSettled([...children]);
       await pumping?.catch(() => {});
     },

@@ -6,7 +6,7 @@ import { serve } from "@hono/node-server";
 import { Hono } from "hono";
 import { streamSSE } from "hono/streaming";
 import { isReservedNote } from "../shared/conventions.js";
-import type { ActionTarget, InlineComment } from "../shared/types.js";
+import type { ActionResult, ActionTarget, InlineComment } from "../shared/types.js";
 import type { PromoteSpec } from "./actions.js";
 import { type BeautifyRunner, beautifyTask } from "./beautify.js";
 import { createFiles, type Files } from "./files.js";
@@ -343,28 +343,37 @@ export function createApp(opts: AppOptions): Hono {
     const strOpt = (v: unknown) => (isString(v) && v.trim() !== "" ? v : undefined);
     const repoIn = strOpt(b.repo);
     if (repoIn && !absPath(repoIn)) return bad(c, "repo must be an absolute path");
-    const g = await projector.goal(b.workstream, b.task);
-    // An unreadable goal proves nothing: refuse rather than close unguarded.
-    const reasons = g.ok
-      ? await goalLanding(git, projector, g.data, { repo: repoIn, target: strOpt(b.target) }).then(
-          (gl) => (gl.guard.ok ? [] : gl.guard.reasons),
-        )
-      : [`goal unreadable: ${g.message}`];
-    if (reasons.length)
-      return c.json({
-        ok: false,
-        code: "refused",
-        message: `mural guard: ${reasons.join("; ")}`,
-        data: { reasons },
-      });
-    return c.json(
-      await projector.closeTask({
-        workstream: b.workstream,
-        task: b.task,
+    const ws = b.workstream;
+    const task = b.task;
+    const guardAndClose = async (): Promise<ActionResult> => {
+      const g = await projector.goal(ws, task);
+      // An unreadable goal proves nothing: refuse rather than close unguarded.
+      const reasons = g.ok
+        ? await goalLanding(git, projector, g.data, {
+            repo: repoIn,
+            target: strOpt(b.target),
+            launching: opts.split?.inFlight(`${ws}/${task}`),
+          }).then((gl) => (gl.guard.ok ? [] : gl.guard.reasons))
+        : [`goal unreadable: ${g.message}`];
+      if (reasons.length)
+        return {
+          ok: false,
+          code: "refused",
+          message: `mural guard: ${reasons.join("; ")}`,
+          data: { reasons },
+        };
+      return projector.closeTask({
+        workstream: ws,
+        task,
         ...(isString(b.as) ? { as: b.as } : {}),
         ...(isString(b.evidence) ? { evidence: b.evidence } : {}),
         ...(isString(b.why) ? { why: b.why } : {}),
-      }),
+      });
+    };
+    // A split launch on this Goal in this server (LAUNCH written, calls not registered yet) is
+    // invisible to mu's --if-ready: the launcher fences the Close against it (S3).
+    return c.json(
+      await (opts.split ? opts.split.fenceClose(`${ws}/${task}`, guardAndClose) : guardAndClose()),
     );
   });
   app.get("/api/tasks/:ws/:id", async (c) =>
@@ -612,9 +621,10 @@ export function createApp(opts: AppOptions): Hono {
       }),
     );
   });
+  // `?goal=<ws>/<id>`: the runner state (errors included) of that Goal only, same shape.
   app.get("/api/split/status", (c) =>
     opts.split
-      ? c.json(opts.split.status())
+      ? c.json(opts.split.status(c.req.query("goal") || undefined))
       : c.json({ error: "split runner not configured" }, 503),
   );
   app.post("/api/actions/split", async (c) => {

@@ -62,7 +62,8 @@ function world() {
     title: t.id,
     kind: "task",
     status: t.status,
-    substate: "",
+    // mu's shape: a new task is OPEN/todo.
+    substate: t.status === "OPEN" ? "todo" : t.status === "CLOSED" ? "done" : "active",
     owner: t.owner,
     model: null,
     unblocksCount: 0,
