@@ -206,8 +206,11 @@ function ownerOf(
 }
 
 /** Which notes belong to the task's current claim/completion: those whose own `task.note`
- *  op (key `ws/task#n`, same content and time) is after the task's last claim, release,
- *  reap, reopen or other move out of CLOSED. A note without such an op is not current. */
+ *  op (key `ws/task#<task_notes.id>`, a global row id, matched by content and time) is after
+ *  the task's last boundary. A boundary is a claim/release/reopen/park/delete/teardown, a new
+ *  (non-null) owner, a move out of CLOSED, or an unreadable payload. Clearing the owner while
+ *  the task stays CLOSED (`mu agent close` / reap of a finished worker) is cleanup, not a
+ *  boundary. A note without such an op is not current. */
 function currentNotes(
   d: Db,
   ws: string,
@@ -222,6 +225,12 @@ function currentNotes(
     if (r.key !== key) continue;
     const p = jsonObject(r.payload);
     const status = p?.status;
+    const cleanup =
+      p != null &&
+      p.owner_id === null &&
+      (status === undefined || status === "CLOSED") &&
+      (r.intent === "task.reap" || !OWNER_ENDS.has(r.intent ?? ""));
+    if (cleanup) continue;
     if (
       OWNER_ENDS.has(r.intent ?? "") ||
       !p ||
@@ -232,7 +241,7 @@ function currentNotes(
   }
   return (n) =>
     ops.some((r) => {
-      if (r.seq <= since || r.key !== `${key}#${n.n}`) return false;
+      if (r.seq <= since || !r.key.startsWith(`${key}#`)) return false;
       const p = jsonObject(r.payload);
       return p?.content === n.content && p.created_at === n.createdAt;
     });

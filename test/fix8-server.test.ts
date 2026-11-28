@@ -270,4 +270,46 @@ describe("fix8 3: a LANDED receipt counts only for the merge task's current comp
     addNote(s.db, "merge_unit", landed, { workstream: "w", author: "mural" });
     expect((await s.unit(repo)).unit).toMatchObject({ rung: "attested", solid: true });
   });
+
+  /** Attest a squash-merged merge_unit claimed by m1 (worktree) and closed; returns repo + note. */
+  async function attested(s: ReturnType<typeof stack>) {
+    const repo = repoAt();
+    const base = commit(repo, "base");
+    const wt = spawnWithWorktree(s.db, "m1", repo, base);
+    const tip = commit(wt, "unit");
+    git(repo, "merge", "-q", "--squash", tip);
+    git(repo, "commit", "-q", "-m", "squash");
+    const squash = git(repo, "rev-parse", "HEAD");
+    await claimTask(s.db, "merge_unit", { workstream: "w", agentName: "m1", agentWorkstream: "x" });
+    closeTask(s.db, "merge_unit", { workstream: "w", evidence: "merged" });
+    const landed = formatLanded({
+      unit: "w/merge_unit",
+      sourceSha: tip,
+      repo,
+      ref: "main",
+      landed: squash,
+      verified: "attested",
+    });
+    addNote(s.db, "merge_unit", landed, { workstream: "w", author: "mural" });
+    return repo;
+  }
+
+  it("r6-client 2.1 A: counts in a DB where other tasks have notes (note key uses the global note id)", async () => {
+    const s = stack();
+    addNote(s.db, "root", "BRIEF: the goal", { workstream: "w", author: "mtrojer" });
+    addNote(s.db, "root", "another note", { workstream: "w", author: "mtrojer" });
+    const repo = await attested(s);
+    const { unit, guard } = await s.unit(repo);
+    expect(unit).toMatchObject({ rung: "attested", solid: true });
+    expect(guard).toEqual({ ok: true });
+  });
+
+  it("r6-client 2.1 B: cleaning up the merger after L (owner_id cleared, task stays CLOSED) keeps the receipt", async () => {
+    const s = stack();
+    const repo = await attested(s);
+    deleteAgent(s.db, "m1", "x");
+    const { unit, guard } = await s.unit(repo);
+    expect(unit).toMatchObject({ rung: "attested", solid: true });
+    expect(guard).toEqual({ ok: true });
+  });
 });
