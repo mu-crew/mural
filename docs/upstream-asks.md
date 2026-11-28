@@ -25,6 +25,7 @@ Recorded 2026-11-27, against `mu` 5.7.0 and `murmur` 3.0 in `/Users/mtrojer/hack
 | 15 | mu | Keep-driving settle entries carry the structured list of shown answers (`details.shown`) | Missing record: returns from settles are corroborated from text | Resolved in mu 6.0.1 (`d8315f6c`); mural reads `details.shown` (`fd3f886`) |
 | 16 | pi | Code mode records each nested tool's result id (e.g. `mu_delegate`'s `call_id`) in `details.calls[]` | Missing record: code-mode-issued calls have no caller turn | Open |
 | 17 | mu | `agent.close` op payload names the agent's workstream and incarnation (agent id) | Ambiguity: a namesake close in another workstream can't be told apart | Open |
+| 18 | mu | Every `markDelegate` state change (`queued→refused`, `refused→queued`, `starting→running`) moves a workstream's `latestSeq` | Missing signal: snapshot readers can't see these transitions | Open |
 
 Status updated 2026-11-27 against mu main `a3003d25` and murmur main `61d4824`, neither
 published to npm yet. mural uses the SDKs through `file:` links to the sibling repos and the
@@ -272,4 +273,14 @@ Recorded from the approved [fork / split / join spec](design/fork-split-join-spe
 **Ask.** Add `workstream` (the agent's) and `agent_id` (the incarnation that `task.claim` records as `owner_id`) to the `agent.close` payload, and expose them from `readCloseLanding`.
 
 **Verify.** Two agents named `worker` in workstreams `x` and `w` both close. Each `agent.close` names its own workstream and agent id.
+
+## 18. mu: some delegate state changes move no sequence
+
+**What breaks.** `markDelegate` (`src/delegates.ts`) updates `delegate_calls` inside `withOpContext`, but that table's UPDATE isn't captured as an op. Only the task-status side effects are, and they're no-ops when the status doesn't change. So `queued→refused`, `refused→queued` (reissue) and `starting→running` leave every workstream's `latestSeq` unchanged: it was probed with the SDK, scratch stayed at 7→7. A snapshot reader keyed on sequences (mural's Goal, task and graph views) can't see these transitions.
+
+**mural today** (`8618c26`). Views refresh on any workstream's `latestSeq`. After an unseen `queued→refused`, the client keeps refusing `C` until the next move, which is safe. After an unseen `refused→queued`, the client can show `C` as allowed, but the server's `POST /api/actions/close` re-runs the guard and refuses the write.
+
+**Ask.** Make every `markDelegate` transition emit an op (for example `delegate.<state>` in the call's workstream), so `latestSeq` moves. This touches capture, so it needs a coordinated capture-revision release, not a dev build against the live DB.
+
+**Verify.** `markDelegate(c, "refused")` on a queued call advances the call's workstream `latestSeq`.
 
