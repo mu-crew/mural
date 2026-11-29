@@ -4,7 +4,7 @@
 // machine; unknown-delivery retries need confirmation; stale Esc layers never freeze keys.
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { BranchSwitcher } from "../src/client/components/BranchSwitcher";
 import { CommentBox, Composer } from "../src/client/components/Composer";
 import { ReviewOutbox } from "../src/client/components/ReviewOutbox";
@@ -69,9 +69,16 @@ const agent: AgentSummary = {
   updatedAt: "2026-11-27T00:00:00Z",
 };
 
+/** The Composer's ModelSelector reads GET /api/models; no other fetch is expected here. */
+const offlineFetch = async (input: unknown) => {
+  if (String(input) === "/api/models") return new Response("{}", { status: 404 });
+  throw new Error(`unexpected fetch ${String(input)}`);
+};
+
 let el: HTMLDivElement;
 let root: Root;
 beforeEach(() => {
+  vi.stubGlobal("fetch", offlineFetch);
   mem.clear();
   mem.fail = false;
   el = document.createElement("div");
@@ -81,6 +88,7 @@ beforeEach(() => {
 afterEach(async () => {
   await act(async () => root.unmount());
   el.remove();
+  vi.unstubAllGlobals();
 });
 const $ = (s: string) => el.querySelector(s) as HTMLElement | null;
 const click = (s: string) =>
