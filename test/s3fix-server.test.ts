@@ -368,6 +368,19 @@ describe("4: honest navigate outcomes", () => {
     expect(arm).toMatchObject({ status: "spawned", delivered: false });
     expect(arm?.message).toMatch(/not moved to entry a2.*busy/);
   });
+
+  it("detour leg-2 cancellation ('moved to entry <detour>, then: navigation was cancelled') is classified as moved, never 'not moved'", async () => {
+    const { arm } = await one({
+      code: 4,
+      stdout: doc({
+        error: "AgentNavigateError",
+        message: "moved to entry 9c725cf6, then: navigation was cancelled",
+      }),
+    });
+    expect(arm).toMatchObject({ status: "spawned", delivered: false });
+    expect(arm?.message).not.toMatch(/not moved/);
+    expect(arm?.message).toMatch(/moved to entry 9c725cf6/);
+  });
 });
 
 describe("5: Continue here always sends", () => {

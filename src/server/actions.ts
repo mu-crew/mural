@@ -164,7 +164,7 @@ function navigateFailure(o: ExecOutcome, r: ActionResult): "moved" | "unknown" |
     return "unknown";
   const m = r.message ?? "";
   if (/navigate timed out|but the text's run did not start in time/.test(m)) return "unknown";
-  if (/moved to entry \S+, but the text was not sent/.test(m)) return "moved";
+  if (/moved to entry \S+, (?:but the text was not sent|then:)/.test(m)) return "moved";
   return undefined;
 }
 
