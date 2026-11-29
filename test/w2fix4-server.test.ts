@@ -4,10 +4,10 @@
 //      spawn loop and the spawn's exec)
 //   2  mu's `delivery: "unknown"` on --send is reported as unconfirmed, not "not delivered", and
 //      the arm is never re-spawned
-import { writeFileSync } from "node:fs";
+import { existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
-import type { ExecOptions, ExecOutcome } from "../src/server/actions.js";
+import { defaultExec, type ExecOptions, type ExecOutcome } from "../src/server/actions.js";
 import { createSessionAdapter } from "../src/server/adapters/session/index.js";
 import { createForkSpawner } from "../src/server/fork.js";
 import { createSplitLauncher, type SplitLauncher } from "../src/server/split.js";
@@ -125,5 +125,36 @@ describe("2: mu's delivery: unknown is unconfirmed, not undelivered", () => {
     const again = (await w.s.post("fork", body)) as Fork;
     expect(again.data?.arms.map((a) => a.status)).toEqual(["spawned", "spawned"]);
     expect(w.spawns).toHaveLength(2);
+  });
+});
+
+describe("3: defaultExec waits for an aborted child to exit before resolving (stop() fence)", () => {
+  it("stop() does not resolve while an aborted child is still running and finishing work", async () => {
+    const m = muWorld(closers);
+    const ready = join(m.dir, "ready");
+    const done = join(m.dir, "done");
+    const ctl = new AbortController();
+    // Child traps SIGINT, delays 150ms (simulating an in-flight ctl socket send), then writes `done`.
+    const script = `
+      const fs = require("node:fs");
+      process.on("SIGINT", () => {
+        setTimeout(() => { fs.writeFileSync(${JSON.stringify(done)}, "sent"); process.exit(0); }, 150);
+      });
+      fs.writeFileSync(${JSON.stringify(ready)}, "ok");
+      setInterval(() => {}, 1000);
+    `;
+    const p = defaultExec(process.execPath, ["-e", script], {
+      timeout: 5_000,
+      maxBuffer: 1024 * 1024,
+      env: process.env,
+      signal: ctl.signal,
+      killSignal: "SIGINT",
+    });
+    await vi.waitFor(() => expect(existsSync(ready)).toBe(true));
+    ctl.abort();
+    const res = await p;
+    expect(res.errorCode).toBe("ABORT_ERR");
+    // Must not resolve before the child has actually exited (done written).
+    expect(existsSync(done)).toBe(true);
   });
 });

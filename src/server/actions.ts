@@ -24,10 +24,41 @@ export interface ExecOutcome {
 }
 export type Exec = (file: string, args: string[], opts: ExecOptions) => Promise<ExecOutcome>;
 
+/** Grace period after abort killSignal before escalating to SIGKILL so shutdown never hangs. */
+const ABORT_KILL_GRACE_MS = 3_000;
+
 export const defaultExec: Exec = (file, args, opts) =>
   new Promise((resolve) => {
+    if (opts.signal?.aborted) {
+      resolve({ code: null, stdout: "", stderr: "", errorCode: "ABORT_ERR" });
+      return;
+    }
     let child: ReturnType<typeof nodeExecFile>;
+    let aborted = false;
+    let killTimer: ReturnType<typeof setTimeout> | undefined;
+    const onAbort = () => {
+      aborted = true;
+      try {
+        child?.kill(opts.killSignal ?? "SIGTERM");
+      } catch {
+        // already exited
+      }
+      killTimer = setTimeout(() => {
+        try {
+          child?.kill("SIGKILL");
+        } catch {
+          // already exited
+        }
+      }, ABORT_KILL_GRACE_MS);
+      killTimer.unref?.();
+    };
+    const cleanup = () => {
+      opts.signal?.removeEventListener("abort", onAbort);
+      if (killTimer) clearTimeout(killTimer);
+    };
     try {
+      // Do NOT pass `signal` to nodeExecFile: Node settles its callback with AbortError before
+      // the child process actually exits, letting shutdown return while the child is still live.
       child = nodeExecFile(
         file,
         args,
@@ -36,14 +67,14 @@ export const defaultExec: Exec = (file, args, opts) =>
           maxBuffer: opts.maxBuffer,
           env: opts.env,
           encoding: "utf8",
-          ...(opts.signal ? { signal: opts.signal } : {}),
           ...(opts.killSignal ? { killSignal: opts.killSignal } : {}),
         },
         (err, stdout, stderr) => {
+          cleanup();
+          if (aborted || opts.signal?.aborted)
+            return resolve({ code: null, stdout, stderr, errorCode: "ABORT_ERR" });
           if (!err) return resolve({ code: 0, stdout, stderr });
           const e = err as NodeJS.ErrnoException & { killed?: boolean; code?: string | number };
-          if (opts.signal?.aborted)
-            return resolve({ code: null, stdout, stderr, errorCode: "ABORT_ERR" });
           if (e.killed || e.code === "ETIMEDOUT")
             return resolve({ code: null, stdout, stderr, errorCode: "ETIMEDOUT" });
           if (typeof e.code === "string")
@@ -52,10 +83,12 @@ export const defaultExec: Exec = (file, args, opts) =>
         },
       );
     } catch (err) {
+      cleanup();
       // e.g. ERR_INVALID_ARG_VALUE for NUL bytes: report, never throw.
       const code = (err as NodeJS.ErrnoException).code;
       return resolve({ code: null, stdout: "", stderr: String(err), errorCode: code ?? "EINVAL" });
     }
+    if (opts.signal) opts.signal.addEventListener("abort", onAbort, { once: true });
     child.stdin?.on("error", () => {});
     child.stdin?.end(opts.input ?? "");
   });
