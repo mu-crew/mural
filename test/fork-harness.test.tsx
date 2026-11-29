@@ -90,11 +90,11 @@ describe("pinned fork on the real projector", () => {
     await settle();
   }, 60_000); // mounts the App (lazy chunks): slow on a loaded host
 
-  it("refuses a leaf mismatch on the server's fresh read, writing nothing", async () => {
+  it("refuses an entry missing from the server's fresh read, writing nothing", async () => {
     const { s, spawned } = setup({ linked: true });
-    const r = await fork(s, { ...body, entryId: "e1" });
+    const r = await fork(s, { ...body, entryId: "e9" });
     expect(r).toMatchObject({ ok: false, code: "refused" });
-    expect(r.message).toMatch(/leaf mismatch/);
+    expect(r.message).toMatch(/e9 is not in the source transcript/);
     expect(s.f.calls.filter((c) => c.startsWith("taskNote"))).toEqual([]);
     expect(spawned).toEqual([]);
   });

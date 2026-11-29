@@ -1,6 +1,7 @@
 // `f` whole-session fork, asserted at the argv boundary (fake exec): LAUNCH [v1] is written
 // on the pinned Goal before any spawn, every session uuid is minted before the first CLI call,
-// a selected entry other than the active leaf is refused, and worktrees are opt-in and capped.
+// a selected entry the source transcript lacks is refused, and worktrees are opt-in and capped.
+// (Entry-level forks: test/s3-fork-entry.test.ts.)
 import { describe, expect, it } from "vitest";
 import { createCliActions, type Exec, type ExecOptions } from "../src/server/actions.js";
 import { createForkSpawner, type ForkDeps, forkMux, forkSession } from "../src/server/fork.js";
@@ -11,6 +12,10 @@ import type { ForkRequest, ForkResultData } from "../src/shared/fork.js";
 const SRC = "11111111-2222-4333-8444-555555555555";
 const U = ["aaaaaaaa-0000-4000-8000-000000000001", "aaaaaaaa-0000-4000-8000-000000000002"];
 const SHA = "0123456789abcdef0123456789abcdef01234567";
+const NODES = {
+  e1: { role: "user", parentId: null },
+  e2: { role: "assistant", parentId: "e1" },
+} as const;
 
 interface Call {
   file: string;
@@ -56,6 +61,7 @@ function deps(exec: Exec, over: Partial<ForkDeps> = {}): ForkDeps & { minted: nu
       file: `/s/2026_${SRC}.jsonl`,
       cwd: "/repo/sub",
       activeLeafId: "e2",
+      nodes: NODES,
     }),
     goalKnows: async () => true,
     note: (ws, id, text) => cli.taskNote(ws, id, text),
@@ -220,6 +226,7 @@ describe("fork: LAUNCH then spawn", () => {
         file: `/s/it's_${SRC}.jsonl`,
         cwd: "/repo",
         activeLeafId: "e2",
+        nodes: NODES,
       }),
     });
     const { goal: _g, ...rest } = req({ arms: [{ prompt: "p" }] });
@@ -229,11 +236,11 @@ describe("fork: LAUNCH then spawn", () => {
 });
 
 describe("fork: refusals", () => {
-  it("refuses when the selected entry is not the session's active leaf", async () => {
+  it("refuses an entry the source transcript lacks", async () => {
     const x = fakeExec();
-    const r = await forkSession(deps(x.exec), req({ entryId: "e1" }));
+    const r = await forkSession(deps(x.exec), req({ entryId: "e9" }));
     expect(r).toMatchObject({ ok: false, code: "refused" });
-    expect(r.message).toMatch(/leaf mismatch/);
+    expect(r.message).toMatch(/e9 is not in the source transcript/);
     expect(x.calls).toHaveLength(0);
   });
 

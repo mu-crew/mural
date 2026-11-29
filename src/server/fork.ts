@@ -1,4 +1,4 @@
-// `f` whole-session fork (spec docs/design/fork-split-join-spec.md §2.3, §3, §4, §8 Slice 1b;
+// `f` fork (spec docs/design/fork-split-join-spec.md §2.3, §3, §4, §8 Slices 1b and 3;
 // smoke gate: `mu task notes smoke_1b -w mural-v05`). Per arm: pre-mint a pi session uuid;
 // when the thread is pinned to a Goal, write ONE `LAUNCH [v1]` note on it before anything
 // launches (slots `thread:pi:<uuid>`, confirmed later by header lineage in goals.ts); then
@@ -7,6 +7,12 @@
 //     (--cwd <source cwd> | --worktree --root <repo> --from <sha>) --send - --json
 // with the arm's prompt on stdin. mu's help says --cwd conflicts with --worktree, so a
 // worktree arm names only --root/--from. An unpinned fork writes nothing to mu.
+// Entry-level fork (Slice 3, no pi change): `pi --fork` copies the whole source tree, so an arm
+// forked at any entry other than the active leaf, or before a user prompt, spawns WITHOUT
+// --send and is then moved by pi's own navigateTree over mu's ctl socket:
+//   mu agent navigate <arm> -w <ws> --entry <id> --send - --json   (prompt on stdin)
+// A navigate that fails (or is skipped at shutdown) after the spawn leaves a spawned arm
+// (prompt not sent), never a failed one: a Retry must not spawn a second pane for it.
 // Idempotent per `requestId` (in-process): a retry of the same request reuses its set id,
 // pre-minted uuids and checkout, writes the LAUNCH only if it was not written, and re-spawns
 // only the arms that failed. Never a second LAUNCH for one request, never a second pane for an
@@ -23,18 +29,20 @@ import {
   type ForkContext,
   type ForkRequest,
   type ForkResultData,
+  forkPosition,
   goalSessions,
   MAX_ARMS,
   MAX_WORKTREE_ARMS,
+  navigateEntry,
 } from "../shared/fork.js";
-import type { ActionResult } from "../shared/types.js";
-import { buildEnv, defaultExec, type Exec, mapMu } from "./actions.js";
+import type { ActionResult, TurnNode } from "../shared/types.js";
+import { buildEnv, createCliActions, defaultExec, type Exec, mapMu } from "./actions.js";
 import { defaultGit, type Git } from "./landing.js";
 import type { Projector } from "./projector.js";
 
 const NAME_RE = /^[a-z0-9_][a-z0-9_-]*$/;
 const PI_KEY = /^pi:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i;
-const ENTRY_RE = /^[A-Za-z0-9_-]+$/;
+const ENTRY_RE = /^[A-Za-z0-9_][A-Za-z0-9_-]*$/;
 const T_SPAWN = 120_000;
 const REQ_RE = /^[A-Za-z0-9_-]{1,64}$/;
 /** Requests remembered for retry (oldest forgotten first). */
@@ -47,14 +55,26 @@ export interface ForkSource {
   file: string;
   cwd: string;
   activeLeafId: string | null;
+  /** The source's turns, read now: the selected entry must be one of them. */
+  nodes: Readonly<Record<string, Pick<TurnNode, "role" | "parentId" | "lastEntryId">>>;
 }
 
 export interface SpawnArm {
   workstream: string;
   file: string;
   uuid: string;
-  prompt: string;
+  /** Sent with `--send -`; absent: spawned bare, the prompt goes with `navigate`. */
+  prompt?: string;
   checkout: { kind: "cwd"; cwd: string } | { kind: "worktree"; root: string; base: string };
+}
+
+/** Step 2 of an entry-level fork: move the spawned arm to the entry, then send its prompt. */
+export interface NavigateArm {
+  workstream: string;
+  agent: string;
+  /** Raw entry id for `mu agent navigate --entry` (navigateEntry of the selected turn). */
+  entryId: string;
+  prompt: string;
 }
 
 /** What one request has done so far: the retry's starting point. */
@@ -87,6 +107,8 @@ export interface ForkDeps {
   note(ws: string, id: string, text: string): Promise<ActionResult>;
   /** `signal`: mural's shutdown (the fence's); an aborted spawn is SIGINTed. */
   spawn(arm: SpawnArm, signal?: AbortSignal): Promise<ActionResult>;
+  /** `mu agent navigate` on a just-spawned arm; without it only leaf forks launch. */
+  navigate?(arm: NavigateArm, signal?: AbortSignal): Promise<ActionResult>;
   /**
    * Whether an arm's pre-minted session already exists (a mu agent runs `--session-id <uuid>`,
    * or pi wrote its transcript): asked before any re-spawn, so a retry never duplicates an arm.
@@ -120,8 +142,27 @@ export function spawnArgs(a: SpawnArm): string[] {
   args.push("--command", `pi --fork ${sq(a.file)} --session-id ${a.uuid}`);
   if (a.checkout.kind === "cwd") args.push("--cwd", a.checkout.cwd);
   else args.push("--worktree", "--root", a.checkout.root, "--from", a.checkout.base);
-  args.push("--send", "-", "--json");
+  if (a.prompt !== undefined) args.push("--send", "-");
+  args.push("--json");
   return args;
+}
+
+/** `mu agent navigate <arm> -w <ws> --entry <id> --send - --json` (CliActions.navigate). */
+export function createForkNavigator(
+  o: { exec?: Exec; env?: NodeJS.ProcessEnv; muBin?: string } = {},
+): (arm: NavigateArm, signal?: AbortSignal) => Promise<ActionResult> {
+  const cli = createCliActions({
+    ...(o.exec ? { exec: o.exec } : {}),
+    env: o.env ?? process.env,
+    ...(o.muBin ? { muBin: o.muBin } : {}),
+  });
+  return (arm, signal) =>
+    cli.navigate(
+      { kind: "mu", workstream: arm.workstream, agent: arm.agent, harness: "pi" },
+      arm.entryId,
+      arm.prompt,
+      signal ? { signal } : {},
+    );
 }
 
 export function createForkSpawner(
@@ -134,7 +175,7 @@ export function createForkSpawner(
       timeout: T_SPAWN,
       maxBuffer: 1024 * 1024,
       env: buildEnv(o.env ?? process.env),
-      input: arm.prompt,
+      ...(arm.prompt !== undefined ? { input: arm.prompt } : {}),
       ...(signal ? { signal, killSignal: "SIGINT" as const } : {}),
     });
     if (out.errorCode === "ABORT_ERR")
@@ -196,13 +237,13 @@ export async function forkSession(d: ForkDeps, r: ForkCall): Promise<ActionResul
 
   const src = await d.source(r.sessionKey);
   if (typeof src === "string") return fail("unsupported", src);
-  // Whole-session fork copies the session up to its active leaf: any other entry would fork
-  // something the user did not select (entry-level fork waits on pi ask #12).
-  if (src.activeLeafId !== r.entryId)
-    return fail(
-      "refused",
-      `leaf mismatch: ${r.entryId} is not the session's active leaf (${src.activeLeafId ?? "none"}); a whole-session fork copies the leaf`,
-    );
+  // The selected entry, on the server's fresh read: the active leaf forks in one spawn; any
+  // other entry (or a user prompt) is reached with pi's navigateTree after the spawn.
+  const position = forkPosition(src.nodes, src.activeLeafId, r.entryId);
+  if (!position)
+    return fail("refused", `entry ${r.entryId} is not in the source transcript; nothing launched`);
+  if (position !== "leaf" && !d.navigate)
+    return fail("unsupported", "an entry-level fork needs `mu agent navigate`; nothing launched");
 
   let checkout: SpawnArm["checkout"] = known?.checkout ?? { kind: "cwd", cwd: src.cwd };
   if (r.worktree && !known?.checkout) {
@@ -322,8 +363,15 @@ async function launchArms(
     }
     const closed = await open();
     if (closed) return closed;
+    const leaf = forkPosition(src.nodes, src.activeLeafId, r.entryId) === "leaf";
     const res = await d.spawn(
-      { workstream: r.workstream, file: src.file, uuid: u, prompt: a.prompt, checkout },
+      {
+        workstream: r.workstream,
+        file: src.file,
+        uuid: u,
+        ...(leaf ? { prompt: a.prompt } : {}),
+        checkout,
+      },
       signal,
     );
     const data = (res.data ?? {}) as {
@@ -333,6 +381,10 @@ async function launchArms(
     const agent = typeof data.agent?.name === "string" ? data.agent.name : undefined;
     if (!res.ok && !agent) {
       p.arms[index] = { ...base, status: "failed", message: res.message ?? res.code };
+      continue;
+    }
+    if (!leaf) {
+      p.arms[index] = await moveArm(d, r, a.prompt, src, base, agent, signal);
       continue;
     }
     // A nonzero exit whose failure document names the spawned agent (mu: a failed --send keeps
@@ -368,6 +420,38 @@ async function launchArms(
   return done(d, r, p);
 }
 
+/**
+ * Step 2 of an entry-level fork, on an arm whose pane is up: `mu agent navigate` to the entry
+ * with the prompt. Every outcome is a spawned arm (a Retry never spawns it again); one that did
+ * not move says so, with its prompt not sent.
+ */
+async function moveArm(
+  d: ForkDeps,
+  r: ForkCall,
+  prompt: string,
+  src: ForkSource,
+  base: Pick<ForkArmResult, "index" | "uuid" | "slot">,
+  agent: string | undefined,
+  signal?: AbortSignal,
+): Promise<ForkArmResult> {
+  const notSent = (why: string): ForkArmResult => ({
+    ...base,
+    status: "spawned",
+    ...(agent ? { agent } : {}),
+    delivered: false,
+    message: `spawned at the source's leaf, but not moved to entry ${r.entryId}: ${why}; the prompt was not sent (move it with /tree in its pane, or close it)`,
+  });
+  if (!agent) return notSent("mu's spawn reply has no agent name to navigate");
+  if (signal?.aborted) return notSent("mural is shutting down");
+  const nav = d.navigate as NonNullable<ForkDeps["navigate"]>;
+  const res = await nav(
+    { workstream: r.workstream, agent, entryId: navigateEntry(src.nodes, r.entryId), prompt },
+    signal,
+  );
+  if (!res.ok) return notSent(res.message ?? res.code);
+  return { ...base, status: "spawned", agent, delivered: true };
+}
+
 function done(d: ForkDeps, r: ForkCall, p: ForkProgress): ActionResult {
   const arms = p.arms.filter((a): a is ForkArmResult => !!a);
   const failed = arms.filter((a) => a.status === "failed").length;
@@ -401,6 +485,7 @@ async function projectorSource(p: Projector, key: string): Promise<ForkSource | 
     file,
     cwd,
     activeLeafId: t.activeLeafId,
+    nodes: t.nodes,
   };
 }
 
@@ -420,6 +505,7 @@ async function projectorGoalKnows(
 export interface ForkRouteOptions {
   projector: Projector;
   spawn?: ForkDeps["spawn"];
+  navigate?: ForkDeps["navigate"];
   git?: Git;
   env?: NodeJS.ProcessEnv;
   /** The Close fence a pinned fork launches inside (the split launcher's). */
@@ -448,12 +534,23 @@ const isObj = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
 const isStr = (v: unknown): v is string => typeof v === "string";
 
+/** Where the dialog's entry (else the active leaf) forks from, or why it cannot. */
+function contextPosition(src: ForkSource, entry: string | undefined): Partial<ForkContext> {
+  const id = entry ?? src.activeLeafId;
+  if (!id) return {};
+  const position = forkPosition(src.nodes, src.activeLeafId, id);
+  if (!position) return { entryUnknown: `entry ${id} is not in the source transcript` };
+  const root = position === "before" && src.nodes[id]?.parentId === null;
+  return { position, ...(root ? { fromRoot: true } : {}) };
+}
+
 /** `GET /api/fork/context` (dialog facts) and `POST /api/actions/fork`. */
 export function registerForkRoutes(app: Hono, o: ForkRouteOptions): void {
   const { projector } = o;
   const env = o.env ?? process.env;
   const mux = forkMux(env);
   const spawn = o.spawn ?? createForkSpawner({ env });
+  const navigate = o.navigate ?? createForkNavigator({ env });
   const requests = new Map<string, ForkProgress>();
   // One request id runs one attempt at a time: a double-submitted retry waits, then no-ops.
   const inFlight = new Map<string, Promise<unknown>>();
@@ -467,6 +564,7 @@ export function registerForkRoutes(app: Hono, o: ForkRouteOptions): void {
   };
   app.get("/api/fork/context", async (c) => {
     const key = c.req.query("session") ?? "";
+    const entry = c.req.query("entry");
     const gws = c.req.query("goalWs");
     const gid = c.req.query("goalId");
     const src = await projectorSource(projector, key);
@@ -476,6 +574,7 @@ export function registerForkRoutes(app: Hono, o: ForkRouteOptions): void {
       activeLeafId:
         typeof src === "string" ? (live?.ok ? live.data.activeLeafId : null) : src.activeLeafId,
       ...(typeof src === "string" ? { unforkable: src } : { cwd: src.cwd }),
+      ...(typeof src === "string" ? {} : contextPosition(src, entry)),
       mux,
       pinned: false,
       maxArms: MAX_ARMS,
@@ -537,6 +636,7 @@ export function registerForkRoutes(app: Hono, o: ForkRouteOptions): void {
             // Serialised with every other write on the Goal task.
             note: (ws, id, text) => projector.taskNote(ws, id, text),
             spawn,
+            navigate,
             armExists: (u) => projectorArm(projector, u),
             goalOpen: (ws, id) => projectorGoalOpen(projector, ws, id),
             ...(o.fence ? { fence: o.fence } : {}),

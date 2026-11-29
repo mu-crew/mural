@@ -4,7 +4,7 @@
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createSessionAdapter } from "../src/server/adapters/session/index.js";
-import type { SpawnArm } from "../src/server/fork.js";
+import type { NavigateArm, SpawnArm } from "../src/server/fork.js";
 import type { ActionResult } from "../src/shared/types";
 import { stack } from "./fsj1a-stack.js";
 import { mkTmp } from "./tmp.js";
@@ -40,26 +40,37 @@ export function forkStack(o: {
   tail?: boolean;
   /** The child arm answered its prompt (an assistant entry after c1). */
   answered?: boolean;
+  /** The source goes on past e2: e3 (user) -> e4 (assistant, the active leaf). */
+  deep?: boolean;
+  /** A historical /tree branch off e2 (b3 user -> b4 assistant), written before e3. */
+  branch?: boolean;
   /** Spawn attempt n (0-based, across requests) fails when this returns true. */
   failSpawn?: (attempt: number) => boolean;
 }) {
   const dir = mkTmp("mural-fork-");
   const files = new Map<string, string>();
   const src = join(dir, `2026-11-28T00-00-00-000Z_${SRC}.jsonl`);
+  const srcEntries: { id: string; parentId: string | null; message?: { role: string } }[] = [
+    msg("e1", null, "user", "plan it"),
+    msg("e2", "e1", "assistant", "here is a plan"),
+    ...(o.branch
+      ? [msg("b3", "e2", "user", "other idea"), msg("b4", "b3", "assistant", "other answer")]
+      : []),
+    ...(o.deep
+      ? [msg("e3", "e2", "user", "refine it"), msg("e4", "e3", "assistant", "refined plan")]
+      : []),
+    ...(o.tail ? tailEntries(o.deep ? "e4" : "e2") : []),
+  ];
   writeFileSync(
     src,
-    [
-      { type: "session", version: 3, id: SRC, timestamp: T, cwd: dir },
-      msg("e1", null, "user", "plan it"),
-      msg("e2", "e1", "assistant", "here is a plan"),
-      ...(o.tail ? tailEntries("e2") : []),
-    ]
+    [{ type: "session", version: 3, id: SRC, timestamp: T, cwd: dir }, ...srcEntries]
       .map(line)
       .join(""),
   );
   files.set(SRC, src);
   let attempts = 0;
   const spawned: SpawnArm[] = [];
+  const navigated: NavigateArm[] = [];
   /** Whether a LAUNCH note was on the Goal when each arm launched. */
   const launchedAfterNote: boolean[] = [];
   const s = stack({
@@ -75,14 +86,27 @@ export function forkStack(o: {
           launchedAfterNote.push(
             !!s.tasks.get("g")?.notes.some((n) => n.text.startsWith("LAUNCH [v1]")),
           );
-          // pi wrote this arm's transcript as it started (header lineage to the source).
-          if (spawned.length === o.writeChildOf) child(arm.uuid);
+          // pi wrote this arm's transcript as it started (header lineage to the source), its
+          // prompt on the copied leaf. An arm spawned without a prompt waits for `navigate`.
+          if (spawned.length === o.writeChildOf && arm.prompt !== undefined)
+            child(arm.uuid, srcEntries[srcEntries.length - 1]?.id ?? null, arm.prompt);
           spawned.push(arm);
           return {
             ok: true,
             code: "ok",
             data: { agent: { name: "fork" }, send: { delivered: true } },
           };
+        },
+        // `mu agent navigate` on the arm just spawned: pi's navigateTree moves the leaf (a user
+        // entry: to its parent, prompt 1's: to the root), then the prompt lands there.
+        navigate: async (n): Promise<ActionResult> => {
+          navigated.push(n);
+          const arm = spawned[spawned.length - 1];
+          const e = srcEntries.find((x) => x.id === n.entryId);
+          if (!arm || !e) return { ok: false, code: "failed", message: "entry not found" };
+          if (spawned.length - 1 === o.writeChildOf)
+            child(arm.uuid, e.message?.role === "user" ? e.parentId : e.id, n.prompt);
+          return { ok: true, code: "ok", data: { entryId: n.entryId, state: "busy" } };
         },
       },
     },
@@ -104,17 +128,18 @@ export function forkStack(o: {
       },
     ];
   s.route();
-  /** pi wrote a child: header lineage to the source, the source entries copied. */
-  const child = (uuid: string) => {
+  /**
+   * pi wrote a child: header lineage to the source, every source entry copied (pi --fork copies
+   * the whole tree), then the arm's prompt `c1` on the branch hanging off `from` (null: root).
+   */
+  const child = (uuid: string, from: string | null, prompt: string) => {
     const f = join(dir, `2026-11-28T00-01-00-000Z_${uuid}.jsonl`);
     writeFileSync(
       f,
       [
         { type: "session", version: 3, id: uuid, timestamp: T, cwd: dir, parentSession: src },
-        msg("e1", null, "user", "plan it"),
-        msg("e2", "e1", "assistant", "here is a plan"),
-        ...(o.tail ? tailEntries("e2") : []),
-        msg("c1", o.tail ? "n4" : "e2", "user", "try A"),
+        ...srcEntries,
+        msg("c1", from, "user", prompt),
         ...(o.answered ? [msg("c2", "c1", "assistant", "arm A's own answer")] : []),
       ]
         .map(line)
@@ -122,5 +147,5 @@ export function forkStack(o: {
     );
     files.set(uuid, f);
   };
-  return { s, dir, spawned, launchedAfterNote, child };
+  return { s, dir, spawned, navigated, launchedAfterNote, child };
 }

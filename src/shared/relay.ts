@@ -48,7 +48,8 @@ export function relayIdOf(text: string): string | null {
  * Latest assistant answer at or above `from` (an immutable ref's entry), else on the active
  * branch (walk up from the active leaf). An entry the transcript lacks has no answer.
  * A fork's history up to its fork point (`forkedFrom.nodeId`) is the parent's, copied: the
- * walk stops there, so an arm that has not answered yet has no answer.
+ * walk stops there, so an arm that has not answered yet has no answer. A fork whose own branch
+ * starts at the root (`forkedFrom.atRoot`, before prompt 1) inherits nothing on that branch.
  */
 export function latestAnswerNode(
   t: Pick<ConversationTree, "activeLeafId" | "nodes" | "forkedFrom">,

@@ -181,6 +181,10 @@ export function fakes(init: { ov?: MuOverview | null; panes?: PaneView[] } = {})
       calls.push(`model:${model}:${effort}`);
       return res("ok");
     },
+    navigate: async (_t, entryId, text) => {
+      calls.push(`navigate:${entryId}:${text ?? ""}`);
+      return res("ok");
+    },
     promote: async (p) => {
       calls.push(`promote:${JSON.stringify(p)}`);
       return res("ok");

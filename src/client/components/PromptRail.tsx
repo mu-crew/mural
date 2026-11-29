@@ -107,6 +107,8 @@ interface Props {
   currentTurnId?: string | null;
   onJump: (turnId: string) => void;
   onSelectBranch?: (leafId: string) => void;
+  /** Fork from a prompt (pi: before it); `f` with its ⋯ menu open does the same. */
+  onFork?: (entryId: string) => void;
   /** Identity for the write loop (Promote / Split / Accept from a prompt). */
   sessionKey?: string;
   workstream?: string | null;
@@ -124,6 +126,7 @@ export function PromptRail({
   currentTurnId,
   onJump,
   onSelectBranch,
+  onFork,
   sessionKey = tree.sessionKey,
   workstream,
   taskId,
@@ -164,15 +167,15 @@ export function PromptRail({
   // biome-ignore lint/correctness/useExhaustiveDependencies: `ids` stands in for `markers`
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (
-        e.altKey ||
-        e.metaKey ||
-        e.ctrlKey ||
-        typing(e.target) ||
-        modalOpen() ||
-        escapeLayerOpen()
-      )
+      if (e.altKey || e.metaKey || e.ctrlKey || typing(e.target) || modalOpen()) return;
+      // `f` inside a prompt's open ⋯ menu (an Esc layer every view key stands down behind).
+      if (e.key === "f" && menu !== null && onFork && markers.some((m) => m.id === menu)) {
+        e.preventDefault();
+        setMenu(null);
+        onFork(menu);
         return;
+      }
+      if (escapeLayerOpen()) return;
       const dir = e.key === "[" ? -1 : e.key === "]" ? 1 : 0;
       if (!dir) return;
       const id = stepPrompt(markers, currentTurnId, dir);
@@ -180,7 +183,7 @@ export function PromptRail({
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [ids, currentTurnId, onJump]);
+  }, [ids, currentTurnId, onJump, menu, onFork]);
   if (markers.length === 0) return null;
   return (
     <nav
@@ -292,11 +295,16 @@ export function PromptRail({
               <button
                 type="button"
                 role="menuitem"
-                disabled
-                title="Fork arrives in a later release"
-                className="w-full cursor-not-allowed rounded px-2 py-1 text-left text-zinc-500"
+                data-rail-fork
+                disabled={!onFork}
+                title="Fork new arms that re-ask from just before this prompt (f)"
+                onClick={() => {
+                  setMenu(null);
+                  onFork?.(m.id);
+                }}
+                className="block w-full rounded px-2 py-1 text-left hover:bg-zinc-800 disabled:opacity-40"
               >
-                Fork from here
+                ⑂ Fork from here <span className="text-zinc-500">f</span>
               </button>
               {(["promote", "split", "accept"] as const).map((k) => (
                 <button

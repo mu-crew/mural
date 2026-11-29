@@ -54,6 +54,12 @@ export interface GoalInputs {
   notes?: readonly { seq: number; author: string; kind?: string; at?: string; text: string }[];
   /** Whether a session's transcript has entry `entryId` (entry-qualified `thread:` refs). */
   hasEntry?(sessionKey: string, entryId: string): boolean;
+  /**
+   * Where a fork "from" `entryId` of a session branches, by pi's navigateTree semantics: a user
+   * (or custom) message's parent turn (`null`: the root, before prompt 1), any other entry
+   * itself. `undefined`: unknown (the transcript or the entry is unreadable).
+   */
+  branchPointOf?(sessionKey: string, entryId: string): string | null | undefined;
   /** A session's own latest answer (after its fork point), when it has one. */
   answerOf?(sessionKey: string): { entryId: string; length: number } | undefined;
 }
@@ -337,9 +343,16 @@ export function buildGoal(i: GoalInputs): GoalData | null {
       // Header lineage to the LAUNCH source session (at the exact entry when the source names
       // one). Nothing else, another arm or a live agent included, stands in for it; a fork
       // slot is only ever observed this way.
+      // A fork at entry E branches at E, or (E a user prompt, pi's "before") at E's parent turn,
+      // or at the root for prompt 1: both are this LAUNCH's arm.
       const parent = f?.parentSessionKey.toLowerCase();
-      const lineage =
-        !!f && !!src && parent === src.key && (!src.entry || f.originEntryId === src.entry);
+      const at = (entry: string): boolean => {
+        if (!f) return false;
+        if (f.originEntryId === entry) return true;
+        const bp = src ? i.branchPointOf?.(src.key, entry) : undefined;
+        return bp === null ? f.originRoot === true : bp !== undefined && f.originEntryId === bp;
+      };
+      const lineage = !!f && !!src && parent === src.key && (!src.entry || at(src.entry));
       if (f && lineage) {
         if (!forks.some((x) => x.childSessionKey === f.childSessionKey)) forks.push(f);
         const answer = i.answerOf?.(key);

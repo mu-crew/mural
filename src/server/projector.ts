@@ -8,6 +8,7 @@ import { homedir } from "node:os";
 import { extname, isAbsolute, join, sep } from "node:path";
 import { type PaneView, renderState, type TmuxServer } from "@mu-crew/murmur";
 import { canonicalNote, parseJoin } from "../shared/conventions.js";
+import { landsBefore } from "../shared/fork.js";
 import { latestAnswerNode } from "../shared/relay.js";
 import type {
   ActionResult,
@@ -173,6 +174,8 @@ export interface Projector {
   ): Promise<ActionResult>;
   landed(ws: string, id: string, landed: Landed): Promise<ActionResult>;
   model(target: ActionTarget, model: string, effort?: string): Promise<ActionResult>;
+  /** Move a live pi agent to an entry (pi /tree), then send `text` there: `mu agent navigate`. */
+  navigate(target: ActionTarget, entryId: string, text?: string): Promise<ActionResult>;
   promote(spec: PromoteSpec): Promise<ActionResult>;
   split(spec: SplitSpec): Promise<ActionResult>;
   accept(spec: AcceptSpec): Promise<ActionResult>;
@@ -927,10 +930,11 @@ export function createProjector(o: ProjectorOptions): Projector {
       parentSessionKey: parentKey,
       childSessionKey: key,
       ...(ff.nodeId ? { originEntryId: ff.nodeId } : {}),
+      ...(ff.atRoot ? { originRoot: true } : {}),
       ...(displayPromptId ? { displayPromptId } : {}),
       receipt: {
         source: `${src.harness}-jsonl:fork`,
-        precision: ff.nodeId ? "entry" : "entity",
+        precision: ff.nodeId || ff.atRoot ? "entry" : "entity",
         durability: "durable",
       },
     };
@@ -1197,6 +1201,16 @@ export function createProjector(o: ProjectorOptions): Projector {
             return !!src && !!o.session.readSession(src).nodes[entry];
           } catch {
             return false;
+          }
+        },
+        branchPointOf: (key, entry) => {
+          const src = lookup(c, key);
+          try {
+            const nodes = src ? o.session.readSession(src).nodes : {};
+            const n = Object.hasOwn(nodes, entry) ? nodes[entry] : undefined;
+            return n ? (landsBefore(n) ? n.parentId : n.id) : undefined;
+          } catch {
+            return undefined;
           }
         },
         answerOf: (key) => {
@@ -1540,6 +1554,8 @@ export function createProjector(o: ProjectorOptions): Projector {
       }),
     landed: (ws, id, l) => serial(`task:${ws}/${id}`, () => o.actions.landed(ws, id, l)),
     model: (t, model, effort) => serial(targetKey(t), () => o.actions.model(t, model, effort)),
+    navigate: (t, entryId, text) =>
+      serial(targetKey(t), () => o.actions.navigate(t, entryId, text)),
     promote: (spec) =>
       serial(`task:${spec.workstream}/${spec.goal}`, () => o.actions.promote(spec)),
     split: (spec) => serial(`task:${spec.workstream}/${spec.parent}`, () => o.actions.split(spec)),

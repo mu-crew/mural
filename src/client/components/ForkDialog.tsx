@@ -1,8 +1,9 @@
-// `f` Fork conversation (spec §3, §5, §8 Slice 1b): whole-session fork into N arms. The
-// dialog states what a whole-session fork copies and which mux the panes land on, refuses a
-// selected entry that is not the active leaf (entry-level fork waits on pi ask #12), and
-// reports each arm. A pinned fork's slots stay "launch requested" (dashed) on the Goal until
-// observed; an unpinned fork writes nothing to mu and shows on this thread's Context shelf.
+// `f` Fork conversation (spec §3, §5, §8 Slices 1b and 3): fork into N arms from the active
+// leaf or from any entry. The dialog states where the arms branch (at the leaf, at an entry, or
+// before a user prompt: pi /tree semantics, reached with `mu agent navigate` after the spawn),
+// what they copy and which mux the panes land on, and reports each arm. A pinned fork's slots
+// stay "launch requested" (dashed) on the Goal until observed; an unpinned fork writes nothing
+// to mu and shows on this thread's Context shelf.
 import { useEffect, useRef, useState } from "react";
 import {
   DEFAULT_ARMS,
@@ -26,9 +27,6 @@ export function pinnedGoal(): { workstream: string; id: string } | null {
     return null;
   }
 }
-
-export const ENTRY_FORK_TOOLTIP =
-  "Fork at this entry needs pi ask #12 (pi --fork --at-entry); only whole-session forks from the active leaf work today";
 
 const input =
   "w-full rounded border border-zinc-700 bg-zinc-950 px-2 py-1 text-xs text-zinc-200 disabled:opacity-50";
@@ -184,8 +182,8 @@ export function ForkDialog({
   post = postAction,
 }: {
   sessionKey: string;
-  /** The selected entry (Thread: the active turn, else the viewed branch head). null (Goal
-   *  row): the session's active leaf as read now; the server refuses if it moves meanwhile. */
+  /** The selected entry (Thread: the active turn, a Prompt Rail prompt, a historical branch's
+   *  leaf, else the viewed head). null (Goal row): the session's active leaf as read now. */
   entryId: string | null;
   workstream?: string | null | undefined;
   onClose: () => void;
@@ -199,6 +197,7 @@ export function ForkDialog({
   }, []);
   const [goal] = useState(pinnedGoal);
   const qs = new URLSearchParams({ session: sessionKey });
+  if (entryId) qs.set("entry", entryId);
   if (goal) {
     qs.set("goalWs", goal.workstream);
     qs.set("goalId", goal.id);
@@ -218,7 +217,6 @@ export function ForkDialog({
   const pinned = !!goal && !!ctx?.pinned;
   const workstream = ws ?? (pinned && goal ? goal.workstream : (wsDefault ?? ""));
   const entry = entryId ?? ctx?.activeLeafId ?? null;
-  const leafMismatch = !!ctx && entry !== ctx.activeLeafId;
   const max = ctx?.maxArms ?? 4;
   const wtMax = ctx?.maxWorktreeArms ?? 2;
   const arms = Array.from({ length: count }, (_, i) => prompts[i] ?? "");
@@ -226,7 +224,7 @@ export function ForkDialog({
     !!ctx &&
     !!entry &&
     !ctx.unforkable &&
-    !leafMismatch &&
+    !ctx.entryUnknown &&
     !busy &&
     !result &&
     workstream.trim() !== "" &&
@@ -289,9 +287,29 @@ export function ForkDialog({
           from {sessionKey}
           {entry ? ` @ ${entry}` : ""}
         </p>
+        <p data-fork-position className="text-zinc-300">
+          {ctx?.position === "at" ? (
+            <>
+              Fork at entry <code>{entry}</code>: each arm continues right after it.
+            </>
+          ) : ctx?.position === "before" ? (
+            <>
+              Fork before user prompt <code>{entry}</code>
+              {ctx.fromRoot ? " (prompt 1: from the root)" : ""}: each arm re-asks from just before
+              it.
+            </>
+          ) : ctx?.position === "leaf" ? (
+            <>Whole-session fork at the active leaf: each arm continues the conversation.</>
+          ) : (
+            "…"
+          )}
+        </p>
         <p data-fork-copies>
-          Whole-session fork: each arm <strong>copies full history</strong> up to the active leaf
-          (pi --fork), then gets its own prompt.
+          Each arm <strong>copies full history</strong> (pi --fork)
+          {ctx?.position && ctx.position !== "leaf"
+            ? ", moves to that point (pi /tree via mu agent navigate)"
+            : ""}
+          , then gets its own prompt.
         </p>
         <p data-fork-mux>Forks land on the mux mural runs under ({ctx?.mux ?? "…"}).</p>
         {res.state === "error" && <p className="text-red-300">fork context: {res.message}</p>}
@@ -300,21 +318,11 @@ export function ForkDialog({
             Cannot fork: {ctx.unforkable}
           </p>
         )}
-        {leafMismatch && (
-          <p data-fork-refused="leaf" className="text-red-300">
-            Refused, leaf mismatch: the selected entry {entry ?? "(none)"} is not the session's
-            active leaf ({ctx?.activeLeafId ?? "none"}). A whole-session fork copies the leaf.
+        {ctx?.entryUnknown && (
+          <p data-fork-refused="entry" className="text-red-300">
+            Cannot fork: {ctx.entryUnknown}.
           </p>
         )}
-        <button
-          type="button"
-          disabled
-          data-fork-entry
-          title={ENTRY_FORK_TOOLTIP}
-          className="rounded border border-zinc-700 px-2 py-0.5 text-zinc-500"
-        >
-          Fork at this entry (disabled)
-        </button>
         <p data-fork-record className="text-zinc-400">
           {pinned && goal ? (
             <>

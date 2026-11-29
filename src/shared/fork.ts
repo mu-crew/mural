@@ -1,6 +1,6 @@
-// `f` whole-session fork (spec docs/design/fork-split-join-spec.md §3, §8 Slice 1b): the
+// `f` fork (spec docs/design/fork-split-join-spec.md §3, §8 Slices 1b and 3): the
 // request/response shapes shared by the server route and the fork dialog.
-import type { GoalData } from "./types.js";
+import type { GoalData, TurnNode } from "./types.js";
 
 /** Arms per fork (default 2). */
 export const DEFAULT_ARMS = 2;
@@ -11,7 +11,10 @@ export const MAX_WORKTREE_ARMS = 2;
 export interface ForkRequest {
   /** Source session key (`pi:<uuid>`). */
   sessionKey: string;
-  /** The entry the user selected; must be the session's active leaf (whole-session fork). */
+  /**
+   * The entry the user selected (a TurnNode id of the source). At the active leaf: one
+   * `spawn --send`; any other entry (or a user prompt): spawn, then `mu agent navigate`.
+   */
   entryId: string;
   /** Workstream the arms spawn in (`mu agent spawn -w`). */
   workstream: string;
@@ -49,9 +52,52 @@ export interface ForkResultData {
   mux: string;
 }
 
+/**
+ * Where an arm's new branch starts, by pi's navigateTree semantics (pi 1.6.1):
+ * - `leaf`: the active leaf (not a user prompt): whole-session fork, the prompt follows the leaf;
+ * - `at`: any other non-user entry: the arm continues right after it;
+ * - `before`: a user prompt: the arm re-asks from its parent (prompt 1: from the root). pi treats
+ *   a custom message (mural's `system` nodes: mu-delegate, keep-driving, relay) the same way.
+ */
+export type ForkPosition = "leaf" | "at" | "before";
+
+export function forkPosition(
+  nodes: Readonly<Record<string, Pick<TurnNode, "role">>>,
+  activeLeafId: string | null,
+  entryId: string,
+): ForkPosition | null {
+  const n = Object.hasOwn(nodes, entryId) ? nodes[entryId] : undefined;
+  if (!n) return null;
+  if (landsBefore(n)) return "before";
+  return entryId === activeLeafId ? "leaf" : "at";
+}
+
+/**
+ * The raw transcript entry `mu agent navigate --entry` takes for a fork/continue at `entryId`:
+ * a user prompt itself (pi lands before it), else the last entry folded into the turn (an
+ * assistant turn's final tool result), so the branch keeps the turn's tool results.
+ */
+export function navigateEntry(
+  nodes: Readonly<Record<string, Pick<TurnNode, "role" | "lastEntryId">>>,
+  entryId: string,
+): string {
+  const n = Object.hasOwn(nodes, entryId) ? nodes[entryId] : undefined;
+  return n && !landsBefore(n) && n.lastEntryId ? n.lastEntryId : entryId;
+}
+
+/** pi's navigateTree lands on a user / custom message entry's parent, on any other entry itself. */
+export const landsBefore = (n: Pick<TurnNode, "role">): boolean =>
+  n.role === "user" || n.role === "system";
+
 export interface ForkContext {
   sessionKey: string;
   activeLeafId: string | null;
+  /** Where the selected entry (`?entry=`, else the active leaf) forks from. */
+  position?: ForkPosition;
+  /** `before` prompt 1: the arms' branch starts at the root. */
+  fromRoot?: boolean;
+  /** The selected entry is not in the source transcript (the fork would be refused). */
+  entryUnknown?: string;
   /** Why this thread cannot be forked at all (not pi, no file, no cwd); else absent. */
   unforkable?: string;
   cwd?: string;

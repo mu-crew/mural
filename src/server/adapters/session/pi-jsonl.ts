@@ -213,8 +213,18 @@ export function extractCallLinks(entries: Json[]): SessionLinks {
   return { calls: [...calls.values()] };
 }
 
-/** Pi's exact fork point: the last entry id (file order) the child shares with its parent file. */
-export function forkOriginEntryId(childEntries: Json[], parentFile: string): string | undefined {
+/**
+ * Pi's exact fork point: the parent of the first entry on the child's active branch (ancestor
+ * chain of its last entry, file order) that the parent file lacks. `pi --fork` copies the whole
+ * source tree, then pi's navigateTree may move the leaf before the arm's prompt lands, so the
+ * branch point is read off the child's own branch, never the copy's last entry. `null`: the new
+ * branch starts at the root (a fork before prompt 1). Nothing new on the active branch yet: the
+ * copy's leaf. `undefined`: unknown (parent unreadable, or the child shares no entry with it).
+ */
+export function forkOriginEntryId(
+  childEntries: Json[],
+  parentFile: string,
+): string | null | undefined {
   let ids: Set<string>;
   try {
     ids = new Set<string>();
@@ -228,10 +238,28 @@ export function forkOriginEntryId(childEntries: Json[], parentFile: string): str
   } catch {
     return undefined;
   }
-  let last: string | undefined;
-  for (const e of childEntries)
-    if (e?.type !== "session" && typeof e?.id === "string" && ids.has(e.id)) last = e.id;
-  return last;
+  const parentOf = new Map<string, string | null>();
+  let leaf: string | undefined;
+  let shared = false;
+  for (const e of childEntries) {
+    if (e?.type === "session" || typeof e?.id !== "string") continue;
+    parentOf.set(e.id, typeof e.parentId === "string" ? e.parentId : null);
+    leaf = e.id;
+    if (ids.has(e.id)) shared = true;
+  }
+  if (!leaf || !shared) return undefined;
+  const branch: string[] = []; // leaf first
+  const seen = new Set<string>();
+  for (let cur: string | null = leaf; cur && parentOf.has(cur) && !seen.has(cur); ) {
+    seen.add(cur);
+    branch.push(cur);
+    cur = parentOf.get(cur) ?? null;
+  }
+  for (let i = branch.length - 1; i >= 0; i--) {
+    const id = branch[i] as string;
+    if (!ids.has(id)) return parentOf.get(id) ?? null;
+  }
+  return leaf;
 }
 
 function cap(s: string): { text: string; truncated: boolean } {
@@ -317,8 +345,8 @@ export function buildTree(
   entries: Json[],
   sourceFile: string,
   degraded: string[],
-  /** Raw id of the last entry the child shares with its fork parent (forkOriginEntryId). */
-  forkOriginEntry?: string,
+  /** Raw id of the child's fork point (forkOriginEntryId); null: its branch starts at the root. */
+  forkOriginEntry?: string | null,
 ): ConversationTree {
   const header = entries.find((e) => e?.type === "session");
   const nodes: Record<string, TurnNode> = {};
@@ -402,6 +430,7 @@ export function buildTree(
         if (own) {
           nodeOwner.set(e.id, own.node.id);
           const { node, call } = own;
+          node.lastEntryId = e.id;
           const out = cap(textOf(m.content));
           call.output = out.text;
           if (out.truncated) call.truncated = true;
@@ -535,7 +564,10 @@ export function buildTree(
     // The TurnNode owning the fork point, by the same rule as activeLeafId: a source ending
     // on session_info / custom (namesession) / model entries forked at the turn they follow.
     const origin = forkOriginEntry ? resolve(forkOriginEntry) : null;
-    tree.forkedFrom = { sessionRef: header.parentSession, ...(origin ? { nodeId: origin } : {}) };
+    tree.forkedFrom = {
+      sessionRef: header.parentSession,
+      ...(origin ? { nodeId: origin } : forkOriginEntry === null ? { atRoot: true } : {}),
+    };
   }
   if (degraded.length) tree.degraded = degraded;
   return tree;

@@ -15,7 +15,7 @@ import { ModelSelector } from "./ModelSelector";
 import { PastedImagePills, usePastedImages, withImageRefs } from "./PastedImages";
 
 export const HISTORICAL_BANNER =
-  "Viewing a historical /tree branch — read-only. Switch back to the active branch to send, answer, or abort.";
+  "Viewing a historical /tree branch. Continue here moves a live idle pi agent onto it (pi /tree) and sends your message there; Fork from here starts new arms from it.";
 
 export interface ComposerMode {
   send: boolean;
@@ -162,8 +162,18 @@ interface Props {
   jumpTarget?: string | undefined;
   /** mu agent is waiting on a permission/input prompt. */
   blocked?: boolean;
-  /** Viewing a historical /tree branch: composer + review Send are disabled. */
+  /**
+   * Viewing a historical /tree branch: review Send, Abort and the model are disabled. A live pi
+   * agent can be moved onto it ("Continue here": `mu agent navigate` to `historicalEntry`, with
+   * the message when there is one); any session can be forked from it (`onForkHere`).
+   */
   historical?: boolean;
+  /** The raw entry "Continue here" navigates to (the viewed branch's leaf). */
+  historicalEntry?: string | undefined;
+  /** Opens the fork dialog at the viewed branch's leaf. */
+  onForkHere?: (() => void) | undefined;
+  /** "Continue here" succeeded; `sent`: a message went too (the live branch now moves there). */
+  onContinued?: ((sent: boolean) => void) | undefined;
   comments?: InlineComment[];
   /** Turn ids in the current view; comments whose turn is absent show as detached. */
   turnOrder?: string[];
@@ -200,6 +210,9 @@ export function Composer({
   jumpTarget,
   blocked = false,
   historical = false,
+  historicalEntry,
+  onForkHere,
+  onContinued,
   comments = [],
   turnOrder,
   onRemoveComment,
@@ -229,6 +242,9 @@ export function Composer({
   );
   const mode = composerMode(target, blocked, jumpTarget);
   const locked = historical || !target;
+  // "Continue here": a pi agent mu drives over ctl is moved onto the viewed branch, then sent to.
+  const canContinue =
+    historical && target?.kind === "mu" && target.harness === "pi" && !!historicalEntry;
 
   // A different target/branch, or the agent finishing, ends every abort affordance: Esc or a
   // stale confirmation must never stop an unrelated run.
@@ -240,6 +256,7 @@ export function Composer({
     setConfirmAbort(false);
   }
   const working = !!agentState && WORKING.test(agentState);
+  const sendLocked = historical ? !canContinue || working : !target;
   const [wasWorking, setWasWorking] = useState(working);
   if (wasWorking !== working) {
     setWasWorking(working);
@@ -261,7 +278,22 @@ export function Composer({
     return r;
   };
 
+  /** `mu agent navigate` to the viewed branch; with the box's message, sent on that branch. */
+  const continueHere = () => {
+    const msg = withImageRefs(text, paste.images);
+    const body = {
+      target,
+      entryId: historicalEntry,
+      ...(msg.trim() ? { text: msg } : {}),
+    };
+    return run("navigate", body, () => {
+      setText("");
+      paste.clear();
+      onContinued?.(!!body.text);
+    });
+  };
   const send = () => {
+    if (historical) return continueHere();
     const sent: SentPrompt = { text, images: paste.images };
     return run("send", { target, text: withImageRefs(text, paste.images) }, () => {
       setText("");
@@ -332,6 +364,35 @@ export function Composer({
             className="mb-2 rounded border border-yellow-500/40 bg-yellow-500/10 px-2 py-1 text-xs text-yellow-300"
           >
             {HISTORICAL_BANNER}
+            <span className="mt-1 flex flex-wrap items-center gap-1.5">
+              {canContinue && (
+                <button
+                  type="button"
+                  data-action="continue-here"
+                  disabled={busy || working}
+                  onClick={() => void continueHere()}
+                  title={
+                    working
+                      ? "The agent is busy: pi's /tree refuses while it runs"
+                      : "mu agent navigate: move the agent onto this branch (pi /tree, no summary); with a message, send it there"
+                  }
+                  className="rounded border border-yellow-500/60 px-2 py-0.5 text-yellow-100 hover:bg-yellow-500/15 disabled:opacity-40"
+                >
+                  {text.trim() ? "Continue here & send" : "Continue here"}
+                </button>
+              )}
+              {onForkHere && (
+                <button
+                  type="button"
+                  data-action="fork-here"
+                  onClick={onForkHere}
+                  title="Fork new arms from this branch's leaf (f)"
+                  className="rounded border border-yellow-500/60 px-2 py-0.5 text-yellow-100 hover:bg-yellow-500/15"
+                >
+                  ⑂ Fork from here
+                </button>
+              )}
+            </span>
           </div>
         )}
         {!target && !historical && (
@@ -418,7 +479,7 @@ export function Composer({
               placeholder="Message the agent… (⌘↵ to send)"
               rows={2}
               value={text}
-              disabled={locked || !mode.send}
+              disabled={sendLocked || !mode.send}
               // Read-only while a request is pending so success only clears what was submitted.
               readOnly={busy}
               onChange={(e) => setText(e.target.value)}
@@ -530,12 +591,13 @@ export function Composer({
                   type="button"
                   data-action="send"
                   disabled={
-                    locked || busy || !mode.send || (!text.trim() && paste.images.length === 0)
+                    sendLocked || busy || !mode.send || (!text.trim() && paste.images.length === 0)
                   }
                   onClick={send}
+                  title={historical ? "Continue on this branch: navigate, then send" : undefined}
                   className="rounded bg-blue-600 px-3 py-0.5 text-xs font-medium text-white hover:bg-blue-500 disabled:opacity-40"
                 >
-                  Send ↵
+                  {historical ? "Continue & send ↵" : "Send ↵"}
                 </button>
               )}
             </span>

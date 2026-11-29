@@ -289,6 +289,11 @@ export interface TurnNode {
   /** Why an assistant turn ended; lets the UI keep `error`/`aborted` prominent. */
   stopReason?: "stop" | "toolUse" | "error" | "aborted" | "length";
   timestamp: string;
+  /**
+   * pi: raw id of the last transcript entry folded into this turn (an assistant turn's final
+   * tool result), when it is not the turn's own entry. pi's /tree lands "at" this turn there.
+   */
+  lastEntryId?: string;
 }
 
 export interface ConversationTree {
@@ -303,7 +308,12 @@ export interface ConversationTree {
   capability: "tree" | "linear" | "pane_only";
   resolution: Resolution;
   degraded?: string[];
-  forkedFrom?: { sessionKey?: string; sessionRef: string; nodeId?: string };
+  /**
+   * The fork parent. `nodeId`: the turn the child's own branch hangs off (pi: the parent of the
+   * first new entry on the child's active branch). `atRoot`: that branch starts at the root
+   * (a fork before prompt 1); nothing on it is inherited.
+   */
+  forkedFrom?: { sessionKey?: string; sessionRef: string; nodeId?: string; atRoot?: boolean };
   rootIds: string[];
   activeLeafId: string | null;
   nodes: Record<string, TurnNode>;
@@ -483,6 +493,8 @@ export interface GoalFork {
   parentSessionKey: string;
   childSessionKey: string;
   originEntryId?: string;
+  /** The child's own branch starts at the root (a fork before prompt 1). */
+  originRoot?: boolean;
   displayPromptId?: string;
   receipt: Receipt;
 }

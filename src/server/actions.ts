@@ -271,6 +271,10 @@ const MODEL_RE = /^[A-Za-z0-9][A-Za-z0-9._/@+-]*$/;
 const HOST_RE = /^[A-Za-z0-9_][A-Za-z0-9_.-]*$/;
 const T_WRITE = 30_000;
 const T_SPAWN = 120_000;
+/** mu waits up to 30 s for the sent prompt's run to start. */
+const T_NAVIGATE = 60_000;
+/** A transcript entry id; never starts with "-" (would parse as a flag). */
+const ENTRY_RE = /^[A-Za-z0-9_][A-Za-z0-9_-]*$/;
 
 export interface PromoteSpec {
   workstream: string;
@@ -343,6 +347,18 @@ export interface CliActions {
   landed(workstream: string, task: string, landed: Landed): Promise<ActionResult>;
   /** Switch a running mu pi agent's model (and thinking effort): `mu agent model` over ctl. */
   model(target: ActionTarget, model: string, effort?: string): Promise<ActionResult>;
+  /**
+   * Move a running mu pi agent's session leaf to `entryId` (pi's /tree, no summary, same file;
+   * a user entry lands before that prompt), then send `text` there (stdin, `--send -`):
+   * `mu agent navigate <agent> -w <ws> --entry <id> [--send -] --json`. mu refuses while the
+   * agent is busy, for an unknown entry, and off the ctl channel. `signal`: mural's shutdown.
+   */
+  navigate(
+    target: ActionTarget,
+    entryId: string,
+    text?: string,
+    opts?: { signal?: AbortSignal },
+  ): Promise<ActionResult>;
   promote(spec: PromoteSpec): Promise<ActionResult>;
   split(spec: SplitSpec): Promise<ActionResult>;
   accept(spec: AcceptSpec): Promise<ActionResult>;
@@ -352,12 +368,19 @@ export function createCliActions(options: CliActionsOptions = {}): CliActions {
   const exec = options.exec ?? defaultExec;
   const mu = options.muBin ?? "mu";
   const murmur = options.murmurBin ?? "murmur";
-  const run = (bin: string, args: string[], timeout: number, input?: string) =>
+  const run = (
+    bin: string,
+    args: string[],
+    timeout: number,
+    input?: string,
+    signal?: AbortSignal,
+  ) =>
     exec(bin, args, {
       timeout,
       maxBuffer: MAX_BUFFER,
       env: buildEnv(options.env ?? process.env),
       input,
+      ...(signal ? { signal, killSignal: "SIGINT" as const } : {}),
     });
 
   const badMu = (t: Extract<ActionTarget, { kind: "mu" }>): ActionResult | null =>
@@ -462,6 +485,21 @@ export function createCliActions(options: CliActionsOptions = {}): CliActions {
       const args = ["agent", "model", "--json", "-w", target.workstream, target.agent, model];
       if (effort !== undefined) args.push("--effort", effort);
       return mapMu(await run(mu, args, T_WRITE), "write");
+    },
+    async navigate(target, entryId, text, o = {}) {
+      if (target.kind !== "mu" || target.harness !== "pi")
+        return fail("unsupported", "navigate needs a mu pi agent (pi's /tree over its ctl socket)");
+      const bad = badMu(target);
+      if (bad) return bad;
+      if (!ENTRY_RE.test(entryId)) return fail("usage", "entryId must be a transcript entry id");
+      if (text !== undefined && text.trim() === "") return fail("usage", "text must not be empty");
+      const args = ["agent", "navigate", target.agent, "-w", target.workstream, "--entry", entryId];
+      if (text !== undefined) args.push("--send", "-");
+      args.push("--json");
+      const out = await run(mu, args, T_NAVIGATE, text, o.signal);
+      if (out.errorCode === "ABORT_ERR")
+        return fail("refused", "mural is shutting down: the pending navigate was aborted");
+      return mapMu(out, "write");
     },
     async promote(p) {
       const bad =

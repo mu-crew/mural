@@ -580,6 +580,15 @@ export function createApp(opts: AppOptions): Hono {
       return bad(c, "need { target, model, effort? }");
     return c.json(await projector.model(t, b.model, b.effort as string | undefined));
   });
+  // Slice 3 "Continue here": move a live idle pi agent to a historical /tree entry (pi's
+  // navigateTree over mu's ctl socket), then send `text` on that branch when given.
+  app.post("/api/actions/navigate", async (c) => {
+    const b = await body(c);
+    const t = parseTarget(b?.target);
+    if (!b || !t || !str(b.entryId) || !(b.text === undefined || str(b.text)))
+      return bad(c, "need { target, entryId, text? }");
+    return c.json(await projector.navigate(t, b.entryId, b.text as string | undefined));
+  });
   app.post("/api/actions/promote", async (c) => {
     const b = await body(c);
     if (!b || !str(b.workstream) || !str(b.goal) || !str(b.id) || !str(b.title) || !opt(b.note))

@@ -9,6 +9,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { navigateEntry } from "../../shared/fork";
 import type {
   ActionTarget,
   AgentRoleInfo,
@@ -919,8 +920,9 @@ function ThreadBody({
   };
 
   const diffAvailable = !!pill && pill.files > 0;
-  // `f` forks the whole session; the selected entry is the active turn, else the viewed head.
-  const [forkOpen, setForkOpen] = useState(false);
+  // `f` forks from the active turn, else the viewed head (the active leaf: whole session); the
+  // Prompt Rail forks from a prompt and a historical branch from its leaf (Slice 3).
+  const [forkAt, setForkAt] = useState<{ entry: string | null } | null>(null);
   const forkEntry = (() => {
     const it = activeItemIdx >= 0 ? rendered[activeItemIdx] : undefined;
     const t = it ? (it.kind === "work_run" ? it.turns[it.turns.length - 1] : it.turn) : undefined;
@@ -1014,7 +1016,7 @@ function ThreadBody({
       else if (e.key === "d" && diffAvailable) openTab("diff");
       else if (e.key === "f") {
         e.preventDefault();
-        setForkOpen(true);
+        setForkAt({ entry: forkEntry });
       } else if (e.key === "O") {
         const runs = items.filter((i): i is WorkRun => i.kind === "work_run");
         const anyOpen = runs.some(isExpanded);
@@ -1267,20 +1269,20 @@ function ThreadBody({
             <button
               type="button"
               data-fork-open
-              title="Fork conversation: whole session, N arms (f)"
-              onClick={() => setForkOpen(true)}
+              title="Fork conversation: N arms from the selected turn, else the leaf (f)"
+              onClick={() => setForkAt({ entry: forkEntry })}
               className="rounded border border-zinc-700 px-1.5 py-0.5 text-xs text-zinc-300 hover:bg-zinc-800"
             >
               ⑂
             </button>
             {actionContext(threadAnchor, { kind: "thread", id: sessionKey })}
           </BreadcrumbBar>
-          {forkOpen && (
+          {forkAt && (
             <ForkDialog
               sessionKey={sessionKey}
-              entryId={forkEntry}
+              entryId={forkAt.entry}
               workstream={workstream}
-              onClose={() => setForkOpen(false)}
+              onClose={() => setForkAt(null)}
             />
           )}
 
@@ -1463,6 +1465,17 @@ function ThreadBody({
                 blocked={blocked ?? false}
                 agentState={agentState}
                 historical={historical}
+                historicalEntry={
+                  historical && viewLeaf ? navigateEntry(tree.nodes, viewLeaf) : undefined
+                }
+                onForkHere={
+                  historical && tree.harness === "pi"
+                    ? () => setForkAt({ entry: viewLeaf })
+                    : undefined
+                }
+                onContinued={(sent) => {
+                  if (sent) setPicked(null);
+                }}
                 comments={comments}
                 turnOrder={path.map((n) => n.id)}
                 onRemoveComment={remove}
@@ -1524,6 +1537,9 @@ function ThreadBody({
                 currentTurnId={turn}
                 onJump={pickTurn}
                 onSelectBranch={(leaf) => setPicked(leaf === defaultLeaf(tree) ? null : leaf)}
+                {...(tree.harness === "pi"
+                  ? { onFork: (id: string) => setForkAt({ entry: id }) }
+                  : {})}
                 sessionKey={sessionKey}
                 workstream={workstream}
                 taskId={taskKey?.split("/").pop() ?? null}

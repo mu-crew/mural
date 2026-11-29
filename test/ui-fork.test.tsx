@@ -2,13 +2,12 @@
 // @vitest-environment-options {"url":"http://localhost:4317/"}
 // `f` by keyboard on the mounted App over the real projector + app (test/fork-stack.ts): the
 // Thread header opens the fork dialog (copies full history, the mux), Esc closes only it, a
-// selected entry other than the active leaf is refused, a pinned fork reports its arms as
+// selected entry other than the active leaf forks from that entry, a pinned fork reports its arms as
 // "launch requested", an unpinned fork shows on the Context shelf, and `f` stays Fit in the
 // Graph tab.
 import { act } from "react";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "../src/client/App";
-import { ENTRY_FORK_TOOLTIP } from "../src/client/components/ForkDialog";
 import { clearViewState } from "../src/client/lib/view-state";
 import { forkStack, SRC } from "./fork-stack.js";
 import {
@@ -27,7 +26,7 @@ import { cleanupTmp } from "./tmp.js";
 afterAll(cleanupTmp);
 beforeEach(() => {
   localStorage.clear();
-  clearViewState(); // a restored active turn would be a selected entry (leaf mismatch)
+  clearViewState(); // a restored active turn would be a selected entry (not the leaf)
   stubEventSource();
 });
 afterEach(async () => {
@@ -60,8 +59,7 @@ describe("f in the Thread", () => {
     expect(q("[data-fork-mux]")?.textContent).toBe(
       "Forks land on the mux mural runs under (rex (MU_MUX)).",
     );
-    expect(q("[data-fork-entry]")?.getAttribute("title")).toBe(ENTRY_FORK_TOOLTIP);
-    expect((q("[data-fork-entry]") as HTMLButtonElement).disabled).toBe(true);
+    expect(q("[data-fork-position]")?.textContent).toMatch(/at the active leaf/);
     // Behind the dialog, view keys stand down: j does not move the thread.
     await key("j");
     expect(q("[data-item-id][data-active=true]")).toBeNull();
@@ -72,15 +70,15 @@ describe("f in the Thread", () => {
     expect(q("[data-item-id][data-active=true]")).not.toBeNull();
   });
 
-  it("refuses a selected entry that is not the active leaf", async () => {
+  it("a selected entry that is not the active leaf forks from it (prompt 1: the root)", async () => {
     forkStack({ linked: false });
     await openThread();
     await key("k"); // select the first turn from the bottom… then walk to the top
     await key("0");
     await key("f");
-    await until(() => !!q("[data-fork-refused=leaf]"));
-    expect(q("[data-fork-refused=leaf]")?.textContent).toMatch(/leaf mismatch/);
-    expect((q("[data-fork-submit]") as HTMLButtonElement).disabled).toBe(true);
+    await until(() => !!q("[data-fork-position]")?.textContent?.includes("before"));
+    expect(q("[data-fork-position]")?.textContent).toMatch(/before user prompt e1.*root/);
+    expect(q("[data-fork-refused]")).toBeNull();
   });
 
   it("pinned: forks N arms through the route and reports each as launch requested", async () => {
