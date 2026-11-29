@@ -268,6 +268,21 @@ export function ForkDialog({
     !!sent.current &&
     data?.requestId === sent.current.requestId &&
     data.arms.some((a) => a.status === "failed");
+  // Never a green "Launched" while any arm's prompt did not (or not surely) land.
+  const unsent = data?.arms.filter((a) => a.status === "spawned" && a.delivered !== true) ?? [];
+  const unsure = unsent.filter((a) => a.delivered === "unknown").length;
+  const banner: { kind: "ok" | "partial" | "failed"; text: string } = !result
+    ? { kind: "ok", text: "" }
+    : !result.ok
+      ? { kind: "failed", text: `Failed: ${result.message ?? result.code}` }
+      : unsent.length > 0
+        ? {
+            kind: "partial",
+            text: `Launched, but ${unsent.length} of ${data?.arms.length ?? 0} arms' prompts ${
+              unsure === unsent.length ? "are unconfirmed" : "did not (or not surely) land"
+            }: check each pane before re-sending`,
+          }
+        : { kind: "ok", text: "Launched" };
   const retry = async () => {
     if (retryable && sent.current) await send(sent.current);
   };
@@ -292,6 +307,12 @@ export function ForkDialog({
             <>
               Fork at entry <code>{entry}</code>: each arm continues right after it.
             </>
+          ) : ctx?.position === "before" && ctx.beforeRole === "system" ? (
+            <>
+              Fork before entry <code>{entry}</code> (a system message)
+              {ctx.fromRoot ? ", from the root" : ""}: each arm continues from just before it,
+              without that entry.
+            </>
           ) : ctx?.position === "before" ? (
             <>
               Fork before user prompt <code>{entry}</code>
@@ -305,11 +326,8 @@ export function ForkDialog({
           )}
         </p>
         <p data-fork-copies>
-          Each arm <strong>copies full history</strong> (pi --fork)
-          {ctx?.position && ctx.position !== "leaf"
-            ? ", moves to that point (pi /tree via mu agent navigate)"
-            : ""}
-          , then gets its own prompt.
+          Each arm <strong>copies full history</strong> (pi --fork), moves to that point (pi /tree
+          via mu agent navigate), then gets its own prompt.
         </p>
         <p data-fork-mux>Forks land on the mux mural runs under ({ctx?.mux ?? "…"}).</p>
         {res.state === "error" && <p className="text-red-300">fork context: {res.message}</p>}
@@ -403,8 +421,17 @@ export function ForkDialog({
         )}
         {result && (
           <div data-fork-result className="space-y-0.5">
-            <p className={result.ok ? "text-emerald-300" : "text-red-300"}>
-              {result.ok ? "Launched" : `Failed: ${result.message ?? result.code}`}
+            <p
+              data-fork-banner={banner.kind}
+              className={
+                banner.kind === "ok"
+                  ? "text-emerald-300"
+                  : banner.kind === "partial"
+                    ? "text-amber-300"
+                    : "text-red-300"
+              }
+            >
+              {banner.text}
             </p>
             {data?.arms.map((a) => (
               <p key={a.uuid} data-fork-arm={a.status} className="font-mono text-[11px]">

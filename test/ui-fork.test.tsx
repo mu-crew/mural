@@ -82,7 +82,7 @@ describe("f in the Thread", () => {
   });
 
   it("pinned: forks N arms through the route and reports each as launch requested", async () => {
-    const { spawned } = forkStack({ linked: true });
+    const { spawned, navigated } = forkStack({ linked: true });
     localStorage.setItem("mural.goal", JSON.stringify({ workstream: "w", id: "g" }));
     await openThread();
     await key("f");
@@ -93,7 +93,8 @@ describe("f in the Thread", () => {
     await fill("Arm 2 prompt", "try B");
     await click("[data-fork-submit]");
     await until(() => !!q("[data-fork-result]"));
-    expect(spawned.map((a) => a.prompt)).toEqual(["try A", "try B"]);
+    expect(spawned).toHaveLength(2);
+    expect(navigated.map((n) => n.prompt)).toEqual(["try A", "try B"]);
     const arms = [...document.querySelectorAll("[data-fork-arm]")].map((e) => e.textContent);
     expect(arms).toHaveLength(2);
     for (const a of arms) expect(a).toMatch(/spawned \(fork\).*launch requested/);

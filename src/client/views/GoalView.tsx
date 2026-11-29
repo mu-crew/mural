@@ -1249,7 +1249,7 @@ export function GoalBody({
             ))}
             {data.forks.map((f) => (
               <div key={f.childSessionKey} data-fork className="px-3 py-0.5 text-xs text-zinc-400">
-                <ForkMark origin={f.originEntryId} />{" "}
+                <ForkMark origin={f.originEntryId} root={f.originRoot === true} />{" "}
                 <button
                   type="button"
                   onClick={() => openPeek({ sessionKey: f.childSessionKey })}

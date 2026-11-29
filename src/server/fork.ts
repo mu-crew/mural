@@ -4,23 +4,26 @@
 // launches (slots `thread:pi:<uuid>`, confirmed later by header lineage in goals.ts); then
 //   mu agent spawn fork -w <ws> --next-free --cli pi
 //     --command "pi --fork '<src file>' --session-id <uuid>"
-//     (--cwd <source cwd> | --worktree --root <repo> --from <sha>) --send - --json
-// with the arm's prompt on stdin. mu's help says --cwd conflicts with --worktree, so a
-// worktree arm names only --root/--from. An unpinned fork writes nothing to mu.
-// Entry-level fork (Slice 3, no pi change): `pi --fork` copies the whole source tree, so an arm
-// forked at any entry other than the active leaf, or before a user prompt, spawns WITHOUT
-// --send and is then moved by pi's own navigateTree over mu's ctl socket:
-//   mu agent navigate <arm> -w <ws> --entry <id> --send - --json   (prompt on stdin)
-// A navigate that fails (or is skipped at shutdown) after the spawn leaves a spawned arm
-// (prompt not sent), never a failed one: a Retry must not spawn a second pane for it.
+//     (--cwd <source cwd> | --worktree --root <repo> --from <sha>) --json
+// mu's help says --cwd conflicts with --worktree, so a worktree arm names only --root/--from.
+// An unpinned fork writes nothing to mu.
+// Every arm spawns WITHOUT --send (s3fix): `pi --fork` copies the source file as it is when
+// that arm starts, so a live source that appended between arms (or since the dialog's read)
+// would put a `--send` prompt after the new leaf. pi's own navigateTree over mu's ctl socket
+// moves each arm to the selected entry first, the prompt following on stdin:
+//   mu agent navigate <arm> -w <ws> --entry <id> --send - --json
+// A navigate that fails (or is skipped at shutdown) after the spawn leaves a spawned arm,
+// never a failed one: a Retry must not spawn a second pane for it. Its message says what is
+// known: not moved and not sent, moved but not sent, or unconfirmed (mu cannot tell).
 // Idempotent per `requestId` (in-process): a retry of the same request reuses its set id,
 // pre-minted uuids and checkout, writes the LAUNCH only if it was not written, and re-spawns
 // only the arms that failed. Never a second LAUNCH for one request, never a second pane for an
-// arm: a nonzero --send that names the spawned agent is a spawned arm (prompt not delivered),
+// arm: a nonzero spawn whose failure document names the spawned agent is a spawned arm,
 // and a re-spawn first looks for the arm's session id in mu's agents and pi's transcripts. A
 // pinned fork re-reads the Goal (closed: nothing launches) inside the Close fence (spec
-// Amendments, w2fix3), and once mural's shutdown begins (the fence's signal) spawns no further
-// arm and SIGINTs a pending one. mu's `delivery: "unknown"` is reported as unconfirmed (w2fix4).
+// Amendments, w2fix3). Once mural's shutdown begins (the fence's signal; `signal` for an
+// unpinned fork) no further arm spawns and a pending one is SIGINTed. mu's `delivery: "unknown"`
+// is reported as unconfirmed (w2fix4).
 import { randomUUID } from "node:crypto";
 import type { Hono } from "hono";
 import { formatLaunch, isRef, parseLaunch } from "../shared/conventions.js";
@@ -31,6 +34,7 @@ import {
   type ForkResultData,
   forkPosition,
   goalSessions,
+  landsBefore,
   MAX_ARMS,
   MAX_WORKTREE_ARMS,
   navigateEntry,
@@ -63,12 +67,10 @@ export interface SpawnArm {
   workstream: string;
   file: string;
   uuid: string;
-  /** Sent with `--send -`; absent: spawned bare, the prompt goes with `navigate`. */
-  prompt?: string;
   checkout: { kind: "cwd"; cwd: string } | { kind: "worktree"; root: string; base: string };
 }
 
-/** Step 2 of an entry-level fork: move the spawned arm to the entry, then send its prompt. */
+/** Step 2 of every fork arm: move the spawned arm to the entry, then send its prompt. */
 export interface NavigateArm {
   workstream: string;
   agent: string;
@@ -107,8 +109,10 @@ export interface ForkDeps {
   note(ws: string, id: string, text: string): Promise<ActionResult>;
   /** `signal`: mural's shutdown (the fence's); an aborted spawn is SIGINTed. */
   spawn(arm: SpawnArm, signal?: AbortSignal): Promise<ActionResult>;
-  /** `mu agent navigate` on a just-spawned arm; without it only leaf forks launch. */
+  /** `mu agent navigate` on a just-spawned arm; without it nothing forks. */
   navigate?(arm: NavigateArm, signal?: AbortSignal): Promise<ActionResult>;
+  /** mural's shutdown signal for an unpinned fork (a pinned one gets the fence's). */
+  signal?: () => AbortSignal | undefined;
   /**
    * Whether an arm's pre-minted session already exists (a mu agent runs `--session-id <uuid>`,
    * or pi wrote its transcript): asked before any re-spawn, so a retry never duplicates an arm.
@@ -142,7 +146,6 @@ export function spawnArgs(a: SpawnArm): string[] {
   args.push("--command", `pi --fork ${sq(a.file)} --session-id ${a.uuid}`);
   if (a.checkout.kind === "cwd") args.push("--cwd", a.checkout.cwd);
   else args.push("--worktree", "--root", a.checkout.root, "--from", a.checkout.base);
-  if (a.prompt !== undefined) args.push("--send", "-");
   args.push("--json");
   return args;
 }
@@ -175,7 +178,6 @@ export function createForkSpawner(
       timeout: T_SPAWN,
       maxBuffer: 1024 * 1024,
       env: buildEnv(o.env ?? process.env),
-      ...(arm.prompt !== undefined ? { input: arm.prompt } : {}),
       ...(signal ? { signal, killSignal: "SIGINT" as const } : {}),
     });
     if (out.errorCode === "ABORT_ERR")
@@ -237,13 +239,11 @@ export async function forkSession(d: ForkDeps, r: ForkCall): Promise<ActionResul
 
   const src = await d.source(r.sessionKey);
   if (typeof src === "string") return fail("unsupported", src);
-  // The selected entry, on the server's fresh read: the active leaf forks in one spawn; any
-  // other entry (or a user prompt) is reached with pi's navigateTree after the spawn.
-  const position = forkPosition(src.nodes, src.activeLeafId, r.entryId);
-  if (!position)
+  // The selected entry, on the server's fresh read; every arm reaches it with pi's navigateTree
+  // after its spawn, the active leaf included (the source may move on before an arm starts).
+  if (!forkPosition(src.nodes, src.activeLeafId, r.entryId))
     return fail("refused", `entry ${r.entryId} is not in the source transcript; nothing launched`);
-  if (position !== "leaf" && !d.navigate)
-    return fail("unsupported", "an entry-level fork needs `mu agent navigate`; nothing launched");
+  if (!d.navigate) return fail("unsupported", "a fork needs `mu agent navigate`; nothing launched");
 
   let checkout: SpawnArm["checkout"] = known?.checkout ?? { kind: "cwd", cwd: src.cwd };
   if (r.worktree && !known?.checkout) {
@@ -277,7 +277,7 @@ export async function forkSession(d: ForkDeps, r: ForkCall): Promise<ActionResul
       d.requests.delete(k);
     }
   }
-  if (!r.goal) return launchArms(d, r, p, src);
+  if (!r.goal) return launchArms(d, r, p, src, undefined, d.signal?.());
   const goal = r.goal;
   const run = (signal?: AbortSignal) => launchArms(d, r, p, src, goal, signal);
   // A pinned fork writes on the Goal: fenced against its Close like a split launch.
@@ -363,67 +363,26 @@ async function launchArms(
     }
     const closed = await open();
     if (closed) return closed;
-    const leaf = forkPosition(src.nodes, src.activeLeafId, r.entryId) === "leaf";
     const res = await d.spawn(
-      {
-        workstream: r.workstream,
-        file: src.file,
-        uuid: u,
-        ...(leaf ? { prompt: a.prompt } : {}),
-        checkout,
-      },
+      { workstream: r.workstream, file: src.file, uuid: u, checkout },
       signal,
     );
-    const data = (res.data ?? {}) as {
-      agent?: { name?: unknown };
-      send?: { delivered?: unknown; delivery?: unknown; error?: unknown; message?: unknown };
-    };
+    const data = (res.data ?? {}) as { agent?: { name?: unknown } };
     const agent = typeof data.agent?.name === "string" ? data.agent.name : undefined;
+    // A nonzero exit whose failure document names the spawned agent: the pane is up.
     if (!res.ok && !agent) {
       p.arms[index] = { ...base, status: "failed", message: res.message ?? res.code };
       continue;
     }
-    if (!leaf) {
-      p.arms[index] = await moveArm(d, r, a.prompt, src, base, agent, signal);
-      continue;
-    }
-    // A nonzero exit whose failure document names the spawned agent (mu: a failed --send keeps
-    // the spawn evidence in `data`): the pane is up, only the prompt did not land, unless mu
-    // says `delivery: "unknown"` (written, no reply): then it may have landed.
-    const delivered: boolean | "unknown" | undefined =
-      data.send?.delivery === "unknown"
-        ? "unknown"
-        : !res.ok
-          ? false
-          : typeof data.send?.delivered === "boolean"
-            ? data.send.delivered
-            : undefined;
-    const err = !res.ok
-      ? (res.message ?? res.code)
-      : typeof data.send?.error === "string"
-        ? data.send.error
-        : undefined;
-    p.arms[index] = {
-      ...base,
-      status: "spawned",
-      ...(agent ? { agent } : {}),
-      ...(delivered !== undefined ? { delivered } : {}),
-      ...(delivered === false
-        ? { message: res.ok ? (err ?? "prompt not delivered") : `prompt not delivered: ${err}` }
-        : delivered === "unknown"
-          ? {
-              message: `delivery unconfirmed (check the pane before re-sending)${err ? `: ${err}` : ""}`,
-            }
-          : {}),
-    };
+    p.arms[index] = await moveArm(d, r, a.prompt, src, base, agent, signal);
   }
   return done(d, r, p);
 }
 
 /**
- * Step 2 of an entry-level fork, on an arm whose pane is up: `mu agent navigate` to the entry
- * with the prompt. Every outcome is a spawned arm (a Retry never spawns it again); one that did
- * not move says so, with its prompt not sent.
+ * Step 2 of every fork arm, on an arm whose pane is up: `mu agent navigate` to the entry with
+ * the prompt. Every outcome is a spawned arm (a Retry never spawns it again), saying what is
+ * known: not moved and not sent, moved but not sent, or unconfirmed.
  */
 async function moveArm(
   d: ForkDeps,
@@ -448,8 +407,26 @@ async function moveArm(
     { workstream: r.workstream, agent, entryId: navigateEntry(src.nodes, r.entryId), prompt },
     signal,
   );
-  if (!res.ok) return notSent(res.message ?? res.code);
-  return { ...base, status: "spawned", agent, delivered: true };
+  if (res.ok) return { ...base, status: "spawned", agent, delivered: true };
+  const why = res.message ?? res.code;
+  const after = (res.data as { navigate?: unknown } | undefined)?.navigate;
+  if (after === "unknown")
+    return {
+      ...base,
+      status: "spawned",
+      agent,
+      delivered: "unknown",
+      message: `branch move / prompt delivery unconfirmed — check the pane before re-sending (mu: ${why})`,
+    };
+  if (after === "moved")
+    return {
+      ...base,
+      status: "spawned",
+      agent,
+      delivered: false,
+      message: `moved ${landsBefore(src.nodes[r.entryId] ?? { role: "assistant" }) ? "to just before" : "to"} entry ${r.entryId}, but the prompt was not sent (mu: ${why}); send it in its pane, or close it`,
+    };
+  return notSent(why);
 }
 
 function done(d: ForkDeps, r: ForkCall, p: ForkProgress): ActionResult {
@@ -510,6 +487,8 @@ export interface ForkRouteOptions {
   env?: NodeJS.ProcessEnv;
   /** The Close fence a pinned fork launches inside (the split launcher's). */
   fence?: ForkDeps["fence"];
+  /** mural's shutdown signal for unpinned forks (the split launcher's). */
+  signal?: ForkDeps["signal"];
 }
 
 /** mu's agents and pi's transcripts for an arm's pre-minted session id. */
@@ -540,8 +519,13 @@ function contextPosition(src: ForkSource, entry: string | undefined): Partial<Fo
   if (!id) return {};
   const position = forkPosition(src.nodes, src.activeLeafId, id);
   if (!position) return { entryUnknown: `entry ${id} is not in the source transcript` };
-  const root = position === "before" && src.nodes[id]?.parentId === null;
-  return { position, ...(root ? { fromRoot: true } : {}) };
+  if (position !== "before") return { position };
+  const n = src.nodes[id];
+  return {
+    position,
+    beforeRole: n?.role === "system" ? "system" : "user",
+    ...(n?.parentId === null ? { fromRoot: true } : {}),
+  };
 }
 
 /** `GET /api/fork/context` (dialog facts) and `POST /api/actions/fork`. */
@@ -640,6 +624,7 @@ export function registerForkRoutes(app: Hono, o: ForkRouteOptions): void {
             armExists: (u) => projectorArm(projector, u),
             goalOpen: (ws, id) => projectorGoalOpen(projector, ws, id),
             ...(o.fence ? { fence: o.fence } : {}),
+            ...(o.signal ? { signal: o.signal } : {}),
             git: o.git ?? defaultGit,
             mux,
             requests,

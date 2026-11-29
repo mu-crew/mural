@@ -79,7 +79,10 @@ export const SHORTCUT_SECTIONS: ShortcutSection[] = [
       ["p", "Promote this arm (at its answer entry) to a task blocking the pinned Goal"],
       ["R", "Relay this thread's latest answer to the thread it was forked from"],
       ["O", "Expand / collapse all work runs"],
-      ["f", "Fork conversation: whole session into N arms (copies full history)"],
+      [
+        "f",
+        "Fork from the selected turn (else the viewed leaf) into N arms: each copies full history, then moves there (pi /tree)",
+      ],
       ["Ctrl+Enter / ⌘Enter", "Send message"],
       ["Esc (composer)", "Abort & edit last prompt, else leave the box"],
       ["← / → (panel edge)", "Resize side panel"],

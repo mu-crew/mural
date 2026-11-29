@@ -2,14 +2,14 @@
 // split launcher and Hono app); only the fork arm's pane and pi are faked at the exec boundary:
 //   1  shutdown during a pinned fork Retry: no further arm spawns (the fence's signal reaches the
 //      spawn loop and the spawn's exec)
-//   2  mu's `delivery: "unknown"` on --send is reported as unconfirmed, not "not delivered", and
-//      the arm is never re-spawned
+//   2  mu's `delivery: "unknown"` on the arm's navigate --send is reported as unconfirmed, not
+//      "not delivered", and the arm is never re-spawned
 import { existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import { defaultExec, type ExecOptions, type ExecOutcome } from "../src/server/actions.js";
 import { createSessionAdapter } from "../src/server/adapters/session/index.js";
-import { createForkSpawner } from "../src/server/fork.js";
+import { createForkNavigator, createForkSpawner } from "../src/server/fork.js";
 import { createSplitLauncher, type SplitLauncher } from "../src/server/split.js";
 import type { ForkResultData } from "../src/shared/fork.js";
 import { stack } from "./fsj1a-stack.js";
@@ -86,7 +86,16 @@ function forkWorld(o: Parameters<typeof forkPane>[3] & { hold?: (n: number) => b
       launcher = createSplitLauncher({ mu, caller: "mural:w2fix4", env: m.env, pollMs: 0 });
       return launcher;
     },
-    app: { fork: { env: { MU_MUX: "rex" }, spawn: createForkSpawner({ exec, env: {} }) } },
+    app: {
+      fork: {
+        env: { MU_MUX: "rex" },
+        spawn: createForkSpawner({ exec, env: {} }),
+        navigate: createForkNavigator({
+          exec: (_f, a, opts) => pane.navigate(a, opts.input),
+          env: {},
+        }),
+      },
+    },
   });
   closers.push(async () => {
     held.release();
@@ -115,13 +124,13 @@ describe("1: shutdown during a pinned fork Retry spawns no further arm", () => {
 });
 
 describe("2: mu's delivery: unknown is unconfirmed, not undelivered", () => {
-  it("arm 2's --send is indeterminate: reported unconfirmed, Retry spawns nothing", async () => {
+  it("arm 2's navigate --send is indeterminate: reported unconfirmed, Retry spawns nothing", async () => {
     const w = forkWorld({ after: (n) => (n === 1 ? "unknown" : undefined) });
     const first = (await w.s.post("fork", body)) as Fork;
     const arm2 = first.data?.arms[1];
     expect(arm2).toMatchObject({ status: "spawned", delivered: "unknown", agent: "fork-2" });
-    expect(arm2?.message).toMatch(/delivery unconfirmed \(check the pane before re-sending\)/);
-    expect(arm2?.message).not.toMatch(/not delivered/);
+    expect(arm2?.message).toMatch(/delivery unconfirmed — check the pane before re-sending/);
+    expect(arm2?.message).not.toMatch(/not delivered|not sent|not moved/);
     const again = (await w.s.post("fork", body)) as Fork;
     expect(again.data?.arms.map((a) => a.status)).toEqual(["spawned", "spawned"]);
     expect(w.spawns).toHaveLength(2);

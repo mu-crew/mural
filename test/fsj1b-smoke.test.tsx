@@ -20,7 +20,7 @@ import { App } from "../src/client/App";
 import { ThreadView } from "../src/client/views/ThreadView";
 import { defaultExec, type Exec, type ExecOutcome } from "../src/server/actions.js";
 import { createSessionAdapter } from "../src/server/adapters/session/index.js";
-import { createForkSpawner } from "../src/server/fork.js";
+import { createForkNavigator, createForkSpawner } from "../src/server/fork.js";
 import { defaultGit } from "../src/server/landing.js";
 import { createSplitLauncher, type SplitLauncher } from "../src/server/split.js";
 import { parseJoin } from "../src/shared/conventions.js";
@@ -378,6 +378,10 @@ function forkWorld(o: { fail?: (n: number) => boolean } = {}) {
       fork: {
         env: { MU_MUX: "rex" },
         spawn: createForkSpawner({ exec: (_f, a, opts) => pane.spawn(a, opts.input), env: {} }),
+        navigate: createForkNavigator({
+          exec: (_f, a, opts) => pane.navigate(a, opts.input),
+          env: {},
+        }),
       },
     },
   });

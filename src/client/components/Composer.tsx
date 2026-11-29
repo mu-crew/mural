@@ -164,16 +164,23 @@ interface Props {
   blocked?: boolean;
   /**
    * Viewing a historical /tree branch: review Send, Abort and the model are disabled. A live pi
-   * agent can be moved onto it ("Continue here": `mu agent navigate` to `historicalEntry`, with
-   * the message when there is one); any session can be forked from it (`onForkHere`).
+   * agent can be moved onto it ("Continue here & send": `mu agent navigate` to
+   * `historicalEntry` with the message, never without one: pi writes nothing to the session
+   * file for a bare move, so mural would go on showing the old branch as active); any session
+   * can be forked from it (`onForkHere`).
    */
   historical?: boolean;
-  /** The raw entry "Continue here" navigates to (the viewed branch's leaf). */
+  /** The raw entry "Continue here & send" navigates to (the viewed branch's leaf). */
   historicalEntry?: string | undefined;
+  /**
+   * The viewed branch ends on a user prompt / custom message: pi's /tree lands BEFORE it, so
+   * continuing (or forking) drops that entry from what the agent continues from.
+   */
+  historicalBefore?: { id: string; role: "user" | "system" } | undefined;
   /** Opens the fork dialog at the viewed branch's leaf. */
   onForkHere?: (() => void) | undefined;
-  /** "Continue here" succeeded; `sent`: a message went too (the live branch now moves there). */
-  onContinued?: ((sent: boolean) => void) | undefined;
+  /** "Continue here & send" succeeded: the live branch now moves to the viewed one. */
+  onContinued?: (() => void) | undefined;
   comments?: InlineComment[];
   /** Turn ids in the current view; comments whose turn is absent show as detached. */
   turnOrder?: string[];
@@ -211,6 +218,7 @@ export function Composer({
   blocked = false,
   historical = false,
   historicalEntry,
+  historicalBefore,
   onForkHere,
   onContinued,
   comments = [],
@@ -278,18 +286,15 @@ export function Composer({
     return r;
   };
 
-  /** `mu agent navigate` to the viewed branch; with the box's message, sent on that branch. */
-  const continueHere = () => {
+  const hasMessage = !!text.trim() || paste.images.length > 0;
+  /** `mu agent navigate` to the viewed branch with the box's message, sent on that branch. */
+  const continueHere = async () => {
     const msg = withImageRefs(text, paste.images);
-    const body = {
-      target,
-      entryId: historicalEntry,
-      ...(msg.trim() ? { text: msg } : {}),
-    };
-    return run("navigate", body, () => {
+    if (!msg.trim()) return;
+    await run("navigate", { target, entryId: historicalEntry, text: msg }, () => {
       setText("");
       paste.clear();
-      onContinued?.(!!body.text);
+      onContinued?.();
     });
   };
   const send = () => {
@@ -364,21 +369,31 @@ export function Composer({
             className="mb-2 rounded border border-yellow-500/40 bg-yellow-500/10 px-2 py-1 text-xs text-yellow-300"
           >
             {HISTORICAL_BANNER}
+            {historicalBefore && (
+              <span data-historical-before className="mt-1 block text-amber-200">
+                This branch ends on a{" "}
+                {historicalBefore.role === "user" ? "user prompt" : "system message"} (
+                {historicalBefore.id}): pi's /tree lands before it, so continuing or forking here
+                goes on without that entry.
+              </span>
+            )}
             <span className="mt-1 flex flex-wrap items-center gap-1.5">
               {canContinue && (
                 <button
                   type="button"
                   data-action="continue-here"
-                  disabled={busy || working}
+                  disabled={busy || working || !hasMessage}
                   onClick={() => void continueHere()}
                   title={
                     working
                       ? "The agent is busy: pi's /tree refuses while it runs"
-                      : "mu agent navigate: move the agent onto this branch (pi /tree, no summary); with a message, send it there"
+                      : !hasMessage
+                        ? "Type the message to send on this branch first (a bare move would not show here)"
+                        : "mu agent navigate: move the agent onto this branch (pi /tree, no summary) and send your message there"
                   }
                   className="rounded border border-yellow-500/60 px-2 py-0.5 text-yellow-100 hover:bg-yellow-500/15 disabled:opacity-40"
                 >
-                  {text.trim() ? "Continue here & send" : "Continue here"}
+                  Continue here & send
                 </button>
               )}
               {onForkHere && (

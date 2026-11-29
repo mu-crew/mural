@@ -580,14 +580,16 @@ export function createApp(opts: AppOptions): Hono {
       return bad(c, "need { target, model, effort? }");
     return c.json(await projector.model(t, b.model, b.effort as string | undefined));
   });
-  // Slice 3 "Continue here": move a live idle pi agent to a historical /tree entry (pi's
-  // navigateTree over mu's ctl socket), then send `text` on that branch when given.
+  // Slice 3 "Continue here & send": move a live idle pi agent to a historical /tree entry (pi's
+  // navigateTree over mu's ctl socket), then send `text` on that branch.
   app.post("/api/actions/navigate", async (c) => {
     const b = await body(c);
     const t = parseTarget(b?.target);
-    if (!b || !t || !str(b.entryId) || !(b.text === undefined || str(b.text)))
-      return bad(c, "need { target, entryId, text? }");
-    return c.json(await projector.navigate(t, b.entryId, b.text as string | undefined));
+    // Always with text: pi writes nothing to the session file for a bare move, so mural (which
+    // reads the file) would keep showing the old branch as active while pi sits on another.
+    if (!b || !t || !str(b.entryId) || !str(b.text))
+      return bad(c, "need { target, entryId, text } (Continue here always sends a message)");
+    return c.json(await projector.navigate(t, b.entryId, b.text));
   });
   app.post("/api/actions/promote", async (c) => {
     const b = await body(c);
@@ -687,7 +689,12 @@ export function createApp(opts: AppOptions): Hono {
     git,
     ...opts.fork,
     projector,
-    ...(split ? { fence: (goal, label, fn) => split.fenceLaunch(goal, label, fn) } : {}),
+    ...(split
+      ? {
+          fence: (goal, label, fn) => split.fenceLaunch(goal, label, fn),
+          signal: () => split.signal,
+        }
+      : {}),
   });
 
   app.all("/api/*", (c) => c.json({ error: "not found" }, 404));

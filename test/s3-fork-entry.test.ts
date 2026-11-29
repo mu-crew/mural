@@ -1,6 +1,6 @@
-// Slice 3 entry-level fork at the argv boundary (fake exec): a fork at the active leaf stays one
-// `mu agent spawn … --send -`; a fork at any other entry, or before a user prompt, spawns without
-// --send and then moves the arm with `mu agent navigate <arm> -w <ws> --entry <id> --send -`
+// Slice 3 entry-level fork at the argv boundary (fake exec): every fork (the active leaf too,
+// s3fix) spawns without --send and then moves the arm with
+// `mu agent navigate <arm> -w <ws> --entry <id> --send -`
 // (pi /tree semantics: a user entry lands before that prompt). Shutdown between the two steps
 // sends nothing, and a navigate that fails after the spawn is a spawned arm: Retry never
 // spawns a second pane for it.
@@ -144,13 +144,14 @@ describe("forkPosition (pi navigateTree semantics)", () => {
 });
 
 describe("entry-level fork: spawn without --send, then mu agent navigate", () => {
-  it("at the active leaf: one spawn with --send - (unchanged)", async () => {
+  it("at the active leaf: bare spawn, then navigate to the leaf (s3fix: never spawn --send)", async () => {
     const x = fakeExec();
     const r = await forkSession(deps(x.exec), req({ entryId: "a2" }));
     expect(r.ok).toBe(true);
-    expect(x.calls).toHaveLength(1);
-    expect(x.calls[0]?.args.slice(-3)).toEqual(["--send", "-", "--json"]);
-    expect(x.calls[0]?.input).toBe("try A");
+    expect(x.calls.map((c) => [c.args, c.input])).toEqual([
+      [bareSpawn(U[0] as string), undefined],
+      [navArgv("a2"), "try A"],
+    ]);
   });
 
   it("at a non-leaf assistant entry: navigates to its last folded entry (after its tool result)", async () => {

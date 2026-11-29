@@ -148,6 +148,26 @@ function messageOf(o: ExecOutcome, json: Record<string, unknown> | null): string
   return o.stderr.trim() || o.stdout.trim() || `exit ${o.code}`;
 }
 
+/**
+ * What a failed `mu agent navigate` left behind, when it is not "nothing happened":
+ * - `moved`: pi moved the leaf, then its send of the text failed (mu: "moved to entry …, but the
+ *   text was not sent");
+ * - `unknown`: mu cannot know (its `delivery: "unknown"` / AgentSendIndeterminateError, pi's
+ *   "navigate timed out" after which the move and its prompt may still run, a text whose run
+ *   did not start in time, or mural's own exec timeout).
+ * Undefined: a definite refusal (busy, unknown entry, no ctl): not moved, not sent.
+ */
+function navigateFailure(o: ExecOutcome, r: ActionResult): "moved" | "unknown" | undefined {
+  if (r.code === "timeout") return "unknown";
+  const json = parseJson(o.stdout);
+  if (json?.delivery === "unknown" || json?.error === "AgentSendIndeterminateError")
+    return "unknown";
+  const m = r.message ?? "";
+  if (/navigate timed out|but the text's run did not start in time/.test(m)) return "unknown";
+  if (/moved to entry \S+, but the text was not sent/.test(m)) return "moved";
+  return undefined;
+}
+
 /** mu exit-code classes (Spike 3). */
 export function mapMu(o: ExecOutcome, verb: "send" | "answer" | "abort" | "write"): ActionResult {
   const tf = transportFailure(o, "mu");
@@ -497,9 +517,16 @@ export function createCliActions(options: CliActionsOptions = {}): CliActions {
       if (text !== undefined) args.push("--send", "-");
       args.push("--json");
       const out = await run(mu, args, T_NAVIGATE, text, o.signal);
+      // SIGINTed mid-call: mu may already have written the op to the agent's ctl socket.
       if (out.errorCode === "ABORT_ERR")
-        return fail("refused", "mural is shutting down: the pending navigate was aborted");
-      return mapMu(out, "write");
+        return fail(
+          "refused",
+          "mural is shutting down: the pending navigate was aborted (it may still have landed)",
+          { data: { navigate: "unknown" } },
+        );
+      const r = mapMu(out, "write");
+      const after = r.ok ? undefined : navigateFailure(out, r);
+      return after ? { ...r, data: { ...(r.data ?? {}), navigate: after } } : r;
     },
     async promote(p) {
       const bad =

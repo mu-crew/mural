@@ -3,8 +3,10 @@
 // route seam (no panes in tests; its argv is covered in fork-actions.test.ts).
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
+import type { MuAdapter } from "../src/server/adapters/mu.js";
 import { createSessionAdapter } from "../src/server/adapters/session/index.js";
 import type { NavigateArm, SpawnArm } from "../src/server/fork.js";
+import type { SplitLauncher } from "../src/server/split.js";
 import type { ActionResult } from "../src/shared/types";
 import { stack } from "./fsj1a-stack.js";
 import { mkTmp } from "./tmp.js";
@@ -44,18 +46,40 @@ export function forkStack(o: {
   deep?: boolean;
   /** A historical /tree branch off e2 (b3 user -> b4 assistant), written before e3. */
   branch?: boolean;
+  /** A historical /tree branch off e2 ending on an unanswered prompt (b3 user), before e3. */
+  branchUser?: boolean;
+  /** A mu-return custom message r5 (a `system` turn) off e2, written before e3. */
+  custom?: boolean;
   /** Spawn attempt n (0-based, across requests) fails when this returns true. */
   failSpawn?: (attempt: number) => boolean;
+  /** The split launcher (its Close fence and shutdown signal reach the fork route). */
+  split?: (mu: MuAdapter) => SplitLauncher;
 }) {
   const dir = mkTmp("mural-fork-");
   const files = new Map<string, string>();
   const src = join(dir, `2026-11-28T00-00-00-000Z_${SRC}.jsonl`);
-  const srcEntries: { id: string; parentId: string | null; message?: { role: string } }[] = [
+  const relayEntry = {
+    type: "custom_message",
+    customType: "mu-return",
+    content: "a relayed result",
+    display: true,
+    id: "r5",
+    parentId: "e2",
+    timestamp: T,
+  };
+  const srcEntries: {
+    id: string;
+    parentId: string | null;
+    type?: string;
+    message?: { role: string };
+  }[] = [
     msg("e1", null, "user", "plan it"),
     msg("e2", "e1", "assistant", "here is a plan"),
     ...(o.branch
       ? [msg("b3", "e2", "user", "other idea"), msg("b4", "b3", "assistant", "other answer")]
       : []),
+    ...(o.branchUser ? [msg("b3", "e2", "user", "unanswered idea")] : []),
+    ...(o.custom ? [relayEntry] : []),
     ...(o.deep
       ? [msg("e3", "e2", "user", "refine it"), msg("e4", "e3", "assistant", "refined plan")]
       : []),
@@ -77,6 +101,7 @@ export function forkStack(o: {
     tasks: [{ id: "a", status: "OPEN" }],
     session: createSessionAdapter(),
     resolveSessionFile: (id) => files.get(id),
+    ...(o.split ? { split: o.split } : {}),
     app: {
       fork: {
         env: { MU_MUX: "rex" },
@@ -86,26 +111,23 @@ export function forkStack(o: {
           launchedAfterNote.push(
             !!s.tasks.get("g")?.notes.some((n) => n.text.startsWith("LAUNCH [v1]")),
           );
-          // pi wrote this arm's transcript as it started (header lineage to the source), its
-          // prompt on the copied leaf. An arm spawned without a prompt waits for `navigate`.
-          if (spawned.length === o.writeChildOf && arm.prompt !== undefined)
-            child(arm.uuid, srcEntries[srcEntries.length - 1]?.id ?? null, arm.prompt);
+          // Spawned bare: the arm's prompt goes with `navigate` (pi writes the child then).
           spawned.push(arm);
-          return {
-            ok: true,
-            code: "ok",
-            data: { agent: { name: "fork" }, send: { delivered: true } },
-          };
+          return { ok: true, code: "ok", data: { agent: { name: "fork" } } };
         },
         // `mu agent navigate` on the arm just spawned: pi's navigateTree moves the leaf (a user
-        // entry: to its parent, prompt 1's: to the root), then the prompt lands there.
+        // or custom message entry: to its parent, prompt 1's: to the root), then the prompt.
         navigate: async (n): Promise<ActionResult> => {
           navigated.push(n);
           const arm = spawned[spawned.length - 1];
           const e = srcEntries.find((x) => x.id === n.entryId);
           if (!arm || !e) return { ok: false, code: "failed", message: "entry not found" };
           if (spawned.length - 1 === o.writeChildOf)
-            child(arm.uuid, e.message?.role === "user" ? e.parentId : e.id, n.prompt);
+            child(
+              arm.uuid,
+              e.message?.role === "user" || e.type === "custom_message" ? e.parentId : e.id,
+              n.prompt,
+            );
           return { ok: true, code: "ok", data: { entryId: n.entryId, state: "busy" } };
         },
       },

@@ -137,10 +137,11 @@ export function BranchMark({ count }: { count: number }) {
   );
 }
 
-export function ForkMark({ origin }: { origin?: string | undefined }) {
+/** A fork's origin entry; `root`: its own branch starts at the root (forked before prompt 1). */
+export function ForkMark({ origin, root }: { origin?: string | undefined; root?: boolean }) {
   return (
     <span data-mark="fork">
-      {GLYPH.fork} {origin ?? "fork point unknown"}
+      {GLYPH.fork} {origin ?? (root ? "from root" : "fork point unknown")}
     </span>
   );
 }

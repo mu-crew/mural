@@ -220,7 +220,8 @@ const armTree = (): ConversationTree => ({
   harness: "pi",
   capability: "tree",
   resolution: "ctl",
-  forkedFrom: { sessionKey: SRC, sessionRef: "/s/src.jsonl" },
+  // Forked at a1: u2 -> a2 is the arm's own branch (an unknown fork point has no answer).
+  forkedFrom: { sessionKey: SRC, sessionRef: "/s/src.jsonl", nodeId: "a1" },
   rootIds: ["u1"],
   activeLeafId: "a2",
   nodes: {

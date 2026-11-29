@@ -45,13 +45,17 @@ describe("pinned fork on the real projector", () => {
   });
 
   it("LAUNCH then spawn; the Goal shows the arms dashed as launch requested", async () => {
-    const { s, spawned, dir, launchedAfterNote } = setup({ linked: true });
+    const { s, spawned, navigated, dir, launchedAfterNote } = setup({ linked: true });
     const r = await fork(s, body);
     expect(r.ok).toBe(true);
     expect(launchedAfterNote).toEqual([true, true]);
-    expect(spawned.map((a) => [a.file.endsWith(`${SRC}.jsonl`), a.prompt, a.checkout])).toEqual([
-      [true, "try A", { kind: "cwd", cwd: dir }],
-      [true, "try B", { kind: "cwd", cwd: dir }],
+    expect(spawned.map((a) => [a.file.endsWith(`${SRC}.jsonl`), a.checkout])).toEqual([
+      [true, { kind: "cwd", cwd: dir }],
+      [true, { kind: "cwd", cwd: dir }],
+    ]);
+    expect(navigated.map((n) => [n.entryId, n.prompt])).toEqual([
+      ["e2", "try A"],
+      ["e2", "try B"],
     ]);
     const arms = r.data?.arms ?? [];
     expect(arms.map((a) => a.uuid)).toEqual(spawned.map((a) => a.uuid));

@@ -1,8 +1,8 @@
 // @vitest-environment happy-dom
 // @vitest-environment-options {"url":"http://localhost:4317/"}
 // Slice 3 UI over the real projector + app (test/fork-stack.ts): fork from any turn (Prompt Rail
-// "Fork from here", `f` on a selected turn) and historical /tree branch revival ("Continue here"
-// moves a live idle pi agent with `mu agent navigate`; "Fork from here" opens the fork dialog at
+// "Fork from here", `f` on a selected turn) and historical /tree branch revival ("Continue here &
+// send" moves a live idle pi agent with `mu agent navigate`; "Fork from here" opens the dialog at
 // the branch's leaf on any session). Esc closes only the topmost layer.
 import { act } from "react";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -60,7 +60,7 @@ describe("Prompt Rail: fork from any prompt", () => {
     expect(q("[data-source]")?.textContent).toContain("@ e3");
     expect(q("[data-fork-refused]")).toBeNull();
     await submitFork();
-    expect(spawned.map((a) => a.prompt)).toEqual([undefined]);
+    expect(spawned).toHaveLength(1);
     expect(navigated.map((n) => [n.entryId, n.prompt])).toEqual([["e3", "try A"]]);
     // Esc closes only the dialog: the rail and the thread stay.
     await key("Escape");
@@ -102,15 +102,15 @@ describe("`f` on a selected turn", () => {
     expect(q("[data-fork-entry]")).toBeNull(); // the disabled pi ask #12 button is gone
   });
 
-  it("the active leaf: whole-session fork at the leaf (one spawn with the prompt)", async () => {
+  it("the active leaf: whole-session fork at the leaf (bare spawn, then navigate to the leaf)", async () => {
     const { spawned, navigated } = forkStack({ linked: false, deep: true });
     await openThread();
     await key("f");
     await until(() => !!q("[data-fork-position]"));
     expect(q("[data-fork-position]")?.textContent).toMatch(/at the active leaf/);
     await submitFork();
-    expect(spawned.map((a) => a.prompt)).toEqual(["try A"]);
-    expect(navigated).toEqual([]);
+    expect(spawned).toHaveLength(1);
+    expect(navigated.map((n) => [n.entryId, n.prompt])).toEqual([["e4", "try A"]]);
   });
 });
 
@@ -129,21 +129,18 @@ describe("historical branch: Continue here / Fork from here", () => {
     <ThreadView sessionKey={`pi:${SRC}`} initialLeafId="b4" {...o} />
   );
 
-  it("a live idle pi agent: Continue here switches branch (no prompt) or sends on it", async () => {
+  it("a live idle pi agent: Continue here & send moves it and sends on that branch", async () => {
     const { navs } = setup();
     await mount(view({ target, agentState: "idle" }));
     await until(() => !!q("[data-banner=historical]"));
     expect(q("[data-banner=historical]")?.textContent).not.toMatch(/read-only/);
-    const go = q("[data-action=continue-here]") as HTMLButtonElement;
-    expect(go.disabled).toBe(false);
-    await click("[data-action=continue-here]");
-    await until(() => navs.length === 1);
-    expect(navs[0]).toEqual([target, "b4", undefined]);
+    // Never a bare move (s3fix): pi writes nothing for it, so the button waits for a message.
+    expect((q("[data-action=continue-here]") as HTMLButtonElement).disabled).toBe(true);
     // With a message: navigate + send on that branch, from the box (⌘↵ path = the send button).
     await fill("Message", "carry on from the other idea");
     await click("[data-action=send]");
-    await until(() => navs.length === 2);
-    expect(navs[1]).toEqual([target, "b4", "carry on from the other idea"]);
+    await until(() => navs.length === 1);
+    expect(navs[0]).toEqual([target, "b4", "carry on from the other idea"]);
   });
 
   it("a busy agent cannot be moved; Fork from here still works", async () => {

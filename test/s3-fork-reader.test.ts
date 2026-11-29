@@ -129,7 +129,7 @@ describe("entry-level fork on the real projector", () => {
       });
       const r = (await s.post("fork", body(entry))) as Fork;
       expect(r.ok).toBe(true);
-      expect(spawned.map((a) => a.prompt)).toEqual([undefined, undefined]);
+      expect(spawned).toHaveLength(2);
       expect(navigated.map((n) => [n.entryId, n.prompt])).toEqual([
         [entry, "try A"],
         [entry, "try B"],

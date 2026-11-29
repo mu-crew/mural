@@ -47,24 +47,43 @@ export function relayIdOf(text: string): string | null {
 /**
  * Latest assistant answer at or above `from` (an immutable ref's entry), else on the active
  * branch (walk up from the active leaf). An entry the transcript lacks has no answer.
- * A fork's history up to its fork point (`forkedFrom.nodeId`) is the parent's, copied: the
- * walk stops there, so an arm that has not answered yet has no answer. A fork whose own branch
- * starts at the root (`forkedFrom.atRoot`, before prompt 1) inherits nothing on that branch.
+ * A fork (`pi --fork`) copies the parent's WHOLE tree: only the arm's own branch is its own. That
+ * branch hangs off the fork point (`forkedFrom.nodeId`, or the root for `forkedFrom.atRoot`)
+ * and starts at the active branch's first turn below it (the reader finds the fork point on
+ * that same branch). An answer counts only when its walk up reaches that first own turn, so
+ * copied ancestors, copied siblings and other copied roots never pass as the arm's; an arm that
+ * has not answered yet has none. A fork whose fork point is unknown has no answer at all.
  */
 export function latestAnswerNode(
   t: Pick<ConversationTree, "activeLeafId" | "nodes" | "forkedFrom">,
   from?: string,
 ): { id: string; text: string } | null {
-  const inherited = new Set<string>();
-  for (
-    let id = t.forkedFrom?.nodeId;
-    id && !inherited.has(id);
-    id = t.nodes[id]?.parentId ?? undefined
-  )
-    inherited.add(id);
+  const f = t.forkedFrom;
+  let own: string | undefined;
+  if (f) {
+    if (!f.nodeId && !f.atRoot) return null;
+    const cut = f.nodeId ?? null;
+    const seen = new Set<string>();
+    for (let n = t.activeLeafId ? t.nodes[t.activeLeafId] : undefined; n && !seen.has(n.id); ) {
+      if (n.id === cut) break;
+      seen.add(n.id);
+      if ((n.parentId ?? null) === cut) {
+        own = n.id;
+        break;
+      }
+      n = n.parentId ? t.nodes[n.parentId] : undefined;
+    }
+    if (!own) return null;
+  }
   const start = from ?? t.activeLeafId;
-  for (let n = start ? t.nodes[start] : undefined; n && !inherited.has(n.id); ) {
-    if (n.role === "assistant" && !n.retracted && n.text.trim()) return { id: n.id, text: n.text };
+  let answer: { id: string; text: string } | null = null;
+  const seen = new Set<string>();
+  for (let n = start ? t.nodes[start] : undefined; n && !seen.has(n.id); ) {
+    seen.add(n.id);
+    if (!answer && n.role === "assistant" && !n.retracted && n.text.trim())
+      answer = { id: n.id, text: n.text };
+    // Not a fork: the first answer up. A fork: only one at or below its first own turn.
+    if (own ? n.id === own : answer) return answer;
     n = n.parentId ? t.nodes[n.parentId] : undefined;
   }
   return null;

@@ -563,10 +563,12 @@ export function buildTree(
   if (typeof header?.parentSession === "string") {
     // The TurnNode owning the fork point, by the same rule as activeLeafId: a source ending
     // on session_info / custom (namesession) / model entries forked at the turn they follow.
+    // A known fork point no turn precedes (null, or pi's model_change / thinking_level_change /
+    // system preamble before prompt 1, where navigating before prompt 1 lands) is the root.
     const origin = forkOriginEntry ? resolve(forkOriginEntry) : null;
     tree.forkedFrom = {
       sessionRef: header.parentSession,
-      ...(origin ? { nodeId: origin } : forkOriginEntry === null ? { atRoot: true } : {}),
+      ...(origin ? { nodeId: origin } : forkOriginEntry !== undefined ? { atRoot: true } : {}),
     };
   }
   if (degraded.length) tree.degraded = degraded;

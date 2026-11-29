@@ -1,10 +1,17 @@
 // `f` whole-session fork, asserted at the argv boundary (fake exec): LAUNCH [v1] is written
 // on the pinned Goal before any spawn, every session uuid is minted before the first CLI call,
-// a selected entry the source transcript lacks is refused, and worktrees are opt-in and capped.
+// each arm spawns bare and gets its prompt with `mu agent navigate` (s3fix), a selected entry
+// the source transcript lacks is refused, and worktrees are opt-in and capped.
 // (Entry-level forks: test/s3-fork-entry.test.ts.)
 import { describe, expect, it } from "vitest";
 import { createCliActions, type Exec, type ExecOptions } from "../src/server/actions.js";
-import { createForkSpawner, type ForkDeps, forkMux, forkSession } from "../src/server/fork.js";
+import {
+  createForkNavigator,
+  createForkSpawner,
+  type ForkDeps,
+  forkMux,
+  forkSession,
+} from "../src/server/fork.js";
 import type { Git } from "../src/server/landing.js";
 import { parseLaunch } from "../src/shared/conventions.js";
 import type { ForkRequest, ForkResultData } from "../src/shared/fork.js";
@@ -32,13 +39,15 @@ function fakeExec(reply: (args: string[], n: number) => { code: number; stdout: 
   return { exec, calls };
 }
 function ok(args: string[]) {
-  if (args[0] === "agent")
+  if (args[1] === "spawn")
     return {
       code: 0,
-      stdout: JSON.stringify({
-        ok: true,
-        data: { agent: { name: "fork" }, ctl: "ok", send: { delivered: true } },
-      }),
+      stdout: JSON.stringify({ ok: true, data: { agent: { name: "fork" }, ctl: "ok" } }),
+    };
+  if (args[1] === "navigate")
+    return {
+      code: 0,
+      stdout: JSON.stringify({ ok: true, data: { entryId: "e2", state: "busy" } }),
     };
   return { code: 0, stdout: JSON.stringify({ ok: true, data: {} }) };
 }
@@ -66,6 +75,7 @@ function deps(exec: Exec, over: Partial<ForkDeps> = {}): ForkDeps & { minted: nu
     goalKnows: async () => true,
     note: (ws, id, text) => cli.taskNote(ws, id, text),
     spawn: createForkSpawner({ exec, env: {} }),
+    navigate: createForkNavigator({ exec, env: {} }),
     git,
     uuid: () => U[i++] as string,
     setId: () => "fork-t1",
@@ -94,10 +104,9 @@ const spawnArgv = (uuid: string) => [
   `pi --fork '/s/2026_${SRC}.jsonl' --session-id ${uuid}`,
   "--cwd",
   "/repo/sub",
-  "--send",
-  "-",
   "--json",
 ];
+const navArgv = ["agent", "navigate", "fork", "-w", "w", "--entry", "e2", "--send", "-", "--json"];
 
 describe("fork: LAUNCH then spawn", () => {
   it("writes LAUNCH [v1] on the pinned Goal before spawning one pane per arm", async () => {
@@ -107,7 +116,9 @@ describe("fork: LAUNCH then spawn", () => {
     expect(x.calls.map((c) => c.args.slice(0, 2).join(" "))).toEqual([
       "task note",
       "agent spawn",
+      "agent navigate",
       "agent spawn",
+      "agent navigate",
     ]);
     const note = x.calls[0] as Call;
     expect(note.file).toBe("mu");
@@ -123,8 +134,12 @@ describe("fork: LAUNCH then spawn", () => {
     );
     // The note is the strict convention the Goal reads back.
     expect(parseLaunch({ author: "mural", text: note.input as string }, () => true)).not.toBeNull();
-    expect(x.calls[1]).toEqual({ file: "mu", args: spawnArgv(U[0] as string), input: "try A" });
-    expect(x.calls[2]).toEqual({ file: "mu", args: spawnArgv(U[1] as string), input: "try B" });
+    expect(x.calls.slice(1)).toEqual([
+      { file: "mu", args: spawnArgv(U[0] as string) },
+      { file: "mu", args: navArgv, input: "try A" },
+      { file: "mu", args: spawnArgv(U[1] as string) },
+      { file: "mu", args: navArgv, input: "try B" },
+    ]);
     const d = r.data as ForkResultData;
     expect(d.launch).toEqual({ workstream: "w", id: "g" });
     expect(d.mux).toBe("tmux");
@@ -147,7 +162,7 @@ describe("fork: LAUNCH then spawn", () => {
     expect(seen).toEqual([0, 0]);
     // The slot uuid is the child's --session-id.
     expect(x.calls[0]?.input).toContain(`slot 2: thread:pi:${U[1]}`);
-    expect(x.calls[2]?.args).toContain(`pi --fork '/s/2026_${SRC}.jsonl' --session-id ${U[1]}`);
+    expect(x.calls[3]?.args).toContain(`pi --fork '/s/2026_${SRC}.jsonl' --session-id ${U[1]}`);
   });
 
   it("launches nothing when the LAUNCH note fails", async () => {
@@ -173,18 +188,18 @@ describe("fork: LAUNCH then spawn", () => {
     expect(x.calls).toHaveLength(0);
   });
 
-  it("an unpinned fork writes nothing to mu and only spawns", async () => {
+  it("an unpinned fork writes nothing to mu and only spawns (and navigates) its arms", async () => {
     const x = fakeExec();
     const { goal: _g, ...rest } = req();
     const r = await forkSession(deps(x.exec), rest);
     expect(r.ok).toBe(true);
-    expect(x.calls.map((c) => c.args[0])).toEqual(["agent", "agent"]);
+    expect(x.calls.map((c) => c.args[1])).toEqual(["spawn", "navigate", "spawn", "navigate"]);
     expect((r.data as ForkResultData).launch).toBeUndefined();
   });
 
   it("reports each arm: spawned, or failed with mu's message", async () => {
     const x = fakeExec((args, n) =>
-      args[0] === "agent" && n === 3
+      args[1] === "spawn" && n === 4
         ? { code: 4, stdout: JSON.stringify({ ok: false, message: "pane create failed: boom" }) }
         : ok(args),
     );
@@ -198,23 +213,17 @@ describe("fork: LAUNCH then spawn", () => {
 
   it("an undelivered prompt is reported on a spawned arm", async () => {
     const x = fakeExec((args) =>
-      args[0] === "agent"
-        ? {
-            code: 0,
-            stdout: JSON.stringify({
-              data: { agent: { name: "fork-2" }, send: { delivered: false, error: "no ack" } },
-            }),
-          }
-        : ok(args),
+      args[1] === "spawn"
+        ? { code: 0, stdout: JSON.stringify({ ok: true, data: { agent: { name: "fork-2" } } }) }
+        : args[1] === "navigate"
+          ? { code: 4, stdout: JSON.stringify({ ok: false, message: "agent fork-2 is busy" }) }
+          : ok(args),
     );
     const { goal: _g, ...rest } = req({ arms: [{ prompt: "p" }] });
     const r = await forkSession(deps(x.exec), rest);
-    expect((r.data as ForkResultData).arms[0]).toMatchObject({
-      status: "spawned",
-      agent: "fork-2",
-      delivered: false,
-      message: "no ack",
-    });
+    const arm = (r.data as ForkResultData).arms[0];
+    expect(arm).toMatchObject({ status: "spawned", agent: "fork-2", delivered: false });
+    expect(arm?.message).toMatch(/busy.*prompt was not sent/);
   });
 
   it("quotes the source file for the pane shell", async () => {
@@ -268,6 +277,7 @@ describe("fork: worktrees are opt-in and capped", () => {
     const x = fakeExec();
     await forkSession(deps(x.exec), req());
     for (const c of x.calls.slice(1)) expect(c.args).not.toContain("--worktree");
+    expect(x.calls[1]?.args).toContain("--cwd");
   });
 
   it("opt-in: --worktree --root <repo> --from <HEAD sha> per arm (no --cwd), recorded on LAUNCH", async () => {
@@ -301,6 +311,7 @@ describe("fork: worktrees are opt-in and capped", () => {
       deps(x.exec, { git: async () => ({ code: 128, stdout: "" }) }),
       req({ worktree: true }),
     );
+    expect(r.message).toMatch(/not a git checkout/);
     expect(r).toMatchObject({ ok: false, code: "refused" });
     expect(x.calls).toHaveLength(0);
   });

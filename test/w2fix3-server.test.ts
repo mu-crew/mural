@@ -2,7 +2,7 @@
 // an agent, mu's spawn or pi does on its own through the real SDK), the real adapter, projector
 // and Hono app; only the fork arm's pane and pi are faked at the exec boundary (test/real-mu.ts):
 //   1  S6: a re-spawned namesake in the SAME workstream never backs the old claimant's close
-//   2  fork Retry never duplicates an arm: mu's spawn evidence on a nonzero --send is kept, and
+//   2  fork Retry never duplicates an arm: mu's spawn evidence on a nonzero spawn is kept, and
 //      an arm whose pre-minted uuid is in mu's agents or has a transcript is not spawned again
 //   3  fork Retry re-reads the Goal (closed: nothing spawned) and shares the Close fence
 import { writeFileSync } from "node:fs";
@@ -21,7 +21,7 @@ import {
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import type { ExecOutcome } from "../src/server/actions.js";
 import { createSessionAdapter } from "../src/server/adapters/session/index.js";
-import { createForkSpawner } from "../src/server/fork.js";
+import { createForkNavigator, createForkSpawner } from "../src/server/fork.js";
 import { createSplitLauncher, type SplitLauncher } from "../src/server/split.js";
 import type { ForkResultData } from "../src/shared/fork.js";
 import { landingRepo, stack } from "./fsj1a-stack.js";
@@ -180,7 +180,16 @@ function forkWorld(o: Parameters<typeof forkPane>[3] & { hold?: (n: number) => b
       launcher = createSplitLauncher({ mu, caller: "mural:w2fix3", env: m.env, pollMs: 0 });
       return launcher;
     },
-    app: { fork: { env: { MU_MUX: "rex" }, spawn: createForkSpawner({ exec, env: {} }) } },
+    app: {
+      fork: {
+        env: { MU_MUX: "rex" },
+        spawn: createForkSpawner({ exec, env: {} }),
+        navigate: createForkNavigator({
+          exec: (_f, a, opts) => pane.navigate(a, opts.input),
+          env: {},
+        }),
+      },
+    },
   });
   closers.push(async () => {
     await launcher?.stop();
@@ -194,7 +203,7 @@ function forkWorld(o: Parameters<typeof forkPane>[3] & { hold?: (n: number) => b
   return { m, s, spawns, uuidOf, agentsOf, held, release: () => release?.() };
 }
 
-describe("2a: a nonzero --send whose envelope carries the spawned agent is a spawned arm", () => {
+describe("2a: a nonzero spawn whose envelope carries the spawned agent is a spawned arm", () => {
   it("mu's exit-1 AgentCtlUnreachableError: arm 2 is spawned, prompt not delivered; Retry spawns nothing", async () => {
     const w = forkWorld({ after: (n) => (n === 1 ? "ctl" : undefined) });
     const first = (await w.s.post("fork", body)) as Fork;

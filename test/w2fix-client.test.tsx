@@ -352,7 +352,7 @@ const msg = (id: string, parentId: string | null, role: string, text: string) =>
   message: { role, content: [{ type: "text", text }] },
 });
 
-function forkSetup(o: { fail?: (arm: SpawnArm) => boolean } = {}) {
+function forkSetup(o: { fail?: (arm: SpawnArm, n: number) => boolean } = {}) {
   const dir = mkTmp("mural-w2fix-fork-");
   const files = new Map<string, string>();
   const src = join(dir, `2026-11-28T00-00-00-000Z_${SRC}.jsonl`);
@@ -378,14 +378,16 @@ function forkSetup(o: { fail?: (arm: SpawnArm) => boolean } = {}) {
         env: { MU_MUX: "rex" },
         spawn: async (arm): Promise<ActionResult> => {
           spawned.push(arm);
-          if (o.fail?.(arm)) return { ok: false, code: "failed", message: "pane refused" };
+          if (o.fail?.(arm, spawned.length - 1))
+            return { ok: false, code: "failed", message: "pane refused" };
           started.push(arm.uuid);
-          return {
-            ok: true,
-            code: "ok",
-            data: { agent: { name: "fork" }, send: { delivered: true } },
-          };
+          return { ok: true, code: "ok", data: { agent: { name: "fork" } } };
         },
+        navigate: async (n): Promise<ActionResult> => ({
+          ok: true,
+          code: "ok",
+          data: { entryId: n.entryId, state: "busy" },
+        }),
       },
     },
   });
@@ -472,8 +474,8 @@ describe("C9: Fork is disabled after a submit; a partial failure retries the fai
   it("one submit; retry re-posts the same request id and the server re-spawns only the failed arm", async () => {
     let failedOnce = false;
     const { spawned } = forkSetup({
-      fail: (arm) => {
-        if (arm.prompt !== "try B" || failedOnce) return false;
+      fail: (_arm, n) => {
+        if (n !== 1 || failedOnce) return false;
         failedOnce = true;
         return true;
       },
@@ -494,7 +496,7 @@ describe("C9: Fork is disabled after a submit; a partial failure retries the fai
     expect(typeof first?.body.requestId).toBe("string");
     expect(retry?.body).toEqual(first?.body);
     // Server side: arm A once, arm B twice (failed, then retried) under its original uuid.
-    expect(spawned.map((a) => a.prompt)).toEqual(["try A", "try B", "try B"]);
+    expect(spawned).toHaveLength(3);
     expect(spawned[2]?.uuid).toBe(spawned[1]?.uuid);
   }, 60_000);
 });

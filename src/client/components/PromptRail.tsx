@@ -202,6 +202,8 @@ export function PromptRail({
             onClick={(e) => {
               onJump(m.id);
               place(e.currentTarget);
+              // One popover at a time: the ⎇ branch list never stacks over a ⋯ menu.
+              setMenu(null);
               if (m.choices.length > 1 && onSelectBranch) {
                 setForkOpen((cur) => (cur === m.id ? null : m.id));
               } else {
@@ -211,6 +213,7 @@ export function PromptRail({
             onContextMenu={(e) => {
               e.preventDefault();
               place(e.currentTarget);
+              setForkOpen(null);
               setMenu(menu === m.id ? null : m.id);
             }}
             className={`flex h-6 min-w-6 items-center justify-center rounded px-1 text-[11px] ${
@@ -280,6 +283,7 @@ export function PromptRail({
             aria-expanded={menu === m.id}
             onClick={(e) => {
               place(e.currentTarget);
+              setForkOpen(null);
               setMenu(menu === m.id ? null : m.id);
             }}
             className="absolute -left-4 top-0 hidden h-5 w-4 text-[10px] text-zinc-500 group-hover:block"

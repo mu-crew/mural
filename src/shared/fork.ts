@@ -12,13 +12,13 @@ export interface ForkRequest {
   /** Source session key (`pi:<uuid>`). */
   sessionKey: string;
   /**
-   * The entry the user selected (a TurnNode id of the source). At the active leaf: one
-   * `spawn --send`; any other entry (or a user prompt): spawn, then `mu agent navigate`.
+   * The entry the user selected (a TurnNode id of the source). Every arm spawns bare, then
+   * `mu agent navigate`s there with its prompt (the active leaf too: the source may move on).
    */
   entryId: string;
   /** Workstream the arms spawn in (`mu agent spawn -w`). */
   workstream: string;
-  /** One prompt per arm, sent on stdin (`--send -`). */
+  /** One prompt per arm, sent on stdin (`mu agent navigate --send -`). */
   arms: { prompt: string }[];
   /** The Goal the thread is pinned to: a LAUNCH [v1] note is written on it before launch. */
   goal?: { workstream: string; id: string };
@@ -54,7 +54,7 @@ export interface ForkResultData {
 
 /**
  * Where an arm's new branch starts, by pi's navigateTree semantics (pi 1.6.1):
- * - `leaf`: the active leaf (not a user prompt): whole-session fork, the prompt follows the leaf;
+ * - `leaf`: the active leaf as read now (not a user prompt): whole-session fork;
  * - `at`: any other non-user entry: the arm continues right after it;
  * - `before`: a user prompt: the arm re-asks from its parent (prompt 1: from the root). pi treats
  *   a custom message (mural's `system` nodes: mu-delegate, keep-driving, relay) the same way.
@@ -94,6 +94,8 @@ export interface ForkContext {
   activeLeafId: string | null;
   /** Where the selected entry (`?entry=`, else the active leaf) forks from. */
   position?: ForkPosition;
+  /** `before`: what the selected entry is (a user prompt, or a custom `system` message). */
+  beforeRole?: "user" | "system";
   /** `before` prompt 1: the arms' branch starts at the root. */
   fromRoot?: boolean;
   /** The selected entry is not in the source transcript (the fork would be refused). */

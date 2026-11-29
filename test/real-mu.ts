@@ -57,10 +57,11 @@ const T = "2026-11-28T00:00:00Z";
 
 /**
  * `mu agent spawn fork -w <ws> --next-free --cli pi --command "pi --fork '<src>' --session-id
- * <uuid>" … --send -`: the pane and its pi are faked. mu registers the agent (real SDK
- * insertAgent); pi copies the source transcript under the new uuid with the source header as
- * parentSession and appends the prompt read from stdin. `fail(n)` refuses spawn n (0-based).
- * `answer(uuid, text)` is the arm's pi answering its prompt.
+ * <uuid>" … --json` (bare) then `mu agent navigate <arm> -w <ws> --entry <id> --send -`: the
+ * pane and its pi are faked. mu registers the agent (real SDK insertAgent); pi copies the source
+ * transcript under the new uuid with the source header as parentSession; the navigate appends
+ * the prompt read from stdin on the entry's branch (a user entry: before it). `fail(n)` refuses
+ * spawn n (0-based). `answer(uuid, text)` is the arm's pi answering its prompt.
  */
 export function forkPane(
   db: Db,
@@ -69,20 +70,25 @@ export function forkPane(
   o: {
     fail?: (n: number) => boolean;
     /**
-     * Spawn n's pane starts (agent row, pi transcript) but mu's --send fails after it: `ctl` is
-     * mu's exit-1 AgentCtlUnreachableError failure document (the spawn evidence in `data`),
-     * `timeout` is mu outliving mural's exec timeout (no output at all), `unknown` is mu's exit-1
-     * AgentSendIndeterminateError (the prompt was written, no reply: `delivery: "unknown"`).
+     * Arm n's pane starts (agent row, pi transcript), then: `ctl` is mu's exit-1
+     * AgentCtlUnreachableError failure document on the spawn (the spawn evidence in `data`; its
+     * navigate fails the same way), `timeout` is the spawn outliving mural's exec timeout (no
+     * output at all), `unknown` is mu's exit-1 AgentSendIndeterminateError on the navigate (the
+     * prompt was written, no reply: `delivery: "unknown"`).
      */
     after?: (n: number) => "ctl" | "timeout" | "unknown" | undefined;
   } = {},
 ) {
   let n = 0;
   const last = new Map<string, string>();
+  /** `<ws>/<agent>` -> its arm: uuid, spawn index. */
+  const arms = new Map<string, { uuid: string; at: number }>();
   const spawn = async (a: string[], input?: string): Promise<ExecOutcome> => {
+    if (a[1] === "navigate") return navigate(a, input);
     const flag = (f: string) => a[a.indexOf(f) + 1] as string;
     const m = PI_FORK.exec(flag("--command"));
-    if (a[0] !== "agent" || a[1] !== "spawn" || !m) throw new Error(`unexpected ${a.join(" ")}`);
+    if (a[0] !== "agent" || a[1] !== "spawn" || !m || a.includes("--send"))
+      throw new Error(`unexpected ${a.join(" ")}`);
     const at = n++;
     if (o.fail?.(at))
       return {
@@ -105,52 +111,16 @@ export function forkPane(
     const lines = readFileSync(src, "utf8").trim().split("\n");
     const header = { ...JSON.parse(lines[0] as string), id: uuid, parentSession: src };
     const body = lines.slice(1).map((l) => JSON.parse(l) as { id: string });
-    const parent = body.at(-1)?.id ?? null;
-    const prompt = {
-      type: "message",
-      id: `p-${uuid.slice(0, 4)}`,
-      parentId: parent,
-      timestamp: T,
-      message: { role: "user", content: [{ type: "text", text: input ?? "" }] },
-    };
     const f = join(dir, `2026-11-28T00-01-00-000Z_${uuid}.jsonl`);
-    writeFileSync(f, [header, ...body, prompt].map((x) => `${JSON.stringify(x)}\n`).join(""));
+    writeFileSync(f, [header, ...body].map((x) => `${JSON.stringify(x)}\n`).join(""));
     files.set(uuid, f);
-    last.set(uuid, prompt.id);
+    last.set(uuid, body.at(-1)?.id ?? "");
+    arms.set(`${ws}/${name}`, { uuid, at });
     const after = o.after?.(at);
     if (after === "timeout") return { code: null, stdout: "", stderr: "", errorCode: "ETIMEDOUT" };
-    if (after === "unknown") {
-      const msgId = `m-${uuid.slice(0, 8)}`;
-      const message = `agent ${name}: send was written to its control socket but no reply arrived (timeout); delivery unknown, msgId ${msgId}. Never resend blindly`;
-      return {
-        code: 1,
-        stdout: JSON.stringify({
-          ok: false,
-          error: "AgentSendIndeterminateError",
-          message,
-          exit: 1,
-          msgId,
-          delivery: "unknown",
-          data: {
-            agent: { id: row.incarnation, name, workstream: ws, cli: "pi", pane_id: row.paneId },
-            ctl: "ok",
-            send: {
-              ok: false,
-              error: "AgentSendIndeterminateError",
-              message,
-              exitCode: 1,
-              msgId,
-              delivery: "unknown",
-            },
-          },
-          next: null,
-        }),
-        stderr: "",
-      };
-    }
     if (after === "ctl") {
-      const message = `agent ${name} is up but its control socket is missing (/tmp/${name}.sock)`;
-      // mu cli/agents.ts: a failed --send is ONE failure document, the spawn evidence in data.
+      const message = ctlMissing(name);
+      // mu cli/agents.ts: a failed spawn is ONE failure document, the spawn evidence in data.
       return {
         code: 1,
         stdout: JSON.stringify({
@@ -172,7 +142,6 @@ export function forkPane(
             commandOverridden: true,
             ctl: "missing",
             ctlSocket: `/tmp/${name}.sock`,
-            send: { ok: false, error: "AgentCtlUnreachableError", message, exitCode: 1 },
           },
           next: null,
         }),
@@ -181,9 +150,57 @@ export function forkPane(
     }
     return {
       code: 0,
+      stdout: JSON.stringify({ ok: true, data: { agent: { name, workstream: ws }, ctl: "ok" } }),
+      stderr: "",
+    };
+  };
+  const ctlMissing = (name: string) =>
+    `agent ${name} is up but its control socket is missing (/tmp/${name}.sock)`;
+  const navigate = async (a: string[], input?: string): Promise<ExecOutcome> => {
+    const flag = (f: string) => a[a.indexOf(f) + 1] as string;
+    const name = a[2] as string;
+    const arm = arms.get(`${flag("-w")}/${name}`);
+    const fail = (error: string, message: string, extra: Record<string, unknown> = {}) => ({
+      code: 1,
+      stdout: JSON.stringify({ ok: false, error, message, exit: 1, ...extra, next: null }),
+      stderr: "",
+    });
+    if (!arm) return fail("AgentNotFoundError", `no agent ${name}`);
+    const after = o.after?.(arm.at);
+    if (after === "ctl") return fail("AgentCtlUnreachableError", ctlMissing(name));
+    const f = files.get(arm.uuid) as string;
+    const entries = readFileSync(f, "utf8")
+      .trim()
+      .split("\n")
+      .map(
+        (l) =>
+          JSON.parse(l) as { id?: string; parentId?: string | null; message?: { role?: string } },
+      );
+    const e = entries.find((x) => x.id === flag("--entry"));
+    if (!e) return fail("AgentNavigateRefusedError", `entry ${flag("--entry")} not found`);
+    const from = e.message?.role === "user" ? (e.parentId ?? null) : (e.id as string);
+    const prompt = {
+      type: "message",
+      id: `p-${arm.uuid.slice(0, 4)}`,
+      parentId: from,
+      timestamp: T,
+      message: { role: "user", content: [{ type: "text", text: input ?? "" }] },
+    };
+    writeFileSync(f, `${readFileSync(f, "utf8")}${JSON.stringify(prompt)}\n`);
+    last.set(arm.uuid, prompt.id);
+    if (after === "unknown") {
+      const msgId = `m-${arm.uuid.slice(0, 8)}`;
+      return fail(
+        "AgentSendIndeterminateError",
+        `agent ${name}: navigate was written to its control socket but no reply arrived (timeout); delivery unknown, msgId ${msgId}. Never resend blindly`,
+        { msgId, delivery: "unknown" },
+      );
+    }
+    return {
+      code: 0,
       stdout: JSON.stringify({
         ok: true,
-        data: { agent: { name, workstream: ws }, send: { ok: true, delivered: true } },
+        data: { agent: name, workstream: flag("-w"), entryId: flag("--entry"), state: "busy" },
       }),
       stderr: "",
     };
@@ -203,5 +220,5 @@ export function forkPane(
     last.set(uuid, id);
     return id;
   };
-  return { spawn, answer };
+  return { spawn, navigate, answer };
 }

@@ -93,6 +93,8 @@ export interface SplitLauncher {
     label: string,
     fn: (signal: AbortSignal) => Promise<ActionResult>,
   ): Promise<ActionResult>;
+  /** mural's shutdown signal (aborted by stop()): an unpinned fork's launches stop on it too. */
+  readonly signal: AbortSignal;
   /** Fence new writes, abort pending CLI calls (SIGINT children), await in-flight launches. */
   stop(): Promise<void>;
 }
@@ -740,6 +742,9 @@ export function createSplitLauncher(o: SplitLauncherOptions): SplitLauncher {
       } finally {
         closing.delete(goal);
       }
+    },
+    get signal() {
+      return writes.signal;
     },
     async fenceLaunch(goal, label, fn) {
       if (stopped) return fail("refused", "mural is shutting down: nothing launched");

@@ -761,6 +761,11 @@ function ThreadBody({
   };
 
   const historical = viewLeaf !== defaultLeaf(tree) && viewLeaf !== null;
+  const leafNode = historical && viewLeaf ? tree.nodes[viewLeaf] : undefined;
+  const historicalBefore =
+    viewLeaf && (leafNode?.role === "user" || leafNode?.role === "system")
+      ? { id: viewLeaf, role: leafNode.role }
+      : undefined;
   const path = useMemo(() => pathTo(tree, viewLeaf), [tree, viewLeaf]);
   const visible = useMemo(
     () => path.filter((n) => (showRetracted || !n.retracted) && turnMatches(n, query)),
@@ -1473,9 +1478,8 @@ function ThreadBody({
                     ? () => setForkAt({ entry: viewLeaf })
                     : undefined
                 }
-                onContinued={(sent) => {
-                  if (sent) setPicked(null);
-                }}
+                historicalBefore={historicalBefore}
+                onContinued={() => setPicked(null)}
                 comments={comments}
                 turnOrder={path.map((n) => n.id)}
                 onRemoveComment={remove}
