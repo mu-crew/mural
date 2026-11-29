@@ -243,6 +243,62 @@ describe("readSessionRoles (recorded actor_role, mu 6)", () => {
     });
     a.close();
   });
+
+  it("reads tagged and untagged ops via listSessionRoles, incrementally across workstreams", async () => {
+    ensureWorkstream(db, "v");
+    add("a");
+    withOpContext(
+      db,
+      { actor: "me", actorSession: "pi:mix", actorRole: "orchestrator", workstream: "w" },
+      () => addNote(db, "a", "tagged", { workstream: "w" }),
+    );
+    withOpContext(db, { actor: "w1", actorSession: "pi:plain" }, () =>
+      addNote(db, "a", "untagged", { workstream: "w" }),
+    );
+    const a = createMuAdapter({ dbPath: path });
+    const first = (await a.readSessionRoles?.())?.data;
+    expect(first?.["pi:mix"]).toEqual({
+      orchestrates: ["w"],
+      recorded: ["orchestrator"],
+      unrecorded: false,
+    });
+    expect(first?.["pi:plain"]).toEqual({ orchestrates: [], recorded: [], unrecorded: true });
+    // New ops only: an untagged op from the tagged session (other workstream), a tagged worker op
+    // from the untagged session, and a brand-new session.
+    addTask(db, { localId: "b", workstream: "v", title: "B" });
+    withOpContext(db, { actor: "me", actorSession: "pi:mix" }, () =>
+      addNote(db, "b", "untagged", { workstream: "v" }),
+    );
+    withOpContext(
+      db,
+      { actor: "w1", actorSession: "pi:plain", actorRole: "worker", workstream: "v" },
+      () => addNote(db, "b", "tagged", { workstream: "v" }),
+    );
+    withOpContext(
+      db,
+      { actor: "o2", actorSession: "pi:new", actorRole: "orchestrator", workstream: "v" },
+      () => addNote(db, "b", "steer", { workstream: "v" }),
+    );
+    const second = (await a.readSessionRoles?.())?.data;
+    expect(second?.["pi:mix"]).toEqual({
+      orchestrates: ["w"],
+      recorded: ["orchestrator"],
+      unrecorded: true,
+    });
+    expect(second?.["pi:plain"]).toEqual({
+      orchestrates: [],
+      recorded: ["worker"],
+      unrecorded: true,
+    });
+    expect(second?.["pi:new"]).toEqual({
+      orchestrates: ["v"],
+      recorded: ["orchestrator"],
+      unrecorded: false,
+    });
+    // A read with no new ops changes nothing.
+    expect((await a.readSessionRoles?.())?.data).toEqual(second);
+    a.close();
+  });
 });
 
 describe("readProvenance", () => {

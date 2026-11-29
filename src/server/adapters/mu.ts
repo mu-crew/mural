@@ -15,6 +15,7 @@ import {
   listDelegates,
   listLogs,
   listNotes,
+  listSessionRoles,
   listTasks,
   listWorkstreamEdges,
   listWorktrees,
@@ -628,19 +629,18 @@ export function createMuAdapter(options: MuAdapterOptions = {}): MuAdapter {
 
     readSessionRoles: () =>
       run((d): Record<string, SessionOpsRoles> => {
-        // listSessionRoles skips ops with a null actor_role, so it cannot tell "mu recorded no
-        // role" from "no mu ops" (upstream ask #19); read the ops, later reads only new ones.
-        for (const r of listLogs(d, { since: roles.seq })) {
-          if (r.seq > roles.seq) roles.seq = r.seq;
-          if (!r.actorSession) continue;
+        // One payload-free aggregate (mu #19): `role: null` rows are sessions whose ops in that
+        // workstream recorded no role; later reads see only ops past the last `lastSeq`.
+        for (const r of listSessionRoles(d, { since: roles.seq, includeUnrecorded: true })) {
+          if (r.lastSeq > roles.seq) roles.seq = r.lastSeq;
           let s = roles.by.get(r.actorSession);
           if (!s) {
             s = { ws: new Set(), recorded: new Set(), unrecorded: false };
             roles.by.set(r.actorSession, s);
           }
-          if (!r.actorRole) s.unrecorded = true;
-          else s.recorded.add(r.actorRole);
-          if (r.actorRole === "orchestrator" && r.workstreamName) s.ws.add(r.workstreamName);
+          if (!r.role) s.unrecorded = true;
+          else s.recorded.add(r.role);
+          if (r.role === "orchestrator" && r.workstream) s.ws.add(r.workstream);
         }
         return Object.fromEntries(
           [...roles.by].map(([k, v]) => [

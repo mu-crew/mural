@@ -26,7 +26,7 @@ Recorded 2026-11-27, against `mu` 5.7.0 and `murmur` 3.0 in `/Users/mtrojer/hack
 | 16 | pi | Code mode records each nested tool's result id (e.g. `mu_delegate`'s `call_id`) in `details.calls[]` | Missing record: code-mode-issued calls have no caller turn | Open |
 | 17 | mu | `agent.close` op payload names the agent's workstream and incarnation (agent id) | Ambiguity: a namesake close in another workstream can't be told apart | Open |
 | 18 | mu | Every `markDelegate` state change (`queued→refused`, `refused→queued`, `starting→running`) moves a workstream's `latestSeq` | Missing signal: snapshot readers can't see these transitions | Open |
-| 19 | mu | `listSessionRoles` also reports sessions whose ops carry no `actor_role` (`role: null`) | Missing read API: "no role recorded" needs a payload-loading `listLogs` scan | Open |
+| 19 | mu | `listSessionRoles` also reports sessions whose ops carry no `actor_role` (`role: null`) | Missing read API: "no role recorded" needs a payload-loading `listLogs` scan | Resolved (mu `3ed61a91`, `includeUnrecorded`); adopted in mural (`listLogs` scan deleted) |
 | 20 | mu | `task.claim` op payload names the claimant's workstream | Ambiguity: a reaped claimant's worktree can't be pinned to one workstream | Open; mural probes every registry row of the claimant's name made at or before the claim (refuses more, never less) |
 
 Status updated 2026-11-27 against mu main `a3003d25` and murmur main `61d4824`, neither
@@ -310,6 +310,13 @@ Recorded from the approved [fork / split / join spec](design/fork-split-join-spe
 **Ask.** Return the null-role triples too (`role: ActorRole | null`), or add a flag, so one payload-free aggregate answers both questions.
 
 **Verify.** On a DB with a pre-rev-8 op from `pi:old`, `listSessionRoles(db)` includes `{ actorSession: "pi:old", role: null }`.
+
+**Resolved upstream (mu `3ed61a91`).** `listSessionRoles(db, { since, includeUnrecorded: true })`
+returns `SessionRoleOrUnrecorded[]`: one `role: null` row per (session, workstream) whose ops
+recorded no role, from the same payload-free aggregate. **Adopted in mural.** `readSessionRoles`
+(`src/server/adapters/mu.ts`) calls it with `since` = the last `lastSeq` and keeps the same
+per-session aggregate (recorded roles, orchestrated workstreams, `unrecorded`); the `listLogs`
+scan and its first-read payload load are gone.
 
 ## 20. mu: `task.claim` names the claimant, not its workstream
 
