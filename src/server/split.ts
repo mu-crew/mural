@@ -86,8 +86,13 @@ export interface SplitLauncher {
   /**
    * Run another launcher's writes on `goal` (a pinned fork) inside the same fence: refused while
    * its Close runs (or mural is stopping); while `fn` runs, `label` is in flight on the Goal.
+   * `fn` gets the shutdown signal: aborted by stop(), after which it must start nothing new.
    */
-  fenceLaunch(goal: string, label: string, fn: () => Promise<ActionResult>): Promise<ActionResult>;
+  fenceLaunch(
+    goal: string,
+    label: string,
+    fn: (signal: AbortSignal) => Promise<ActionResult>,
+  ): Promise<ActionResult>;
   /** Fence new writes, abort pending CLI calls (SIGINT children), await in-flight launches. */
   stop(): Promise<void>;
 }
@@ -741,7 +746,7 @@ export function createSplitLauncher(o: SplitLauncherOptions): SplitLauncher {
       if (closing.has(goal))
         return fail("refused", `goal ${goal} is being closed: nothing launched`);
       inFlight.set(goal, [...(inFlight.get(goal) ?? []), label]);
-      const run = fn();
+      const run = fn(writes.signal);
       launches.add(run);
       try {
         return await run;

@@ -13,7 +13,8 @@
 // arm: a nonzero --send that names the spawned agent is a spawned arm (prompt not delivered),
 // and a re-spawn first looks for the arm's session id in mu's agents and pi's transcripts. A
 // pinned fork re-reads the Goal (closed: nothing launches) inside the Close fence (spec
-// Amendments, w2fix3).
+// Amendments, w2fix3), and once mural's shutdown begins (the fence's signal) spawns no further
+// arm and SIGINTs a pending one. mu's `delivery: "unknown"` is reported as unconfirmed (w2fix4).
 import { randomUUID } from "node:crypto";
 import type { Hono } from "hono";
 import { formatLaunch, isRef, parseLaunch } from "../shared/conventions.js";
@@ -84,7 +85,8 @@ export interface ForkDeps {
   goalKnows(ws: string, id: string, sessionKey: string): Promise<true | string>;
   /** Write a note on the Goal as mural (`mu task note … --author mural -`). */
   note(ws: string, id: string, text: string): Promise<ActionResult>;
-  spawn(arm: SpawnArm): Promise<ActionResult>;
+  /** `signal`: mural's shutdown (the fence's); an aborted spawn is SIGINTed. */
+  spawn(arm: SpawnArm, signal?: AbortSignal): Promise<ActionResult>;
   /**
    * Whether an arm's pre-minted session already exists (a mu agent runs `--session-id <uuid>`,
    * or pi wrote its transcript): asked before any re-spawn, so a retry never duplicates an arm.
@@ -93,8 +95,15 @@ export interface ForkDeps {
   armExists?(uuid: string): Promise<ArmCheck>;
   /** A fresh read of the Goal: `true` while it is open, else why nothing may launch on it. */
   goalOpen?(ws: string, id: string): Promise<true | string>;
-  /** The Close fence shared with split launches: `fn` runs as an in-flight launch on `goal`. */
-  fence?(goal: string, label: string, fn: () => Promise<ActionResult>): Promise<ActionResult>;
+  /**
+   * The Close fence shared with split launches: `fn` runs as an in-flight launch on `goal`, with
+   * mural's shutdown signal (aborted: no further arm spawns).
+   */
+  fence?(
+    goal: string,
+    label: string,
+    fn: (signal: AbortSignal) => Promise<ActionResult>,
+  ): Promise<ActionResult>;
   git: Git;
   mux: string;
   uuid?: () => string;
@@ -117,18 +126,21 @@ export function spawnArgs(a: SpawnArm): string[] {
 
 export function createForkSpawner(
   o: { exec?: Exec; env?: NodeJS.ProcessEnv; muBin?: string } = {},
-): (arm: SpawnArm) => Promise<ActionResult> {
+): (arm: SpawnArm, signal?: AbortSignal) => Promise<ActionResult> {
   const exec = o.exec ?? defaultExec;
-  return async (arm) =>
-    mapMu(
-      await exec(o.muBin ?? "mu", spawnArgs(arm), {
-        timeout: T_SPAWN,
-        maxBuffer: 1024 * 1024,
-        env: buildEnv(o.env ?? process.env),
-        input: arm.prompt,
-      }),
-      "write",
-    );
+  return async (arm, signal) => {
+    if (signal?.aborted) return fail("refused", SHUTDOWN);
+    const out = await exec(o.muBin ?? "mu", spawnArgs(arm), {
+      timeout: T_SPAWN,
+      maxBuffer: 1024 * 1024,
+      env: buildEnv(o.env ?? process.env),
+      input: arm.prompt,
+      ...(signal ? { signal, killSignal: "SIGINT" as const } : {}),
+    });
+    if (out.errorCode === "ABORT_ERR")
+      return fail("refused", "mural is shutting down: the pending spawn was aborted");
+    return mapMu(out, "write");
+  };
 }
 
 /** The mux mu will spawn on, by mu's own precedence (mu src/mux/detect.ts) over mural's env. */
@@ -138,6 +150,8 @@ export function forkMux(env: NodeJS.ProcessEnv = process.env): string {
   if ((env.REX_BLOCK || env.REX_SESSION) && env.TERM_PROGRAM === "rex") return "rex";
   return "tmux or Rex, whichever mu finds available";
 }
+
+const SHUTDOWN = "mural is shutting down: not spawned";
 
 const fail = (code: ActionResult["code"], message: string): ActionResult => ({
   ok: false,
@@ -224,7 +238,7 @@ export async function forkSession(d: ForkDeps, r: ForkCall): Promise<ActionResul
   }
   if (!r.goal) return launchArms(d, r, p, src);
   const goal = r.goal;
-  const run = () => launchArms(d, r, p, src, goal);
+  const run = (signal?: AbortSignal) => launchArms(d, r, p, src, goal, signal);
   // A pinned fork writes on the Goal: fenced against its Close like a split launch.
   return d.fence ? d.fence(`${goal.workstream}/${goal.id}`, p.set, run) : run();
 }
@@ -235,6 +249,7 @@ async function launchArms(
   p: ForkProgress,
   src: ForkSource,
   goal?: { workstream: string; id: string },
+  signal?: AbortSignal,
 ): Promise<ActionResult> {
   const { uuids, set } = p;
   const checkout = p.checkout as SpawnArm["checkout"];
@@ -276,6 +291,11 @@ async function launchArms(
     if (prev?.status === "spawned") continue;
     const u = uuids[index] as string;
     const base = { index, uuid: u, slot: `thread:pi:${u}` };
+    // Shutdown began: no arm (first attempt or retry) spawns or sends a prompt from here.
+    if (signal?.aborted) {
+      p.arms[index] = { ...base, status: "failed", message: SHUTDOWN };
+      continue;
+    }
     // A retry: the earlier attempt may have started the arm (a timeout, a lost answer). Its
     // session id is pre-minted, so mu's agents and pi's transcripts tell; unknown never spawns.
     if (prev) {
@@ -302,16 +322,13 @@ async function launchArms(
     }
     const closed = await open();
     if (closed) return closed;
-    const res = await d.spawn({
-      workstream: r.workstream,
-      file: src.file,
-      uuid: u,
-      prompt: a.prompt,
-      checkout,
-    });
+    const res = await d.spawn(
+      { workstream: r.workstream, file: src.file, uuid: u, prompt: a.prompt, checkout },
+      signal,
+    );
     const data = (res.data ?? {}) as {
       agent?: { name?: unknown };
-      send?: { delivered?: unknown; error?: unknown; message?: unknown };
+      send?: { delivered?: unknown; delivery?: unknown; error?: unknown; message?: unknown };
     };
     const agent = typeof data.agent?.name === "string" ? data.agent.name : undefined;
     if (!res.ok && !agent) {
@@ -319,12 +336,16 @@ async function launchArms(
       continue;
     }
     // A nonzero exit whose failure document names the spawned agent (mu: a failed --send keeps
-    // the spawn evidence in `data`): the pane is up, only the prompt did not land.
-    const delivered = !res.ok
-      ? false
-      : typeof data.send?.delivered === "boolean"
-        ? data.send.delivered
-        : undefined;
+    // the spawn evidence in `data`): the pane is up, only the prompt did not land, unless mu
+    // says `delivery: "unknown"` (written, no reply): then it may have landed.
+    const delivered: boolean | "unknown" | undefined =
+      data.send?.delivery === "unknown"
+        ? "unknown"
+        : !res.ok
+          ? false
+          : typeof data.send?.delivered === "boolean"
+            ? data.send.delivered
+            : undefined;
     const err = !res.ok
       ? (res.message ?? res.code)
       : typeof data.send?.error === "string"
@@ -337,7 +358,11 @@ async function launchArms(
       ...(delivered !== undefined ? { delivered } : {}),
       ...(delivered === false
         ? { message: res.ok ? (err ?? "prompt not delivered") : `prompt not delivered: ${err}` }
-        : {}),
+        : delivered === "unknown"
+          ? {
+              message: `delivery unconfirmed (check the pane before re-sending)${err ? `: ${err}` : ""}`,
+            }
+          : {}),
     };
   }
   return done(d, r, p);
@@ -394,7 +419,7 @@ async function projectorGoalKnows(
 
 export interface ForkRouteOptions {
   projector: Projector;
-  spawn?: (arm: SpawnArm) => Promise<ActionResult>;
+  spawn?: ForkDeps["spawn"];
   git?: Git;
   env?: NodeJS.ProcessEnv;
   /** The Close fence a pinned fork launches inside (the split launcher's). */

@@ -71,9 +71,10 @@ export function forkPane(
     /**
      * Spawn n's pane starts (agent row, pi transcript) but mu's --send fails after it: `ctl` is
      * mu's exit-1 AgentCtlUnreachableError failure document (the spawn evidence in `data`),
-     * `timeout` is mu outliving mural's exec timeout (no output at all).
+     * `timeout` is mu outliving mural's exec timeout (no output at all), `unknown` is mu's exit-1
+     * AgentSendIndeterminateError (the prompt was written, no reply: `delivery: "unknown"`).
      */
-    after?: (n: number) => "ctl" | "timeout" | undefined;
+    after?: (n: number) => "ctl" | "timeout" | "unknown" | undefined;
   } = {},
 ) {
   let n = 0;
@@ -118,6 +119,35 @@ export function forkPane(
     last.set(uuid, prompt.id);
     const after = o.after?.(at);
     if (after === "timeout") return { code: null, stdout: "", stderr: "", errorCode: "ETIMEDOUT" };
+    if (after === "unknown") {
+      const msgId = `m-${uuid.slice(0, 8)}`;
+      const message = `agent ${name}: send was written to its control socket but no reply arrived (timeout); delivery unknown, msgId ${msgId}. Never resend blindly`;
+      return {
+        code: 1,
+        stdout: JSON.stringify({
+          ok: false,
+          error: "AgentSendIndeterminateError",
+          message,
+          exit: 1,
+          msgId,
+          delivery: "unknown",
+          data: {
+            agent: { id: row.incarnation, name, workstream: ws, cli: "pi", pane_id: row.paneId },
+            ctl: "ok",
+            send: {
+              ok: false,
+              error: "AgentSendIndeterminateError",
+              message,
+              exitCode: 1,
+              msgId,
+              delivery: "unknown",
+            },
+          },
+          next: null,
+        }),
+        stderr: "",
+      };
+    }
     if (after === "ctl") {
       const message = `agent ${name} is up but its control socket is missing (/tmp/${name}.sock)`;
       // mu cli/agents.ts: a failed --send is ONE failure document, the spawn evidence in data.

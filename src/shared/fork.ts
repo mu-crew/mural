@@ -32,8 +32,11 @@ export interface ForkArmResult {
   status: "spawned" | "failed";
   /** mu's agent name (`--next-free` may pick another). */
   agent?: string;
-  /** mu's `send.delivered`; false = the pane is up but the prompt did not land. */
-  delivered?: boolean;
+  /**
+   * mu's `send.delivered`; false = the pane is up but the prompt did not land; `"unknown"` = mu
+   * wrote the prompt but got no reply (`delivery: "unknown"`): check the pane, never re-send blindly.
+   */
+  delivered?: boolean | "unknown";
   /** mu's message on failure (or on an undelivered prompt). */
   message?: string;
 }
