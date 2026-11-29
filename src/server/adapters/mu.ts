@@ -20,9 +20,9 @@ import {
   listWorkstreamEdges,
   listWorktrees,
   loadDashboard,
+  readCloseRecord as muCloseRecord,
   latestSeq as muLatestSeq,
   openDb,
-  readCloseLanding,
   SchemaTooNewError,
   SchemaTooOldError,
   type TaskRow,
@@ -318,9 +318,10 @@ function closeRecords(
   const one = (id: string): CloseRecord | null => {
     // Exact or nothing (spec §6). The claimant is the last worker claim before the task's
     // close: its actor (name) and owner_id (incarnation). Its record is the one agent.close
-    // of that name after the claim and before the task's next claim/release. The close op
-    // names no workstream or incarnation, so a still-registered incarnation (not closed),
-    // two closes of the name in any workstream, or a prose (pre-mu-6) close is no record.
+    // after the claim and before the task's next claim/release: the one typed close whose
+    // agent_id is the claim's owner_id (mu #17), else (legacy closes, no agent_id) the one
+    // close of that name. A still-registered incarnation (not closed), two candidate closes,
+    // or a prose (pre-mu-6) close is no record.
     const key = `${ws}/${id}`;
     const ops = wsOps.filter((r) => r.key === key);
     const closed = ops.filter((r) => jsonField(r.payload, "status") === "CLOSED").at(-1);
@@ -350,10 +351,20 @@ function closeRecords(
     const end = ops.find(
       (r) => r.seq > claim.seq && (r.intent === "task.claim" || r.intent === "task.release"),
     );
+    // The agent.close ops after the claim and before the task's next claim/release, any
+    // workstream, with mu's reading of each (mu #17: typed closes name their incarnation).
+    const window = listLogs(d, {
+      intent: "agent.close",
+      since: claim.seq,
+      ...(end ? { upTo: end.seq } : {}),
+    }).map((r) => ({ r, rec: muCloseRecord(r) }));
+    // Exact incarnation (mu #17): the close whose agent_id is the claimant's owner_id.
+    const exact = window.filter((c) => c.rec?.agentId === incarnation);
     const name = claim.source;
-    // The close op names no workstream or incarnation (upstream #17): it is this claimant's
-    // only when mu's ops show the name spawned in exactly one workstream, and the close is
-    // in that one. Namesakes in two workstreams, or no recorded spawn, are no record.
+    if (exact.length === 1 && exact[0]?.rec) return { agent: name, landing: exact[0].rec.landing };
+    if (exact.length > 1) return null;
+    // A legacy close op names no workstream or incarnation: it is this claimant's only when
+    // mu's ops show the name spawned in exactly one workstream, and the close is in that one. Namesakes in two workstreams, or no recorded spawn, are no record.
     const spawns = spawnsOf(name);
     const spawnedIn = new Set(spawns.map((x) => x.ws));
     const [home] = spawnedIn;
@@ -366,21 +377,21 @@ function closeRecords(
     const respawn = spawns[before === 0 ? 1 : before];
     const until = Math.min(end?.seq ?? Infinity, respawn?.seq ?? Infinity);
     const prose = `agent close ${name}`;
-    const closes = listLogs(d, {
-      intent: "agent.close",
-      since: claim.seq,
-      ...(end ? { upTo: end.seq } : {}),
-    }).filter(
-      (r) =>
-        r.seq < until &&
-        r.workstreamName === home &&
-        (r.payload.startsWith("{")
-          ? jsonField(r.payload, "name") === name
-          : r.payload === prose || r.payload.startsWith(`${prose} `)),
-    );
+    // Legacy (pre-#17) closes only: a typed close naming another incarnation is a namesake's.
+    const closes = window
+      .filter((c) => c.rec?.agentId == null)
+      .map((c) => c.r)
+      .filter(
+        (r) =>
+          r.seq < until &&
+          r.workstreamName === home &&
+          (r.payload.startsWith("{")
+            ? jsonField(r.payload, "name") === name
+            : r.payload === prose || r.payload.startsWith(`${prose} `)),
+      );
     const [only] = closes;
     if (closes.length !== 1 || !only?.payload.startsWith("{")) return null;
-    return { agent: name, landing: readCloseLanding(only) };
+    return { agent: name, landing: muCloseRecord(only)?.landing ?? null };
   };
   return Object.fromEntries(ids.map((id) => [id, one(id)]));
 }

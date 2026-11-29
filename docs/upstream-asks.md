@@ -24,7 +24,7 @@ Recorded 2026-11-27, against `mu` 5.7.0 and `murmur` 3.0 in `/Users/mtrojer/hack
 | 14 | mu | Typed `DecisionSet` + per-unit landing receipt, sync v3 (fsj U7) | Missing record | Needs a design first (sync v3, shared with #13) |
 | 15 | mu | Keep-driving settle entries carry the structured list of shown answers (`details.shown`) | Missing record: returns from settles are corroborated from text | Resolved in mu 6.0.1 (`d8315f6c`); mural reads `details.shown` (`fd3f886`) |
 | 16 | pi | Code mode records each nested tool's result id (e.g. `mu_delegate`'s `call_id`) in `details.calls[]` | Missing record: code-mode-issued calls have no caller turn | Open |
-| 17 | mu | `agent.close` op payload names the agent's workstream and incarnation (agent id) | Ambiguity: a namesake close in another workstream can't be told apart | Open |
+| 17 | mu | `agent.close` op payload names the agent's workstream and incarnation (agent id) | Ambiguity: a namesake close in another workstream can't be told apart | Resolved (mu `bdf34628`, `readCloseRecord`); adopted in mural (exact-incarnation match; legacy closes keep the fallback) |
 | 18 | mu | Every `markDelegate` state change (`queued→refused`, `refused→queued`, `starting→running`) moves a workstream's `latestSeq` | Missing signal: snapshot readers can't see these transitions | Open |
 | 19 | mu | `listSessionRoles` also reports sessions whose ops carry no `actor_role` (`role: null`) | Missing read API: "no role recorded" needs a payload-loading `listLogs` scan | Resolved (mu `3ed61a91`, `includeUnrecorded`); adopted in mural (`listLogs` scan deleted) |
 | 20 | mu | `task.claim` op payload names the claimant's workstream | Ambiguity: a reaped claimant's worktree can't be pinned to one workstream | Open; mural probes every registry row of the claimant's name made at or before the claim (refuses more, never less) |
@@ -290,6 +290,8 @@ Recorded from the approved [fork / split / join spec](design/fork-split-join-spe
 **Ask.** Add `workstream` (the agent's) and `agent_id` (the incarnation that `task.claim` records as `owner_id`) to the `agent.close` payload, and expose them from `readCloseLanding`.
 
 **Verify.** Two agents named `worker` in workstreams `x` and `w` both close. Each `agent.close` names its own workstream and agent id.
+
+**Resolved** in mu `bdf34628`: `agent.close` payloads carry `workstream` and `agent_id`, read by `readCloseRecord(row)` → `{name, workstream, agentId, landing}`. **Adopted** in mural (`closeRecords`, `src/server/adapters/mu.ts`): a typed close whose `agentId` equals the claim's `owner_id` is the record (exact incarnation, any workstream); a typed close naming another incarnation is never the claimant's, so the residual above is gone. Pre-#17 closes (`agentId: null`) keep the conservative spawn-window fallback. Tests: `test/adopt17.test.ts`.
 
 ## 18. mu: some delegate state changes move no sequence
 
