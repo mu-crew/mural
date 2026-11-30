@@ -1138,6 +1138,8 @@ export function createProjector(o: ProjectorOptions): Projector {
     id: string,
     req: DecisionSubmission,
     checkout: (path: string) => Promise<"clean" | "dirty" | "unknown">,
+    /** The canonical DB the typed capability probe verified: the CLI writes exactly it. */
+    dbPath: string,
   ): Promise<ActionResult> {
     const read = async (): Promise<
       { set: NonNullable<GoalData["sets"]>[number]; goal: GoalData } | ActionResult
@@ -1168,19 +1170,24 @@ export function createProjector(o: ProjectorOptions): Projector {
     const now = again.set.slots.map((s) => s.ref);
     if (JSON.stringify(now) !== JSON.stringify(roster))
       return refuse(`set ${req.setId}: its LAUNCH roster changed while checking; reload`);
-    const r = await o.actions.recordDecision(ws, id, {
-      setId: req.setId,
-      parents: [...new Set(req.parents)].sort(),
-      candidates: roster,
-      dispositions: req.dispositions.map((d) => ({
-        ref: d.ref,
-        verdict: d.verdict,
-        reason: d.reason,
-      })),
-      evidence: req.evidence.map((e) => ({ ref: e.ref, sha256: e.sha256 })),
-      rationale: req.rationale,
-      legacyNote: null,
-    });
+    const r = await o.actions.recordDecision(
+      ws,
+      id,
+      {
+        setId: req.setId,
+        parents: [...new Set(req.parents)].sort(),
+        candidates: roster,
+        dispositions: req.dispositions.map((d) => ({
+          ref: d.ref,
+          verdict: d.verdict,
+          reason: d.reason,
+        })),
+        evidence: req.evidence.map((e) => ({ ref: e.ref, sha256: e.sha256 })),
+        rationale: req.rationale,
+        legacyNote: null,
+      },
+      dbPath,
+    );
     if (r.ok && (r.data as { replayed?: unknown } | undefined)?.replayed === true)
       return { ...r, message: "already recorded" };
     if (!r.ok && r.code === "conflict")
@@ -1780,7 +1787,7 @@ export function createProjector(o: ProjectorOptions): Projector {
           return refuse(
             "mu records typed decisions here: send { setId, parents, dispositions, evidence, rationale }, not JOIN text",
           );
-        return typedJoin(ws, id, req, checkout);
+        return typedJoin(ws, id, req, checkout, mode.dbPath);
       }),
     landed: (ws, id, l) => serial(`task:${ws}/${id}`, () => o.actions.landed(ws, id, l)),
     landingCapabilities: () => o.mu.readRecordCapabilities?.() ?? Promise.resolve(NO_TYPED),

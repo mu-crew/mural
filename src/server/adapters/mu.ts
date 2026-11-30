@@ -469,6 +469,9 @@ function closeRecords(
 
 export function createMuAdapter(options: MuAdapterOptions = {}): SdkMuAdapter {
   let db: Db | null = null;
+  /** The canonical path the open handle was opened at: fixed for the handle's life, so a
+   *  retargeted symlink never changes which DB the capability report names. */
+  let openedDbPath: string | null = null;
 
   function open(): { db: Db } | { health: AdapterHealth } {
     if (db) return { db };
@@ -477,10 +480,14 @@ export function createMuAdapter(options: MuAdapterOptions = {}): SdkMuAdapter {
       return { health: { status: "not_initialized", message: `no mu database at ${path}` } };
     }
     try {
+      // Resolve once and open the resolved file itself: the handle and its reported path are
+      // the same DB whatever the configured path's symlinks do later.
+      const canonical = realpathSync(path);
       // UPSTREAM GAP (mu): `openDb({readonly:true})` skips the schema/capture stamp check,
       // so SchemaTooNewError only surfaces on writable opens. We map it if the SDK throws
       // it, and deliberately do not read the stamp ourselves (no raw SQL).
-      db = (options.openDb ?? openDb)({ path, readonly: true });
+      db = (options.openDb ?? openDb)({ path: canonical, readonly: true });
+      openedDbPath = canonical;
       return { db };
     } catch (err) {
       return { health: classify(err) };
@@ -506,19 +513,11 @@ export function createMuAdapter(options: MuAdapterOptions = {}): SdkMuAdapter {
         // ignore
       }
       db = null;
+      openedDbPath = null;
       return { health: classify(err), data: null };
     }
   }
 
-  /** The DB's canonical path (realpath when it exists), as the CLI's report is compared. */
-  const canonicalDbPath = () => {
-    const path = options.dbPath ?? defaultDbPath();
-    try {
-      return realpathSync(path);
-    } catch {
-      return path;
-    }
-  };
   /** Action receipts live in schema 15 (with the typed tables): an older DB has no journal. */
   const requireTyped = (d: Db) => {
     if (!readRecordCapabilities(d).typedRecords)
@@ -831,7 +830,7 @@ export function createMuAdapter(options: MuAdapterOptions = {}): SdkMuAdapter {
         // claims count: a peer's claimant has no checkout here, and its claim cannot stand in
         // for local evidence. A live incarnation is exact: its own agent row's local cwd and
         // base, checked against that registry row. A reaped one is narrowed to its recorded
-        // workstream (older claims: any workstream), newest row of the name made at or before
+        // workstream (older claims: any workstream), every row of the name made at or before
         // the claim (a namesake spawned later is not it). The registry has no incarnation
         // column, so a historical match narrows what to probe, it does not prove the
         // incarnation; over-probing only refuses, it never passes dirty work.
@@ -864,13 +863,7 @@ export function createMuAdapter(options: MuAdapterOptions = {}): SdkMuAdapter {
           }
           const scope = jsonField(c.payload, "agent_workstream");
           const rows = typeof scope === "string" ? listWorktrees(d, scope) : listWorktrees(d);
-          const newest = new Map<string, (typeof rows)[number]>(); // per workstream
-          for (const w of rows) {
-            if (w.agent !== c.source || w.createdAt > c.createdAt) continue;
-            const prev = newest.get(w.workstream);
-            if (!prev || w.createdAt >= prev.createdAt) newest.set(w.workstream, w);
-          }
-          for (const w of newest.values()) add(w);
+          for (const w of rows) if (w.agent === c.source && w.createdAt <= c.createdAt) add(w);
         }
         return [...out.values()];
       }),
@@ -878,7 +871,8 @@ export function createMuAdapter(options: MuAdapterOptions = {}): SdkMuAdapter {
     readRecordCapabilities: () =>
       run(
         (d): RecordCapabilityReport => ({
-          dbPath: canonicalDbPath(),
+          // The path `d` was opened at (run() opened it), never the configured path re-resolved.
+          dbPath: openedDbPath as string,
           ...readRecordCapabilities(d),
         }),
       ),
@@ -931,6 +925,7 @@ export function createMuAdapter(options: MuAdapterOptions = {}): SdkMuAdapter {
         // ignore
       }
       db = null;
+      openedDbPath = null;
     },
   };
 }

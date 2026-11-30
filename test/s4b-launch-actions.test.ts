@@ -286,6 +286,29 @@ describe("fork Retry: same action id after a proved failure, never past an uncer
     expect(w.spawns()).toHaveLength(2);
   });
 
+  // s4mural_fix (client review #1): a LAUNCH write failure is a well-formed fork result, so the
+  // dialog can render it and offer the same-request Retry (p.noteTried -> mu's journal).
+  for (const [what, reply] of [
+    ["mu's typed error document (busy)", failOut(4, "ActionBusyError")],
+    ["no answer (timeout)", out(null, undefined, "ETIMEDOUT")],
+  ] as const)
+    it(`a LAUNCH note that fails with ${what}: a failed result naming the request, no arms`, async () => {
+      let n = 0;
+      const w = forkWorld((a) => (a[1] === "note" && n++ === 0 ? reply : undefined));
+      const first = await forkSession(w.deps, req());
+      expect(first).toMatchObject({
+        ok: false,
+        data: { requestId: "req-1", set: "fork-t1", launch: false, arms: [], mux: "tmux" },
+      });
+      expect(first.message).toMatch(/LAUNCH \[v1\] not written/);
+      expect(w.spawns()).toEqual([]);
+      // The dialog's Retry re-asks the note under the SAME id, then launches.
+      const again = await forkSession(w.deps, req({ retry: true }));
+      expect(again.ok).toBe(true);
+      expect(w.notes().map((a) => flag(a, "--action-id"))).toEqual([id(1), id(1)]);
+      expect(w.spawns()).toHaveLength(2);
+    });
+
   it("a LAUNCH note mu has no receipt for is written again under the SAME id", async () => {
     let n = 0;
     const w = forkWorld((a) =>
@@ -631,6 +654,43 @@ describe("subtask runner: pending actions reconciled, never replaced", () => {
     expect(w.spawns().filter((a) => flag(a, "--task") === "a")).toHaveLength(1);
     expect(l.status().subtasks.errors["w/a"]).toMatch(/unknown/);
   });
+
+  // s4mural_fix (server review #2): a task closing (or reopening) is no proof the send failed.
+  for (const state of ["unknown", "pending"] as const)
+    it(`a held \`${state}\` spawn survives its task closing and reopening: no fresh id, no re-dispatch`, async () => {
+      const w = splitWorld();
+      const l = w.launcher(2); // room for a fresh dispatch of a, were one (wrongly) minted
+      w.setSpawn((a) =>
+        flag(a, "--task") === "a"
+          ? state === "unknown"
+            ? failOut(1, "AgentSendIndeterminateError", receipt(102, "unknown"))
+            : out(null, undefined, "ETIMEDOUT")
+          : undefined,
+      );
+      w.journal.set(id(102), receipt(102, state));
+      await l.launch(subBody(["a", "b"]));
+      await flush();
+      const t = w.tasks.get("a") as Task;
+      t.status = "CLOSED";
+      t.substate = "done";
+      await l.pump();
+      await flush();
+      t.status = "OPEN";
+      t.substate = "todo";
+      for (let i = 0; i < 3; i++) {
+        w.clock.t += 60_000;
+        await l.pump();
+        await flush();
+      }
+      const ids = w
+        .spawns()
+        .filter((a) => flag(a, "--task") === "a")
+        .map((a) => flag(a, "--action-id"));
+      // Only ever the original id: unknown is never re-run, pending is re-asked under it.
+      expect(ids.length).toBeGreaterThan(0);
+      expect(new Set(ids)).toEqual(new Set([id(102)]));
+      if (state === "unknown") expect(ids).toHaveLength(1);
+    });
 
   it("a proved failure is held until the task moves, then re-run under the SAME id", async () => {
     const { w, l } = await setup();

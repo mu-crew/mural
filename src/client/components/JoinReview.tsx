@@ -13,6 +13,7 @@ import type {
   ActionResult,
   ConversationTree,
   DecisionSubmission,
+  GoalDecision,
   GoalSet,
   SetSlot,
   TaskDetail,
@@ -282,7 +283,11 @@ export function JoinReview({
   const [decisions, setDecisions] = useState<ReadonlyMap<string, Verdict>>(new Map());
   const [pins, setPins] = useState<string[]>([]);
   const [rationale, setRationale] = useState("");
-  const [result, setResult] = useState<{ ok: boolean; text: string } | null>(null);
+  const [result, setResult] = useState<{
+    ok: boolean;
+    text: string;
+    kind: GoalDecision["kind"];
+  } | null>(null);
   const [busy, setBusy] = useState(false);
   // Dialogs opened over the review (Esc layers above it): `p` promote, `L` attest.
   const [promoting, setPromoting] = useState<SetSlot | null>(null);
@@ -378,6 +383,7 @@ export function JoinReview({
     setResult({
       ok: r.ok,
       text: r.ok ? `${label}${r.message ? ` · ${r.message}` : ""}` : d.text,
+      kind: set.decisionSource === "typed" ? "typed" : "legacy",
     });
     if (r.ok) onRecorded?.();
   };
@@ -704,7 +710,7 @@ export function JoinReview({
         <p
           role={result.ok ? "status" : "alert"}
           data-join-result
-          className={`${result.ok ? "rounded border border-dashed border-zinc-600 px-1 text-zinc-300" : "text-red-400"}`}
+          className={`${result.ok ? `rounded border ${decisionBorder(result)} border-zinc-600 px-1 text-zinc-300` : "text-red-400"}`}
         >
           {result.text}
         </p>

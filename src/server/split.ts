@@ -4,8 +4,10 @@
 // Both write a LAUNCH [v1] note on the Goal BEFORE launching (D7), then act only through the mu
 // CLI (argv, prose on stdin, mural's scrubbed env). The runners keep no queue of their own: a
 // wave's queue is mural's `queued` delegate rows in mu, a subtask split's queue is its LAUNCH
-// note plus the tasks' states. A restart re-reads both and carries on; memory only holds the
-// children this process runs and the errors it saw.
+// note plus the tasks' states. A restart carries on mu's queued wave rows; a subtask set is
+// driven only by the process that launched it (slice 4 §5: no automatic re-drive of lost
+// launches after a restart). Memory holds the children this process runs, the subtask sets it
+// watches with their attempts, and the errors it saw.
 //
 // Tagged writes (slice 4 §5, S4b): the LAUNCH note, every registration and every subtask spawn
 // carry mu action flags (`--initiator` = the caller, `--action-origin task:<ws>/<goal>`), each
@@ -14,8 +16,9 @@
 // life: a pending one is reconciled even though its own provisional claim made the task
 // ineligible for fresh dispatch (at most once per hold), a frozen `unknown` is never re-run nor
 // replaced by a fresh dispatch, and a done or proved-failed one re-arms (when the task moves in
-// mu) under the same id, so mu replays a done spawn rather than starting a second worker.
-// None of this survives a restart: mural keeps no durable launch queue.
+// mu) under the same id, so mu replays a done spawn rather than starting a second worker. An
+// unsettled action outlives its task closing or reopening. None of this survives a restart:
+// mural keeps no durable launch queue.
 
 import { randomUUID } from "node:crypto";
 import type { ActionContext } from "@mu-crew/mu";
@@ -548,7 +551,10 @@ export function createSplitLauncher(o: SplitLauncherOptions): SplitLauncher {
           const key = slot.slice("task:".length);
           const n = byKey.get(key);
           if (!n || n.status === "CLOSED") {
-            if (n) spawnActions.delete(key);
+            // A settled action (done, or proved unsent) is retired with its task. An unsettled
+            // one (`unknown`, `pending`) is kept: a task closing or reopening is no proof the
+            // send failed, so a reopen never mints a fresh id for it.
+            if (n && spawnActions.get(key)?.state === "armed") spawnActions.delete(key);
             continue;
           }
           open++;
@@ -623,20 +629,6 @@ export function createSplitLauncher(o: SplitLauncherOptions): SplitLauncher {
       }
     })();
     return pumping;
-  }
-
-  async function discover() {
-    const ov = (await o.mu.readOverview()).data;
-    for (const w of ov?.workstreams ?? []) {
-      const graph = (await o.mu.readWorkstreamGraph(w.name)).data;
-      if (!graph) continue;
-      const blocked = new Set(graph.edges.filter((e) => e.kind === "blocks").map((e) => e.to));
-      for (const n of graph.nodes) {
-        if (n.kind !== "task" || n.status === "CLOSED" || !blocked.has(n.key)) continue;
-        const d = (await o.mu.readTaskDetail(w.name, n.id)).data;
-        if (d && subtaskSets(d.notes, graph, n.key).length > 0) watched.add(n.key);
-      }
-    }
   }
 
   /** The Goal as mu has it now: open, or why the launch must not write (S3). */
@@ -889,7 +881,8 @@ export function createSplitLauncher(o: SplitLauncherOptions): SplitLauncher {
     },
     pump,
     async start() {
-      await discover().catch(() => {});
+      // No restart replay (slice 4 §5): an earlier process's subtask sets are not rediscovered
+      // and re-driven; only sets launched by this process are watched.
       await pump();
       if (o.pollMs !== 0 && !stopped) {
         timer = setInterval(() => void pump(), o.pollMs ?? 5_000);

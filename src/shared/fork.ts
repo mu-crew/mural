@@ -52,8 +52,9 @@ export interface ForkArmResult {
 
 export interface ForkResultData {
   set: string;
-  /** The Goal that got the LAUNCH note; absent for an unpinned fork (nothing written to mu). */
-  launch?: { workstream: string; id: string };
+  /** The Goal that got the LAUNCH note; absent for an unpinned fork (nothing written to mu);
+   *  `false`: a pinned fork whose LAUNCH note was not written (nothing launched; Retry re-asks it). */
+  launch?: { workstream: string; id: string } | false;
   arms: ForkArmResult[];
   mux: string;
 }

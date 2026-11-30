@@ -116,7 +116,7 @@ export function ProvenanceBands({
             </ThreadChip>
             {b.verbs.map((v) => (
               <span
-                key={`${v.verb}:${v.taskKey}:${v.at}:${v.turnId ?? ""}`}
+                key={`${v.verb}:${v.taskKey}:${v.at}:${v.turnId ?? ""}:${v.hlc ?? ""}:${v.machineId ?? ""}`}
                 className="inline-flex items-center gap-1"
               >
                 <ThreadChip

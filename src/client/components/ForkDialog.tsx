@@ -236,8 +236,9 @@ export function ForkDialog({
     const r = await post("fork", body);
     setBusy(false);
     setResult(r);
-    const d = r.data as ForkResultData | undefined;
-    if (d && !d.launch) {
+    const d = r.data as Partial<ForkResultData> | undefined;
+    // Unpinned (no LAUNCH at all): its started arms go on this thread's Context shelf.
+    if (d && d.launch === undefined && Array.isArray(d.arms)) {
       const up = d.arms.filter((a) => a.status === "spawned").map((a) => `pi:${a.uuid}`);
       const known = new Set(loadShelf().map((i) => i.sessionKey));
       const fresh = up.filter((k) => !known.has(k));
@@ -258,18 +259,21 @@ export function ForkDialog({
     sent.current = body;
     await send(body);
   };
-  const data = result?.data as (ForkResultData & { requestId?: string }) | undefined;
+  const data = result?.data as (Partial<ForkResultData> & { requestId?: string }) | undefined;
+  // A failure may carry no arms at all (the LAUNCH note was not written, or an older server).
+  const resultArms = Array.isArray(data?.arms) ? data.arms : [];
   // Retry only when the server echoed this request id: proof it dedupes by it (an old server
-  // would mint a second LAUNCH and re-spawn the arms that did start).
+  // would mint a second LAUNCH and re-spawn the arms that did start). A LAUNCH note that was not
+  // written is retried too: the server re-asks it under the same action id.
   const retryable =
     !busy &&
     !!result &&
     !result.ok &&
     !!sent.current &&
     data?.requestId === sent.current.requestId &&
-    data.arms.some((a) => a.status === "failed");
+    (data.launch === false || resultArms.some((a) => a.status === "failed"));
   // Never a green "Launched" while any arm's prompt did not (or not surely) land.
-  const unsent = data?.arms.filter((a) => a.status === "spawned" && a.delivered !== true) ?? [];
+  const unsent = resultArms.filter((a) => a.status === "spawned" && a.delivered !== true);
   const unsure = unsent.filter((a) => a.delivered === "unknown").length;
   const banner: { kind: "ok" | "partial" | "failed"; text: string } = !result
     ? { kind: "ok", text: "" }
@@ -278,7 +282,7 @@ export function ForkDialog({
       : unsent.length > 0
         ? {
             kind: "partial",
-            text: `Launched, but ${unsent.length} of ${data?.arms.length ?? 0} arms' prompts ${
+            text: `Launched, but ${unsent.length} of ${resultArms.length} arms' prompts ${
               unsure === unsent.length ? "are unconfirmed" : "did not (or not surely) land"
             }: check each pane before re-sending`,
           }
@@ -435,7 +439,7 @@ export function ForkDialog({
             >
               {banner.text}
             </p>
-            {data?.arms.map((a) => (
+            {resultArms.map((a) => (
               <p key={a.uuid} data-fork-arm={a.status} className="font-mono text-[11px]">
                 arm {a.index + 1} · {a.status}
                 {a.agent ? ` (${a.agent})` : ""} · pi:{a.uuid}

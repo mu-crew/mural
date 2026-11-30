@@ -496,11 +496,23 @@ async function launchArms(
         text,
         forkAction(d, src, r, p.actions.note),
       );
-      if (!w.ok)
+      // A well-formed fork result (no arms, the request named): the dialog renders it and its
+      // Retry re-asks this note under the same action id (p.noteTried consults mu's journal).
+      if (!w.ok) {
+        const data: ForkCallResult = {
+          ...(w.data as object | undefined),
+          set,
+          launch: false,
+          arms: [],
+          mux: d.mux,
+          ...(r.requestId !== undefined ? { requestId: r.requestId } : {}),
+        };
         return {
           ...w,
           message: `LAUNCH [v1] not written, nothing launched: ${w.message ?? w.code}`,
+          data,
         };
+      }
     }
     p.launched = true;
   }

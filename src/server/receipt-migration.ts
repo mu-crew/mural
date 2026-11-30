@@ -15,8 +15,10 @@
 // the plan read, all or nothing; an exact earlier import replays.
 //
 // LANDED: per receipt. A strict mural LANDED note on the exact unit, one surviving put, written
-// after the unit's current folded completion by the machine that wrote that completion (so its
-// writer had seen it), its SHAs resolved and its ancestry checked in the selected checkout
+// after the unit's current folded completion, with the writer's retained origin view
+// (`--origin-views`, keyed by the note's put HLC: { completion }) naming exactly that completion
+// (a later HLC alone is no proof its writer saw it; without the view the note stays dashed until
+// re-attested with `L`), its SHAs resolved and its ancestry checked in the selected checkout
 // (`--repo`, else the note's own path as a candidate only). Apply is `mu landing record` with
 // the note's mode and `--legacy-note`.
 
@@ -48,7 +50,8 @@ import type { Projector } from "./projector.js";
 
 type TaskKey = `${string}/${string}`;
 
-/** Retained origin views: child JOIN put HLC -> { historical ordinal: note put HLC }. */
+/** Retained origin views, keyed by a note's put HLC: a child JOIN's { historical ordinal: note
+ *  put HLC }, or a LANDED note's { completion: the unit's completion HLC its writer saw }. */
 export type OriginViews = Record<string, Record<string, string>>;
 
 export interface MigrationOptions {
@@ -125,16 +128,18 @@ export function parseOriginViews(text: string): OriginViews | string {
   }
   const isObj = (x: unknown): x is Record<string, unknown> =>
     typeof x === "object" && x !== null && !Array.isArray(x);
-  if (!isObj(v)) return "origin views are an object { <child put HLC>: { <ordinal>: <put HLC> } }";
+  if (!isObj(v))
+    return "origin views are an object { <note put HLC>: { <ordinal>: <put HLC> } | { completion: <HLC> } }";
   const out: OriginViews = {};
   for (const [child, view] of Object.entries(v)) {
     if (!HLC.test(child)) return `origin view key ${JSON.stringify(child)} is not an op HLC`;
     if (!isObj(view)) return `the origin view of ${child} is not an object`;
     const m: Record<string, string> = {};
     for (const [ord, hlc] of Object.entries(view)) {
-      if (!/^[1-9]\d*$/.test(ord)) return `origin view ${child}: ${ord} is not a note ordinal`;
+      if (ord !== "completion" && !/^[1-9]\d*$/.test(ord))
+        return `origin view ${child}: ${ord} is not a note ordinal or "completion"`;
       if (typeof hlc !== "string" || !HLC.test(hlc))
-        return `origin view ${child}: ordinal ${ord} does not name an op HLC`;
+        return `origin view ${child}: ${ord} does not name an op HLC`;
       m[ord] = hlc;
     }
     out[child] = m;
@@ -142,7 +147,6 @@ export function parseOriginViews(text: string): OriginViews | string {
   return out;
 }
 
-const machineOf = (hlc: string) => hlc.split(".").slice(2).join(".");
 const short = (sha: string) => sha.slice(0, 12);
 const headOf = (text: string) => text.replace(/^\n+/, "");
 const joinSetOf = (text: string) => /^JOIN \[v1\] set=(\S+)/.exec(headOf(text))?.[1];
@@ -165,14 +169,16 @@ export async function migrateReceipts(
     throw new Error(`--goal is <workstream>/<id>, not ${opts.goal}`);
   const goal: TaskKey = `${ws}/${id}`;
   const report: MigrationReport = { goal, apply: opts.apply, decisions: [], landings: [] };
+  /** The verified canonical DB every write targets; null: a dry run, or writes refused. */
+  let write: string | null = null;
   if (opts.apply) {
     const caps = await deps.mu.readRecordCapabilities?.();
     const mode = caps ? await deps.actions.decisionCapabilities(caps) : null;
     if (!mode) report.refused = "mu's typed-record capability is unknown";
     else if (mode.mode !== "typed")
       report.refused = `typed records are not writable: ${mode.reason}`;
+    else write = mode.dbPath;
   }
-  const write = opts.apply && report.refused === undefined;
   // The plan's note snapshot is read before anything it covers.
   const snap = await deps.mu.readGoalNoteSnapshot?.(goal);
   const g = await deps.projector.goal(ws, id);
@@ -193,7 +199,7 @@ async function migrateJoins(
   ws: string,
   id: string,
   opts: MigrationOptions,
-  write: boolean,
+  write: string | null,
   snap: Awaited<ReturnType<NonNullable<MuAdapter["readGoalNoteSnapshot"]>>> | undefined,
 ): Promise<DecisionMigration[]> {
   const goal: TaskKey = `${ws}/${id}`;
@@ -227,7 +233,7 @@ async function migrateJoins(
     }
     if (write) planned.push({ m, revisions: plan.revisions });
   }
-  if (!planned.length || !snap?.data) return out;
+  if (!planned.length || !snap?.data || write === null) return out;
   // Nothing moved under the plan: the snapshot still holds after every read it covers.
   const again = await deps.mu.readGoalNoteSnapshot?.(goal);
   for (const { m, revisions } of planned) {
@@ -236,11 +242,12 @@ async function migrateJoins(
       m.reason = `${goal}'s notes changed while planning; nothing written, run again`;
       continue;
     }
-    const r = await deps.actions.importLegacyDecision(ws, id, {
-      setId: m.setId,
-      revisions,
-      expectedNoteSnapshot: snap.data,
-    });
+    const r = await deps.actions.importLegacyDecision(
+      ws,
+      id,
+      { setId: m.setId, revisions, expectedNoteSnapshot: snap.data },
+      write,
+    );
     if (!r.ok) {
       m.status = "failed";
       m.reason = r.message ?? r.code;
@@ -333,7 +340,9 @@ function linkChain(
     const view = views[c.hlc];
     if (!view)
       return `JOIN note #${c.seq} supersedes=${k} needs its origin view (--origin-views, keyed by its put ${c.hlc})`;
-    const hlcs = Object.values(view);
+    const hlcs = Object.entries(view)
+      .filter(([ord]) => ord !== "completion")
+      .map(([, h]) => h);
     if (new Set(hlcs).size !== hlcs.length)
       return `the origin view of note #${c.seq} names one note under two ordinals`;
     const at = view[String(k)];
@@ -362,7 +371,7 @@ async function migrateLandings(
   deps: MigrationDeps,
   data: GoalData,
   opts: MigrationOptions,
-  write: boolean,
+  write: string | null,
 ): Promise<LandingMigration[]> {
   const out: LandingMigration[] = [];
   for (const node of data.nodes) {
@@ -381,8 +390,8 @@ async function migrateLandings(
         m.reason = r;
         continue;
       }
-      if (r === null || !write) continue;
-      const res = await deps.actions.recordLanding(r);
+      if (r === null || write === null) continue;
+      const res = await deps.actions.recordLanding({ ...r, dbPath: write });
       if (!res.ok) {
         m.status = "failed";
         m.reason = res.message ?? res.code;
@@ -433,7 +442,7 @@ async function planLanding(
   unit: TaskKey,
   n: Note,
   m: LandingMigration,
-): Promise<string | LandingSpec | null> {
+): Promise<string | Omit<LandingSpec, "dbPath"> | null> {
   const git = deps.git ?? defaultGit;
   if (n.author !== MURAL_AUTHOR) return `not written by mural (author ${n.author || "none"})`;
   const l = parseLanded(n);
@@ -459,9 +468,14 @@ async function planLanding(
   if (!c.data) return `${unit} has no current completion (not CLOSED/done)`;
   if (compareHlc(hlc, c.data) <= 0)
     return `stale: written at ${hlc}, before ${unit}'s current completion ${c.data}`;
-  // Only the machine that wrote the completion provably wrote the note having seen it.
-  if (machineOf(hlc) !== machineOf(c.data))
-    return `ambiguous: the note (machine ${machineOf(hlc)}) may not have seen the current completion (machine ${machineOf(c.data)})`;
+  // A later note HLC (even on the completion's machine) is no proof: the legacy writer resolved
+  // the source and wrote the note separately, so a reopen/reclose in between leaves a newer
+  // note over older evidence. Only the writer's retained view of the completion it saw counts.
+  const saw = opts.originViews?.[hlc]?.completion;
+  if (saw === undefined)
+    return `no origin view of the completion this note's writer saw (--origin-views { "${hlc}": { "completion": <HLC> } }); stays dashed: re-attest it with L`;
+  if (saw !== c.data)
+    return `its writer saw completion ${saw}, not ${unit}'s current completion ${c.data}; stays dashed: re-attest it with L`;
   if (typeof ctx.tip === "string") return ctx.tip;
 
   const named = opts.repo ?? l.repo;

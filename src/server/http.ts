@@ -270,6 +270,14 @@ export function createApp(opts: AppOptions): Hono {
     if (!repo) return refuse(`${b.repo} is not a readable git checkout`);
     const v = await verifyAttest(git, { repo, ref: b.target, landed: b.landed_sha });
     if (!v.ok) return refuse(v.message);
+    // Typed receipt, legacy note, or nothing: the CLI and the SDK must agree (slice 4 §5).
+    const mode = await projector.landingWriteMode();
+    if (mode.mode === "refused") return refuse(`landing not recorded: ${mode.reason}`);
+    const unit = `${b.workstream}/${b.task}` as const;
+    // Typed: the unit's folded completion is pinned FIRST. The source evidence below is resolved
+    // for it, and mu's completion CAS refuses the receipt if a reopen/reclose moved it meanwhile
+    // (never old evidence bound to a newer completion).
+    const completion = mode.mode === "typed" ? await projector.landingCompletion(unit) : null;
     // Only a CLOSED/done unit claims landing. Bind the receipt to its source tip, resolved
     // server-side (live worktree, else the head mu recorded at agent close).
     const t = await projector.task(b.workstream, b.task);
@@ -302,9 +310,6 @@ export function createApp(opts: AppOptions): Hono {
       return refuse(
         `source_sha ${b.source_sha} is not the unit's current tip ${source.slice(0, 12)}`,
       );
-    // Typed receipt, legacy note, or nothing: the CLI and the SDK must agree (slice 4 §5).
-    const mode = await projector.landingWriteMode();
-    if (mode.mode === "refused") return refuse(`landing not recorded: ${mode.reason}`);
     if (mode.mode === "legacy")
       return c.json(
         await projector.landed(b.workstream, b.task, {
@@ -316,13 +321,11 @@ export function createApp(opts: AppOptions): Hono {
           verified: "attested",
         }),
       );
-    // Typed: bind the receipt to the unit's folded completion and pin the branch tip it was
-    // checked against (mu re-verifies both inside its write).
-    const unit = `${b.workstream}/${b.task}` as const;
-    const completion = await projector.landingCompletion(unit);
-    if (completion.health.status !== "ok")
+    // Typed: bind the receipt to the completion pinned above and pin the branch tip it was
+    // checked against (mu re-verifies both inside its write, on the DB the probe verified).
+    if (completion?.health.status !== "ok")
       return refuse(
-        `cannot read ${unit}'s completion: ${completion.health.message ?? completion.health.status}`,
+        `cannot read ${unit}'s completion: ${completion?.health.message ?? completion?.health.status}`,
       );
     if (!completion.data) return refuse(`mu reports no current completion for ${unit}`);
     const fullRef = await namedBranch(git, repo, b.target);
@@ -344,6 +347,7 @@ export function createApp(opts: AppOptions): Hono {
         landedSha,
         mode: "attested",
         ...(baseSha ? { baseSha } : {}),
+        dbPath: mode.dbPath,
       }),
     );
   });

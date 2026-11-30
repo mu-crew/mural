@@ -591,6 +591,9 @@ describe("S4c JoinReview: structured, reconciling, refusing blank rationale", ()
     });
     expect(posts[0]?.body.text).toBeUndefined();
     expect(q("[data-join-result]")?.textContent).toContain("recorded in mu (typed decision)");
+    // s4mural_fix (client review #4): a typed record is a solid mu record, not a dashed note.
+    expect(q("[data-join-result]")?.className).toContain("border-solid");
+    expect(q("[data-join-result]")?.className).not.toContain("border-dashed");
   });
 
   it("unavailable: nothing records, whatever is decided", async () => {
@@ -710,6 +713,33 @@ describe("S4c SetCardRow: typed decision ids, solid typed / dashed legacy", () =
 });
 
 describe("S4c ProvenanceBands: declared action context apart from the session and its role", () => {
+  // s4mural_fix (client review #2): one `mu task close` is two ops (update + close note) with the
+  // same intent, task, millisecond and turn; their HLCs tell them apart.
+  it("two ops of one multi-op verb: one chip each, unique keys (by HLC and machine)", async () => {
+    const op = (hlc: string): Provenance => ({
+      sessionKey: "pi:01a216a7-30ad-71c7-a551-ffc2af6e74de",
+      turnId: "e1",
+      taskKey: "w/a",
+      verb: "task.close",
+      at: "2026-11-30T00:00:00Z",
+      receipt: { source: "mu:ops", precision: "tool_call", durability: "durable" },
+      hlc,
+      machineId: "m1",
+    });
+    const prov = [op("001764000000000.000000.m1"), op("001764000000000.000001.m1")];
+    const bands = buildBands(prov);
+    expect(bands[0]?.verbs.map((v) => [v.hlc, v.machineId])).toEqual([
+      ["001764000000000.000000.m1", "m1"],
+      ["001764000000000.000001.m1", "m1"],
+    ]);
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    await render(<ProvenanceBands bands={bands} />);
+    const dupes = errors.mock.calls.filter((c) => String(c[0]).includes("same key"));
+    errors.mockRestore();
+    expect(dupes).toEqual([]);
+    expect(document.querySelectorAll('[data-band-verb="task.close"]')).toHaveLength(2);
+  });
+
   it("initiator / on behalf of / origin render as a declared, dashed chip beside the verb", async () => {
     const prov: Provenance[] = [
       {

@@ -193,6 +193,70 @@ describe("7c: ForkDialog", () => {
     });
   }
 
+  // s4mural_fix (client review #1): a LAUNCH [v1] write failure carries no arms.
+  it("a LAUNCH failure whose data has no arms renders a failed banner, never crashes", async () => {
+    forkStack({ linked: false, deep: true });
+    await open("e4", async () => ({
+      ok: false,
+      code: "failed",
+      message: "LAUNCH [v1] not written, nothing launched: busy",
+      data: { error: "ActionBusyError" },
+    }));
+    await until(() => !!q("[data-fork-position]")?.textContent?.includes("leaf"));
+    await fill("Arm 1 prompt", "a");
+    await fill("Arm 2 prompt", "b");
+    await click("[data-fork-submit]");
+    await until(() => !!q("[data-fork-result]"));
+    expect(q("[data-write-modal=fork]")).not.toBeNull();
+    expect(q("[data-fork-banner]")?.dataset.forkBanner).toBe("failed");
+    expect(q("[data-fork-banner]")?.textContent).toMatch(/LAUNCH \[v1\] not written/);
+    expect(q("[data-fork-retry]")).toBeNull();
+  });
+
+  it("a LAUNCH failure naming this request offers Retry: the same request, retry: true", async () => {
+    forkStack({ linked: false, deep: true });
+    const bodies: Record<string, unknown>[] = [];
+    await open("e4", async (_p, b) => {
+      const body = b as Record<string, unknown>;
+      bodies.push(body);
+      const base = { set: "fork-x", mux: "tmux", requestId: body.requestId };
+      return bodies.length === 1
+        ? {
+            ok: false,
+            code: "failed",
+            message: "LAUNCH [v1] not written, nothing launched: timed out",
+            data: { ...base, launch: false, arms: [] },
+          }
+        : {
+            ok: true,
+            code: "ok",
+            data: {
+              ...base,
+              launch: { workstream: "w", id: "g" },
+              arms: [
+                {
+                  index: 0,
+                  uuid: "u-0",
+                  slot: "thread:pi:u-0",
+                  status: "spawned",
+                  delivered: true,
+                },
+              ],
+            },
+          };
+    });
+    await until(() => !!q("[data-fork-position]")?.textContent?.includes("leaf"));
+    await type("Arms", "1");
+    await fill("Arm 1 prompt", "a");
+    await click("[data-fork-submit]");
+    await until(() => !!q("[data-fork-retry]"));
+    expect(q("[data-fork-banner]")?.dataset.forkBanner).toBe("failed");
+    await click("[data-fork-retry]");
+    await until(() => q("[data-fork-banner]")?.dataset.forkBanner === "ok");
+    expect(bodies).toHaveLength(2);
+    expect(bodies[1]).toEqual({ ...bodies[0], retry: true });
+  });
+
   it("every arm delivered: green Launched", async () => {
     forkStack({ linked: false, deep: true });
     const data: ForkResultData = {

@@ -518,17 +518,19 @@ describe("split -> subtasks", () => {
     expect(spawns().map((a) => a[7])).toEqual(["a", "b", "c", "d"]);
   });
 
-  it("after a restart the subtask queue resumes from mu (LAUNCH note + task states), no memory", async () => {
+  // Slice 4 §5 "No mural restart replay promise": the subtask watch and its attempts are this
+  // process's memory. A restarted server does not re-drive an earlier process's LAUNCH sets.
+  it("after a restart an earlier process's subtask set is not re-driven (no attempt state)", async () => {
     const w = world();
     const first = launcher(w, { cap: 0 });
     await first.launch(subtasks([{ id: "a" }, { id: "b" }, { id: "c" }]));
     await first.stop();
     expect(w.argv.some((a) => a[0] === "agent")).toBe(false);
-    (w.tasks.get("a") as Task).status = "IN_PROGRESS";
-    (w.tasks.get("a") as Task).owner = "someone";
     const second = launcher(w, { cap: 2 });
     await second.start();
+    await second.pump();
     await flush();
-    expect(w.argv.filter((a) => a[0] === "agent").map((a) => a[7])).toEqual(["b"]);
+    expect(w.argv.filter((a) => a[0] === "agent")).toEqual([]);
+    expect(second.status().subtasks.watched).toEqual([]);
   });
 });

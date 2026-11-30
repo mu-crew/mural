@@ -299,6 +299,29 @@ describe("S4d typed receipts on the selected checkout (R2-2)", () => {
     expect(gl.guard.ok).toBe(false);
   });
 
+  // s4mural_fix (server review #5): a local refs/replace graft cannot make the force-pushed-away
+  // landed commit look reachable again (mu's writer ignores replacements too).
+  it("a force-push hidden behind a local replace graft is still not solid", async () => {
+    const repo = realpathSync(mkTmp("mural-s4d-graft-"));
+    execFileSync("git", ["clone", "-q", "--no-local", A, repo], { env: gitEnv });
+    g(repo, "config", "commit.gpgsign", "false");
+    const s = fresh();
+    await receipt(s.db, s.mu);
+    expect((await unitOf(deps(s.mu, null), repo)).unit?.solid).toBe(true);
+    g(repo, "checkout", "-q", "--detach", base);
+    const alt = commit(repo, "rewritten");
+    g(repo, "update-ref", "refs/heads/main", alt);
+    g(repo, "replace", "--graft", alt, landed);
+    // Git itself (honoring replacements) now says landed is on main; without them it is not.
+    expect(() => g(repo, "merge-base", "--is-ancestor", landed, "main")).not.toThrow();
+    expect(() =>
+      g(repo, "--no-replace-objects", "merge-base", "--is-ancestor", landed, "main"),
+    ).toThrow();
+    const { unit, gl } = await unitOf(deps(s.mu, null), repo);
+    expect(unit?.solid).toBe(false);
+    expect(gl.guard.ok).toBe(false);
+  });
+
   it("unreadable receipts refuse Close (never a silent empty history)", async () => {
     const s = fresh();
     await receipt(s.db, s.mu);
@@ -462,6 +485,40 @@ describe("S4d L attest route by write mode", () => {
     const app = createApp({ projector: fakeProjector({ mode: "legacy", reason: "v14" }, calls) });
     expect(await (await attest(app, A)).json()).toMatchObject({ ok: true });
     expect(calls).toEqual(["landed"]);
+  });
+
+  // s4mural_fix (server review #1): the completion is pinned BEFORE the source is resolved, so a
+  // reopen/reclose in between is refused by mu's completion CAS instead of binding old evidence
+  // to the new completion.
+  it("typed: the completion is read before the unit's source, and that HLC is the one written", async () => {
+    const calls: string[] = [];
+    const specs: unknown[] = [];
+    const p = fakeProjector({ mode: "typed", dbPath: "/x" }, calls) as unknown as Record<
+      string,
+      unknown
+    >;
+    let completion = "001764000000000.000000.m";
+    p.landingCompletion = async () => {
+      calls.push("completion");
+      return { health: { status: "ok" }, data: completion };
+    };
+    p.task = async () => {
+      calls.push("task");
+      // Another writer reopens and closes the unit again while the source is being resolved.
+      completion = "001764000000099.000000.m";
+      return { ok: true, data: { owner: null, status: "CLOSED", substate: "done" } };
+    };
+    p.recordLanding = async (spec: unknown) => {
+      specs.push(spec);
+      return { ok: true, code: "ok" };
+    };
+    const app = createApp({ projector: p as unknown as Projector });
+    expect(await (await attest(app, A)).json()).toMatchObject({ ok: true });
+    expect(calls.indexOf("completion")).toBeGreaterThanOrEqual(0);
+    expect(calls.indexOf("completion")).toBeLessThan(calls.indexOf("task"));
+    expect(specs).toEqual([
+      expect.objectContaining({ completion: "001764000000000.000000.m", dbPath: "/x" }),
+    ]);
   });
 
   it("typed: a unit mu reports no current completion for is refused", async () => {

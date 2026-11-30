@@ -164,7 +164,7 @@ export function buildProgram(): Command {
     .requiredOption("--goal <ws/id>", "the Goal, <workstream>/<id>")
     .option(
       "--origin-views <file>",
-      "JSON { <child JOIN put HLC>: { <historical ordinal>: <note put HLC> } } proving numeric supersedes",
+      "JSON { <child JOIN put HLC>: { <historical ordinal>: <note put HLC> } } proving numeric supersedes, and { <LANDED put HLC>: { completion: <HLC> } } naming the completion a LANDED note's writer saw",
     )
     .option("--apply", "write the imports (default: dry run)")
     .option("--repo <path>", "the checkout LANDED notes are verified in (default: each note's own)")

@@ -24,15 +24,18 @@ export function gitEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv 
   const out: NodeJS.ProcessEnv = {};
   for (const [k, v] of Object.entries(env)) if (!k.startsWith("GIT_")) out[k] = v;
   out.GIT_OPTIONAL_LOCKS = "0";
+  out.GIT_NO_REPLACE_OBJECTS = "1";
   return out;
 }
 
-/** Read-only git. Only verbs used below are ever passed; `-C` pins the repo. */
+/** Read-only git. Only verbs used below are ever passed; `-C` pins the repo. Replacement
+ *  objects are ignored (as mu's landing writer does), so a local `refs/replace` graft cannot
+ *  make an unreachable landed commit look reachable. */
 export const defaultGit: Git = (repo, args) =>
   new Promise((res) => {
     execFile(
       "git",
-      ["-C", repo, ...args],
+      ["--no-replace-objects", "-C", repo, ...args],
       { timeout: 15_000, maxBuffer: 1024 * 1024, encoding: "utf8", env: gitEnv() },
       (err, stdout) => {
         if (!err) return res({ code: 0, stdout });

@@ -12,6 +12,9 @@ export interface BandVerb {
   /** The op's declared action context: who said they asked, for whom, from where. Declared
    *  attribution, kept apart from the session/role above and from transcript returns. */
   action?: ActionContextView;
+  /** The op's HLC and peer: its identity (one verb like `task.close` can be several ops). */
+  hlc?: string;
+  machineId?: string;
 }
 
 /** A declared action context as short display parts (never merged with the actor/session). */
@@ -70,6 +73,8 @@ export function buildBands(provenance: Provenance[]): Band[] {
       ...(p.turnId ? { turnId: p.turnId } : {}),
       ...(p.role ? { role: p.role } : {}),
       ...(p.actionContext ? { action: p.actionContext } : {}),
+      ...(p.hlc ? { hlc: p.hlc } : {}),
+      ...(p.machineId ? { machineId: p.machineId } : {}),
     });
   }
   return [...bands.values()];

@@ -400,9 +400,9 @@ function realStack(o: StackOptions, real: MuAdapter, f: ReturnType<typeof fakes>
   };
   f.actions.recordDecision = write(
     "recordDecision",
-    async (ws: string, goal: string, input: DecisionInput) => {
+    async (ws: string, goal: string, input: DecisionInput, dbPath: string) => {
       f.calls.push(`recordDecision:${ws}/${goal}:${JSON.stringify(input)}`);
-      return cli.recordDecision(ws, goal, input);
+      return cli.recordDecision(ws, goal, input, dbPath);
     },
   );
   const wired = wire(o, real, f);

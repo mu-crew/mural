@@ -25,6 +25,7 @@ import {
   type MigrationOptions,
   type MigrationReport,
   migrateReceipts,
+  type OriginViews,
   parseOriginViews,
 } from "../src/server/receipt-migration.js";
 import { formatJoin, formatLanded, formatLaunch } from "../src/shared/conventions.js";
@@ -274,9 +275,9 @@ describe("JOIN [v1]: atomic apply", () => {
     const real = w.actions.importLegacyDecision;
     w.deps.actions = {
       ...w.actions,
-      importLegacyDecision: async (ws, goal, plan) => {
+      importLegacyDecision: async (ws, goal, plan, dbPath) => {
         if (plan.setId === "s2") addNote(w.db, "g", "chatter", { workstream: "w", author: "lead" });
-        return real(ws, goal, plan);
+        return real(ws, goal, plan, dbPath);
       },
     };
     const r = await w.run({ apply: true, originViews: views });
@@ -428,6 +429,18 @@ function unit(w: ReturnType<typeof world>, id: string) {
 
 const lands = (r: MigrationReport) =>
   r.landings.map((l) => ({ unit: l.unit, note: l.note, status: l.status }));
+/** The retained origin view of LANDED note `n` on `unit`: the completion its writer saw (by
+ *  default the unit's current one). */
+const sawCompletion = async (
+  w: ReturnType<typeof world>,
+  unit: `${string}/${string}`,
+  n: number,
+  completion?: string,
+): Promise<OriginViews> => ({
+  [w.hlc(n, unit)]: {
+    completion: completion ?? ((await w.mu.readLandingCompletion(unit)).data as string),
+  },
+});
 
 describe("LANDED [v1]: per receipt", () => {
   it("dry run plans; --apply records an attested receipt with full SHAs and its legacyNote; a rerun replays", async () => {
@@ -435,12 +448,13 @@ describe("LANDED [v1]: per receipt", () => {
     const git = repo();
     const u = unit(w, "u");
     const n = u.landed({ source: git.source, landed: git.landed, repo: git.r });
-    expect(lands(await w.run({ repo: git.r }))).toEqual([
+    const originViews = await sawCompletion(w, "w/u", n);
+    expect(lands(await w.run({ repo: git.r, originViews }))).toEqual([
       { unit: "w/u", note: n, status: "planned" },
     ]);
     expect(readLandingReceipts(w.db, "w/u")).toHaveLength(0);
 
-    const r = await w.run({ apply: true, repo: git.r });
+    const r = await w.run({ apply: true, repo: git.r, originViews });
     expect(lands(r)).toEqual([{ unit: "w/u", note: n, status: "imported" }]);
     const rs = readLandingReceipts(w.db, "w/u");
     expect(rs).toHaveLength(1);
@@ -453,7 +467,7 @@ describe("LANDED [v1]: per receipt", () => {
       legacyNote: w.hlc(n, "w/u"),
     });
     expect(r.landings[0]?.receipt).toBe(rs[0]?.id);
-    expect(lands(await w.run({ apply: true, repo: git.r }))).toEqual([
+    expect(lands(await w.run({ apply: true, repo: git.r, originViews }))).toEqual([
       { unit: "w/u", note: n, status: "already-imported" },
     ]);
     expect(readLandingReceipts(w.db, "w/u")).toHaveLength(1);
@@ -464,7 +478,8 @@ describe("LANDED [v1]: per receipt", () => {
     const git = repo();
     const u = unit(w, "u");
     const n = u.landed({ source: git.source, landed: git.landed, repo: git.r });
-    expect(lands(await w.run({ apply: true }))).toEqual([
+    const originViews = await sawCompletion(w, "w/u", n);
+    expect(lands(await w.run({ apply: true, originViews }))).toEqual([
       { unit: "w/u", note: n, status: "imported" },
     ]);
   });
@@ -492,7 +507,11 @@ describe("LANDED [v1]: per receipt", () => {
     const foreign = unit(w, "foreign");
     const nf = foreign.landed(ok, "lead");
 
-    const r = await w.run({ apply: true, repo: git.r });
+    const originViews = {
+      ...(await sawCompletion(w, "w/off", no)),
+      ...(await sawCompletion(w, "w/foreign", nf)),
+    };
+    const r = await w.run({ apply: true, repo: git.r, originViews });
     const by = (u: string, n: number) => r.landings.find((l) => l.unit === u && l.note === n);
     expect(by("w/stale", ns)).toMatchObject({ status: "skipped" });
     expect(by("w/stale", ns)?.reason).toMatch(/completion/);
@@ -505,6 +524,42 @@ describe("LANDED [v1]: per receipt", () => {
     expect(r.landings.every((l) => l.status === "skipped")).toBe(true);
     for (const u of ["w/stale", "w/amb", "w/off", "w/foreign"] as const)
       expect(readLandingReceipts(w.db, u)).toHaveLength(0);
+  });
+
+  // s4mural_fix (server review #4): a later note HLC on the completion's machine is no proof the
+  // legacy writer saw that completion (it resolved the source, then wrote the note, separately).
+  it("without an origin view of the completion its writer saw, a LANDED note stays dashed", async () => {
+    const w = world();
+    const git = repo();
+    const u = unit(w, "u");
+    const before = (await w.mu.readLandingCompletion("w/u")).data as string;
+    // The legacy race: the unit is reopened and closed again between the writer's source read
+    // and its note; the note is newer than the new completion, on the same machine.
+    openTask(w.db, "u", { workstream: "w" });
+    closeTask(w.db, "u", { workstream: "w", evidence: "again" });
+    u.landed({ source: git.source, landed: git.landed, repo: git.r });
+    const n = 3; // after the two close evidence notes
+    const r = await w.run({ apply: true, repo: git.r });
+    expect(lands(r)).toEqual([{ unit: "w/u", note: n, status: "skipped" }]);
+    expect(r.landings[0]?.reason).toMatch(/origin view/);
+    expect(r.landings[0]?.reason).toMatch(/re-attest/);
+    // A view naming the completion the writer actually saw (the earlier one): still skipped.
+    const old = await w.run({
+      apply: true,
+      repo: git.r,
+      originViews: await sawCompletion(w, "w/u", n, before),
+    });
+    expect(lands(old)).toEqual([{ unit: "w/u", note: n, status: "skipped" }]);
+    expect(old.landings[0]?.reason).toMatch(/saw completion/);
+    expect(readLandingReceipts(w.db, "w/u")).toHaveLength(0);
+  });
+
+  it("parseOriginViews accepts a LANDED note's { completion: <HLC> } view", () => {
+    const h = "001796002239036.000001.8480a7c5-580d-420e-b16b-1bc1b5adc9a0";
+    expect(parseOriginViews(JSON.stringify({ [h]: { completion: h } }))).toEqual({
+      [h]: { completion: h },
+    });
+    expect(typeof parseOriginViews(JSON.stringify({ [h]: { completion: "x" } }))).toBe("string");
   });
 });
 

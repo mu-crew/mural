@@ -2,7 +2,7 @@
 // v15 mu DBs (the SDK at node_modules/@mu-crew/mu) and the real mu CLI on PATH, plus a fake exec
 // for argv and exit-code mapping. Spec: docs/design/sync-v3-slice4-spec.md §1, §2, §3, §5 (S4a).
 import { execFileSync } from "node:child_process";
-import { existsSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   type ActionContext,
@@ -287,6 +287,22 @@ describe("S4a #20: claimant worktrees are local and scoped to the claimant's wor
     expect(r?.data?.map((w) => w.path)).toEqual(["/wt/x"]);
   });
 
+  // s4mural_fix (server review #6): mu's registry has no incarnation field, so the newest row
+  // is no proof it was the claimant's checkout: every qualifying row is probed.
+  it("a reaped claimant with two pre-claim rows in its workstream: both are probed", async () => {
+    const s = fresh();
+    addTask(s.db, { localId: "t", workstream: "w", title: "t" });
+    insertAgent(s.db, { name: "worker", workstream: "x", paneId: "%1", cwd: "/wt/x-1" });
+    reg(s.db, "/wt/x-1", "worker", "x");
+    await tick();
+    reg(s.db, "/wt/x-2", "worker", "x");
+    await tick();
+    await claimTask(s.db, "t", { workstream: "w", agentName: "worker", agentWorkstream: "x" });
+    deleteAgent(s.db, "worker", "x");
+    const r = await s.mu.readClaimWorktrees?.("w", "t");
+    expect(r?.data?.map((w) => w.path).sort()).toEqual(["/wt/x-1", "/wt/x-2"]);
+  });
+
   /** A task.claim op as a pre-rev-10 or peer writer would have left it. */
   const claimOp = (db: Db, machineId: string, payload: Record<string, unknown>) => {
     const wall = String(Date.now() + 1000).padStart(15, "0");
@@ -465,6 +481,71 @@ describe("S4a typed-write capability: the CLI and the SDK must agree", () => {
   );
 });
 
+// s4mural_fix (server review #3): the capability report names the DB the open SDK handle reads
+// (fixed when it was opened), and every typed write runs against that verified path.
+describe("S4a typed writes are pinned to the verified DB", () => {
+  it("a retargeted MU_DB_PATH symlink: the SDK reports the DB it opened, the probe refuses", async () => {
+    const a = fresh();
+    const b = fresh();
+    const link = join(realpathSync(mkTmp("mural-s4a-link-")), "mu.db");
+    symlinkSync(a.path, link);
+    const mu = createMuAdapter({ dbPath: link });
+    closers.push(() => mu.close());
+    const actions = createCliActions({ env: { ...a.env, MU_DB_PATH: link } });
+    expect((await mu.readRecordCapabilities()).data?.dbPath).toBe(a.path);
+    expect(await actions.decisionCapabilities(await mu.readRecordCapabilities())).toEqual({
+      mode: "typed",
+      dbPath: a.path,
+    });
+    // Retarget the symlink: the open handle still reads A; the CLI would now write B.
+    rmSync(link);
+    symlinkSync(b.path, link);
+    expect((await mu.readRecordCapabilities()).data?.dbPath).toBe(a.path);
+    const m = await actions.decisionCapabilities(await mu.readRecordCapabilities());
+    expect(m.mode).toBe("refused");
+  });
+
+  it("a typed write runs with MU_DB_PATH set to the verified path, whatever the env says", async () => {
+    const a = fresh();
+    const b = fresh();
+    // mural's env names B; the verified typed mode named A.
+    const actions = createCliActions({ env: b.env });
+    const r = await actions.recordDecision("w", "g", decisionInput() as never, a.path);
+    expect(r).toMatchObject({ ok: true, data: { replayed: false } });
+    expect((await a.mu.readDecisionSet("w/g", "s1")).data?.revisions).toHaveLength(1);
+    expect((await b.mu.readDecisionSet("w/g", "s1")).data?.revisions).toHaveLength(0);
+  });
+
+  it("every typed write verb passes the verified path to the child as MU_DB_PATH", async () => {
+    const exec = vi.fn<Exec>(async () => out({ stdout: JSON.stringify({ ok: true, data: {} }) }));
+    const a = createCliActions({ exec, env: { PATH: "/bin", MU_DB_PATH: "/elsewhere/mu.db" } });
+    await a.recordDecision("w", "g", decisionInput() as never, "/db/mu.db");
+    await a.importLegacyDecision("w", "g", { setId: "s1" } as never, "/db/mu.db");
+    await a.recordLanding({
+      workstream: "w",
+      unit: "u",
+      repo: "/repo",
+      target: "main",
+      targetSha: "a".repeat(40),
+      completion: "001795999446338.000000.m1",
+      sourceSha: "b".repeat(40),
+      landedSha: "a".repeat(40),
+      mode: "attested",
+      dbPath: "/db/mu.db",
+    });
+    expect(exec.mock.calls.map((c) => c[2].env?.MU_DB_PATH)).toEqual([
+      "/db/mu.db",
+      "/db/mu.db",
+      "/db/mu.db",
+    ]);
+    // A relative or missing path is refused before mu runs.
+    expect((await a.recordDecision("w", "g", decisionInput() as never, "rel/mu.db")).code).toBe(
+      "usage",
+    );
+    expect(exec).toHaveBeenCalledTimes(3);
+  });
+});
+
 function out(o: Partial<ExecOutcome> = {}): ExecOutcome {
   return { code: 0, stdout: "", stderr: "", ...o };
 }
@@ -566,7 +647,7 @@ describe("S4a CLI writes: argv and exit-code mapping", () => {
       out({ stdout: JSON.stringify({ ok: true, data: { record: { id: "x" }, replayed: false } }) }),
     );
     const input = decisionInput();
-    const r = await a.recordDecision("w", "g", input as never);
+    const r = await a.recordDecision("w", "g", input as never, "/db/mu.db");
     expect(r).toMatchObject({
       ok: true,
       code: "ok",
@@ -592,7 +673,7 @@ describe("S4a CLI writes: argv and exit-code mapping", () => {
       [5, "TypedRecordsUnavailableError", "substrate"],
     ] as const) {
       const f = fake(failure(exit, error));
-      expect(await f.a.recordDecision("w", "g", input as never)).toMatchObject({
+      expect(await f.a.recordDecision("w", "g", input as never, "/db/mu.db")).toMatchObject({
         ok: false,
         code,
         message: `${error}!`,
@@ -608,7 +689,7 @@ describe("S4a CLI writes: argv and exit-code mapping", () => {
       revisions: [decisionInput()],
       expectedNoteSnapshot: "a".repeat(64),
     };
-    expect((await a.importLegacyDecision("w", "g", plan as never)).ok).toBe(true);
+    expect((await a.importLegacyDecision("w", "g", plan as never, "/db/mu.db")).ok).toBe(true);
     expect(exec.mock.calls[0]?.[1]).toEqual([
       "decision",
       "record",
@@ -624,7 +705,7 @@ describe("S4a CLI writes: argv and exit-code mapping", () => {
     ]);
     expect(JSON.parse(exec.mock.calls[0]?.[2].input ?? "")).toEqual(plan);
     const f = fake(failure(4, "DecisionImportConflictError"));
-    expect(await f.a.importLegacyDecision("w", "g", plan as never)).toMatchObject({
+    expect(await f.a.importLegacyDecision("w", "g", plan as never, "/db/mu.db")).toMatchObject({
       ok: false,
       code: "conflict",
     });
@@ -641,6 +722,7 @@ describe("S4a CLI writes: argv and exit-code mapping", () => {
     sourceSha: "b".repeat(40),
     landedSha: SHA,
     mode: "attested" as const,
+    dbPath: "/db/mu.db",
   };
 
   it("recordLanding: argv with the pinned target OID and completion; exits map cleanly", async () => {
@@ -723,21 +805,26 @@ describe("S4a real CLI: tagged writes keep mural's author and the declared conte
   it("recordDecision through the real CLI: recorded, replayed, then a stale CAS is a conflict", async () => {
     const s = fresh();
     const input = decisionInput();
-    const r = await s.actions.recordDecision("w", "g", input as never);
+    const r = await s.actions.recordDecision("w", "g", input as never, s.path);
     expect(r).toMatchObject({ ok: true, data: { replayed: false, record: { author: "mural" } } });
-    expect((await s.actions.recordDecision("w", "g", input as never)).data).toMatchObject({
+    expect((await s.actions.recordDecision("w", "g", input as never, s.path)).data).toMatchObject({
       replayed: true,
     });
-    const stale = await s.actions.recordDecision("w", "g", {
-      ...input,
-      rationale: "changed my mind",
-    } as never);
+    const stale = await s.actions.recordDecision(
+      "w",
+      "g",
+      {
+        ...input,
+        rationale: "changed my mind",
+      } as never,
+      s.path,
+    );
     expect(stale).toMatchObject({
       ok: false,
       code: "conflict",
       data: { error: "DecisionHeadsConflictError" },
     });
-    expect(await s.actions.recordDecision("w", "nope", input as never)).toMatchObject({
+    expect(await s.actions.recordDecision("w", "nope", input as never, s.path)).toMatchObject({
       ok: false,
       code: "not_found",
     });
@@ -763,6 +850,7 @@ describe("S4a real CLI: tagged writes keep mural's author and the declared conte
       sourceSha: tip,
       landedSha: tip,
       mode: "attested",
+      dbPath: s.path,
     });
     expect(r).toMatchObject({
       ok: false,

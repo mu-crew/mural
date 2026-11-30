@@ -166,7 +166,7 @@ const wave = (goal: string, label: string, ids: string[], extra: Record<string, 
 });
 
 describe("S1: the subtask runner dispatches mu's ready (OPEN/todo) tasks", () => {
-  it("spawns both independent parts, and a restart rediscovers and dispatches them", async () => {
+  it("spawns both independent parts; a restart does not re-drive them (slice 4 §5)", async () => {
     const w = world();
     const first = w.launcher(0);
     expect(await first.launch(subtasks("g", "s1", ["a", "b"]))).toMatchObject({ ok: true });
@@ -176,14 +176,20 @@ describe("S1: the subtask runner dispatches mu's ready (OPEN/todo) tasks", () =>
     const l = w.launcher(2);
     await l.start();
     await flush();
-    expect(w.spawns()).toEqual(["a", "b"]);
+    expect(w.spawns()).toEqual([]);
+    // Launched in this process: both dispatched.
+    expect(await l.launch(subtasks("h", "s2", ["c", "d"]))).toMatchObject({ ok: true });
+    await flush();
+    expect(w.spawns()).toEqual(["c", "d"]);
   });
 
   it("never dispatches a parked or triage part (not in mu's ready view)", async () => {
     const w = world();
-    const l = w.launcher(0);
-    expect(await l.launch(subtasks("g", "s1", ["a", "b"]))).toMatchObject({ ok: true });
-    await l.stop();
+    const l = w.launcher(2);
+    // Park a while the launch is still adding b: the runner first looks once it settles.
+    const held = w.gate("task add b");
+    const launched = l.launch(subtasks("g", "s1", ["a", "b"]));
+    await held.reached;
     const park = await defaultExec(
       "mu",
       ["task", "park", "a", "-w", "w", "--why", "later", "--json"],
@@ -194,8 +200,8 @@ describe("S1: the subtask runner dispatches mu's ready (OPEN/todo) tasks", () =>
       },
     );
     expect(park.code).toBe(0);
-    const again = w.launcher(2);
-    await again.start();
+    held.release();
+    expect(await launched).toMatchObject({ ok: true });
     await flush();
     expect(w.spawns()).toEqual(["b"]);
   });

@@ -329,6 +329,8 @@ export interface LandingSpec {
   baseSha?: string;
   /** Only the explicit migration imports a LANDED note. */
   legacyNote?: string;
+  /** The verified canonical DB (`typed` RecordWriteMode): the CLI writes it (`MU_DB_PATH`). */
+  dbPath: string;
 }
 
 const OID_RE = /^[0-9a-fA-F]{4,64}$/;
@@ -493,13 +495,20 @@ export interface CliActions {
   decisionCapabilities(sdk: MuResult<RecordCapabilityReport>): Promise<RecordWriteMode>;
   /** `mu decision record <goal> -w <ws> --input - --author mural --json` (input on stdin).
    *  Exit 2 usage, 3 not_found, 4 conflict (stale heads), 5 substrate; `data.error` names
-   *  mu's error. Only in `typed` mode. */
-  recordDecision(workstream: string, goal: string, input: DecisionInput): Promise<ActionResult>;
+   *  mu's error. Only in `typed` mode. Every typed write runs with `MU_DB_PATH=<dbPath>`: the
+   *  canonical DB the `typed` RecordWriteMode verified, so the CLI writes exactly that DB. */
+  recordDecision(
+    workstream: string,
+    goal: string,
+    input: DecisionInput,
+    dbPath: string,
+  ): Promise<ActionResult>;
   /** The migration-only `mu decision record --import-legacy`: one set's chain, all or nothing. */
   importLegacyDecision(
     workstream: string,
     goal: string,
     plan: DecisionImportPlan,
+    dbPath: string,
   ): Promise<ActionResult>;
   /** `mu landing record <unit> -w <ws> --repo … --json`: a typed landing receipt for the
    *  unit's completion, verified by mu in `repo`. Exit 4: stale completion or Git refusal. */
@@ -539,14 +548,23 @@ export function createCliActions(options: CliActionsOptions = {}): CliActions {
     timeout: number,
     input?: string,
     signal?: AbortSignal,
+    dbPath?: string,
   ) =>
     exec(bin, args, {
       timeout,
       maxBuffer: MAX_BUFFER,
-      env: buildEnv(options.env ?? process.env),
+      env: {
+        ...buildEnv(options.env ?? process.env),
+        // A typed write targets the DB its capability probe verified (MU_DB_PATH wins).
+        ...(dbPath !== undefined ? { MU_DB_PATH: dbPath } : {}),
+      },
       input,
       ...(signal ? { signal, killSignal: "SIGINT" as const } : {}),
     });
+  const badDb = (dbPath: string): ActionResult | null =>
+    isAbsolute(dbPath) && !/[\0\r\n]/.test(dbPath)
+      ? null
+      : fail("usage", "a typed write needs the verified absolute DB path");
 
   const badMu = (t: Extract<ActionTarget, { kind: "mu" }>): ActionResult | null =>
     !NAME_RE.test(t.workstream) || !NAME_RE.test(t.agent)
@@ -656,28 +674,30 @@ export function createCliActions(options: CliActionsOptions = {}): CliActions {
     workstream: string,
     goal: string,
     input: DecisionInput,
+    dbPath: string,
   ): Promise<ActionResult> {
-    const bad = badName("workstream", workstream) ?? badName("goal", goal);
+    const bad = badName("workstream", workstream) ?? badName("goal", goal) ?? badDb(dbPath);
     if (bad) return bad;
     const args = ["decision", "record", goal, "-w", workstream, "--input", "-"];
     args.push("--author", MURAL_AUTHOR, "--json");
-    return mapTyped(await run(mu, args, T_WRITE, JSON.stringify(input)));
+    return mapTyped(await run(mu, args, T_WRITE, JSON.stringify(input), undefined, dbPath));
   }
 
   async function importLegacyDecision(
     workstream: string,
     goal: string,
     plan: DecisionImportPlan,
+    dbPath: string,
   ): Promise<ActionResult> {
-    const bad = badName("workstream", workstream) ?? badName("goal", goal);
+    const bad = badName("workstream", workstream) ?? badName("goal", goal) ?? badDb(dbPath);
     if (bad) return bad;
     const args = ["decision", "record", goal, "-w", workstream, "--import-legacy"];
     args.push("--input", "-", "--author", MURAL_AUTHOR, "--json");
-    return mapTyped(await run(mu, args, T_WRITE, JSON.stringify(plan)));
+    return mapTyped(await run(mu, args, T_WRITE, JSON.stringify(plan), undefined, dbPath));
   }
 
   async function recordLanding(p: LandingSpec): Promise<ActionResult> {
-    const bad = badName("workstream", p.workstream) ?? badName("unit", p.unit);
+    const bad = badName("workstream", p.workstream) ?? badName("unit", p.unit) ?? badDb(p.dbPath);
     if (bad) return bad;
     if (!isAbsolute(p.repo) || /[\0\r\n]/.test(p.repo))
       return fail("usage", "repo must be an absolute checkout path");
@@ -703,7 +723,7 @@ export function createCliActions(options: CliActionsOptions = {}): CliActions {
     if (p.baseSha !== undefined) args.push("--base-sha", p.baseSha);
     if (p.legacyNote !== undefined) args.push("--legacy-note", p.legacyNote);
     args.push("--author", MURAL_AUTHOR, "--json");
-    return mapTyped(await run(mu, args, T_WRITE));
+    return mapTyped(await run(mu, args, T_WRITE, undefined, undefined, p.dbPath));
   }
 
   const modelSpec = (model: string, effort?: string): ActionResult | string => {

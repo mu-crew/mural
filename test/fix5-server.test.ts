@@ -286,6 +286,7 @@ function attestApp(o: { owner?: string; wt?: WorktreeFact | null; close?: CloseR
     }),
     agentWorktree: async () => o.wt ?? null,
     closeRecord: async () => o.close ?? null,
+    landingWriteMode: async () => ({ mode: "legacy", reason: "a v14 test pair" }),
     landed: async (...a: unknown[]) => {
       calls.push(JSON.stringify(a));
       return { ok: true, code: "ok" };
