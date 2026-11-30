@@ -1,9 +1,10 @@
-import { mkdtempSync, statSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { describe, expect, it, vi } from "vitest";
+import { statSync } from "node:fs";
+import { afterAll, describe, expect, it, vi } from "vitest";
 import { createCliActions, type Exec } from "../src/server/actions.js";
 import { installationIdPath, muralCaller } from "../src/server/identity.js";
+import { cleanupTmp, mkTmp } from "./tmp.js";
+
+afterAll(cleanupTmp);
 
 const BORROWED = {
   PI_SESSION_ID: "s",
@@ -60,7 +61,7 @@ describe("mural acts as itself", () => {
   });
 
   it("muralCaller is stable and persisted 0600", () => {
-    const home = mkdtempSync(join(tmpdir(), "mural-id-"));
+    const home = mkTmp("mural-id-");
     const env = { HOME: home };
     const c = muralCaller(env);
     expect(c).toMatch(/^mural:[0-9a-f-]{36}$/);
