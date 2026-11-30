@@ -8,7 +8,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "../src/client/App";
 import { JoinReview } from "../src/client/components/JoinReview";
 import { GoalBody } from "../src/client/views/GoalView";
-import type { ConversationTree, GoalData, GoalSet, TurnNode } from "../src/shared/types";
+import type {
+  ConversationTree,
+  DecisionSubmission,
+  GoalData,
+  GoalSet,
+  TurnNode,
+} from "../src/shared/types";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 class MemStorage {
@@ -170,6 +176,13 @@ const settle = async () => {
 };
 const q = (s: string) => document.querySelector(s) as HTMLElement | null;
 const progress = () => q("[data-join-progress]")?.textContent ?? "";
+/** A decision needs a rationale (slice 4) before `a` records. */
+const rationale = (value: string) =>
+  act(async () => {
+    const el = document.querySelector('[aria-label="Rationale"]') as HTMLInputElement;
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(el, value);
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+  });
 
 describe("fix2 client 2.3: App-level keys stand down while an Esc layer (Join Review) is open", () => {
   it("<App/>: g n / g g / g a inside an open Join Review keep the Goal and its decisions", async () => {
@@ -269,7 +282,7 @@ describe("fix2 regression: an immutable fork ref previews and hashes the referen
       ...forks(),
       slots: [{ ref, observed: true, via: "parentSession", state: "forked", sessionKey: FORK(0) }],
     };
-    const posts: string[] = [];
+    const posts: DecisionSubmission[] = [];
     await mountEl(
       <JoinReview
         workstream="w"
@@ -277,7 +290,7 @@ describe("fix2 regression: an immutable fork ref previews and hashes the referen
         set={set}
         onClose={() => {}}
         post={async (_p, b) => {
-          posts.push((b as { text: string }).text);
+          posts.push(b as DecisionSubmission);
           return { ok: true, code: "ok" };
         }}
       />,
@@ -285,12 +298,13 @@ describe("fix2 regression: an immutable fork ref previews and hashes the referen
     await key("Enter");
     await settle();
     expect(q("[data-preview-body]")?.textContent).toBe("frozen answer");
+    await rationale("frozen wins");
     await keys("y", "a");
     await settle();
     // sha256("frozen answer")
     const { createHash } = await import("node:crypto");
     const h = createHash("sha256").update("frozen answer").digest("hex");
-    expect(posts[0]).toContain(`evidence ${ref} sha256=${h}`);
+    expect(posts[0]?.evidence).toEqual([{ ref, sha256: h }]);
   });
 
   it("a ref without an entry is a moving leaf: shown as such and never hashed as evidence", async () => {
@@ -300,7 +314,7 @@ describe("fix2 regression: an immutable fork ref previews and hashes the referen
       ...forks(),
       slots: [{ ref, observed: true, via: "parentSession", state: "forked", sessionKey: FORK(0) }],
     };
-    const posts: string[] = [];
+    const posts: DecisionSubmission[] = [];
     await mountEl(
       <JoinReview
         workstream="w"
@@ -308,7 +322,7 @@ describe("fix2 regression: an immutable fork ref previews and hashes the referen
         set={set}
         onClose={() => {}}
         post={async (_p, b) => {
-          posts.push((b as { text: string }).text);
+          posts.push(b as DecisionSubmission);
           return { ok: true, code: "ok" };
         }}
       />,
@@ -317,9 +331,11 @@ describe("fix2 regression: an immutable fork ref previews and hashes the referen
     await settle();
     expect(q("[data-preview-body]")?.textContent).toBe("later answer");
     expect(q("[data-join-preview]")?.textContent).toMatch(/moving/);
+    await rationale("leaf wins");
     await keys("y", "a");
     await settle();
-    expect(posts[0]).not.toContain("evidence ");
+    expect(posts).toHaveLength(1);
+    expect(posts[0]?.evidence).toEqual([]);
   });
 });
 

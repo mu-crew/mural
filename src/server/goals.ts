@@ -2,8 +2,14 @@
 // transitive `blocks` dependency cone, the cross-workstream delegate waves judging it,
 // exact return ports and forks. Pure: the projector injects transcript/session lookups.
 
-import type { DelegateRow } from "@mu-crew/mu";
-import { type Launch, MURAL_AUTHOR, parseJoin, parseLaunch } from "../shared/conventions.js";
+import { compareHlc, type DecisionRead, type DecisionSet, type DelegateRow } from "@mu-crew/mu";
+import {
+  canonicalRef,
+  type Launch,
+  MURAL_AUTHOR,
+  parseJoin,
+  parseLaunch,
+} from "../shared/conventions.js";
 import type {
   AgentSummary,
   GoalData,
@@ -485,10 +491,7 @@ export function buildGoal(i: GoalInputs): GoalData | null {
       ...(returned ? { returned: true } : {}),
     };
   }
-  for (const set of sets) {
-    const d = currentDecision(notes, set);
-    if (d) set.decision = d;
-  }
+  for (const set of sets) applyLegacyDecision(set, notes);
   const acceptances = notes.filter((n) => n.text.startsWith("ACCEPT:"));
 
   // ---- live-only owners (ephemeral: deleted when the agent closes).
@@ -521,25 +524,32 @@ export function buildGoal(i: GoalInputs): GoalData | null {
   };
 }
 
+type GoalNote = { seq: number; author: string; kind?: string; text: string };
+
+/** The JOIN [v1] head names this set (whether or not the rest of the note parses). */
+const joinSetOf = (text: string) => /^JOIN \[v1\] set=(\S+)/.exec(text)?.[1];
+
 /**
  * The set's current decision from the Goal's notes (oldest first): the latest complete JOIN
  * that is a review-kind mural note naming the decision it supersedes (none for the first).
  * Partial or foreign JOINs stay plain prose. The JOIN route validates on the same read.
  */
 export function currentDecision(
-  notes: readonly { seq: number; author: string; kind?: string; text: string }[],
+  notes: readonly GoalNote[],
   set: Pick<GoalSet, "id" | "slots">,
 ): GoalDecision | undefined {
   const refs = new Set(set.slots.map((s) => s.ref));
   let cur: GoalDecision | undefined;
   for (const n of notes) {
-    if (/^JOIN \[v1\] set=(\S+)/.exec(n.text)?.[1] !== set.id) continue;
+    if (joinSetOf(n.text) !== set.id) continue;
     if (n.author !== MURAL_AUTHOR || n.kind !== "review") continue;
     const j = parseJoin(n, (r) => refs.has(r));
     if (!j || j.set !== set.id || j.entries.length !== refs.size) continue;
     if (!j.entries.every((e) => refs.has(e.ref))) continue;
     if (j.supersedes !== cur?.seq) continue;
     cur = {
+      id: `note:${n.seq}`,
+      kind: "legacy",
       seq: n.seq,
       entries: j.entries,
       rationale: j.rationale,
@@ -547,4 +557,113 @@ export function currentDecision(
     };
   }
   return cur;
+}
+
+/** Legacy reading (a pre-typed mu, or a set with no applicable typed record): the JOIN notes. */
+export function applyLegacyDecision(set: GoalSet, notes: readonly GoalNote[]): void {
+  const d = currentDecision(notes, set);
+  if (d) set.decision = d;
+  else delete set.decision;
+  set.decisionState = d ? "decided" : "undecided";
+  set.decisionHeads = d ? [d.id] : [];
+  set.decisionSource = "legacy";
+}
+
+/** The decision history of a set is unknown: never "undecided", never a legacy stand-in. */
+export function applyUnavailableDecision(set: GoalSet, reason: string): void {
+  delete set.decision;
+  set.decisionState = "unavailable";
+  set.decisionHeads = [];
+  set.decisionProblem = reason;
+}
+
+/** JOIN [v1] notes on the Goal attributable to a set (mural, review kind, the set's head):
+ *  malformed ones included, since a late one may still be meant to supersede. */
+export function legacyJoinNotes(notes: readonly GoalNote[], setId: string): GoalNote[] {
+  return notes.filter(
+    (n) => n.author === MURAL_AUTHOR && n.kind === "review" && joinSetOf(n.text) === setId,
+  );
+}
+
+/** A typed revision as a GoalDecision; its (canonical) refs spelled as the LAUNCH slots. */
+const typedDecision = (
+  r: DecisionSet,
+  hlc: string | undefined,
+  slotRef: (ref: string) => string,
+): GoalDecision => ({
+  id: r.id,
+  kind: "typed",
+  ...(hlc ? { hlc } : {}),
+  ...(r.legacyNote ? { legacyNote: r.legacyNote } : {}),
+  author: r.author,
+  entries: r.dispositions.map((d) => ({
+    verdict: d.verdict,
+    ref: slotRef(d.ref),
+    reason: d.reason,
+  })),
+  rationale: r.rationale,
+  receipt: "mu:decision_sets",
+});
+
+/**
+ * Typed precedence (slice 4 §5) for a set whose canonical LAUNCH roster selected `read`'s lane:
+ * - a typed record in the lane wins: `decided` (solid) or `conflict` (all heads to reconcile);
+ * - no typed record in the lane (none at all, or only foreign-roster ones): the legacy JOIN
+ *   notes, dashed;
+ * - a JOIN note no typed revision imported (`legacyNote`) that is newer than the effective
+ *   typed head (its `legacyNote`, else its put HLC), or whose puts cannot be read, is
+ *   migration divergence: the head is withheld as a decision (`conflict`) and the note is
+ *   listed as dashed history. A fresh decision over the current heads settles it.
+ * `noteHlcs(seq)`: every surviving put HLC of the Goal's note `seq`; undefined if unreadable.
+ */
+export function applyTypedDecision(
+  set: GoalSet,
+  notes: readonly GoalNote[],
+  read: DecisionRead,
+  noteHlcs: (seq: number) => readonly string[] | undefined,
+): void {
+  set.decisionSource = "typed";
+  if (read.foreign.length) set.foreignRevisions = read.foreign.length;
+  if (read.state === "pending") {
+    applyUnavailableDecision(set, "mu reports the decision ancestry as pending");
+    return;
+  }
+  if (read.revisions.length === 0 || read.state === "none") {
+    // No applicable typed record: legacy history (dashed), but heads are typed (a new root).
+    applyLegacyDecision(set, notes);
+    set.decisionSource = "typed";
+    set.decisionHeads = [];
+    return;
+  }
+  const bySlot = new Map(set.slots.map((s) => [canonicalRef(s.ref), s.ref]));
+  const slotRef = (ref: string) => bySlot.get(ref) ?? ref;
+  const byId = new Map(read.revisions.map((r) => [r.id, r]));
+  const heads = read.heads.map((id) => byId.get(id)).filter((r): r is DecisionSet => !!r);
+  set.decisionHeads = [...read.heads];
+  // The effective head time: the oldest head's (a late note is newer than every head).
+  const linked = new Set<string>();
+  for (const r of [...read.revisions, ...read.foreign]) if (r.legacyNote) linked.add(r.legacyNote);
+  const headTimes = heads.map((r) => r.legacyNote ?? read.hlcById[r.id] ?? "");
+  const late: { seq: number; hlc?: string }[] = [];
+  for (const n of legacyJoinNotes(notes, set.id)) {
+    const hlcs = noteHlcs(n.seq);
+    if (hlcs?.some((h) => linked.has(h))) continue;
+    const newest = hlcs?.length ? [...hlcs].sort(compareHlc).at(-1) : undefined;
+    // Unreadable puts: unprovable, so it could supersede; treat as late.
+    if (hlcs === undefined || (newest && headTimes.every((t) => compareHlc(newest, t) > 0)))
+      late.push({ seq: n.seq, ...(newest ? { hlc: newest } : {}) });
+  }
+  if (late.length) set.lateLegacy = late;
+  if (read.state === "decided" && read.current && !late.length) {
+    set.decision = typedDecision(read.current, read.hlcById[read.current.id], slotRef);
+    set.decisionState = "decided";
+    return;
+  }
+  delete set.decision;
+  set.decisionState = "conflict";
+  set.decisionConflict = heads.map((r) => typedDecision(r, read.hlcById[r.id], slotRef));
+  if (late.length && read.state === "decided")
+    set.decisionProblem = `JOIN note(s) ${late.map((l) => `#${l.seq}`).join(", ")} on this set are newer than its typed decision and were never imported`;
+  else if (read.unanchored.length)
+    set.decisionProblem = `${read.unanchored.length} head(s) name parents mu cannot see`;
 }

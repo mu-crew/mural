@@ -614,6 +614,8 @@ describe("seam 5: JOIN round trip", () => {
 
     await key("v");
     expect(q('[data-join-review="s1"]')).not.toBeNull();
+    // A decision needs a rationale (slice 4).
+    await type("Rationale", "none given");
     await keys("y", "j", "y", "a");
     await settle();
     expect(joins()).toEqual([`taskNote:w/g:review:${join1(["keep", "keep"])}`]);
@@ -627,6 +629,7 @@ describe("seam 5: JOIN round trip", () => {
 
     await click('[data-open-review="s1"]');
     expect(q('[data-join-review="s1"] [data-join-prior]')).not.toBeNull();
+    await type("Rationale", "none given");
     await keys("y", "j", "n", "a");
     await settle();
     expect(joins()).toHaveLength(2);

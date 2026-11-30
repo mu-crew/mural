@@ -28,8 +28,8 @@ import { createSessionAdapter } from "../src/server/adapters/session/index.js";
 import type { SpawnArm } from "../src/server/fork.js";
 import type { Git } from "../src/server/landing.js";
 import { createSplitLauncher, type SplitLauncher } from "../src/server/split.js";
-import { formatLaunch, parseJoin } from "../src/shared/conventions.js";
-import type { ActionResult } from "../src/shared/types";
+import { formatLaunch } from "../src/shared/conventions.js";
+import type { ActionResult, DecisionSubmission } from "../src/shared/types";
 import {
   click,
   key,
@@ -148,22 +148,22 @@ describe("C2 (after w2fix2): a wave: slot from another launcher is one candidate
     expect(q("[data-preview-members]")?.textContent).toContain("w-w1-b");
     expect(q("[data-preview-missing]")).toBeNull();
 
-    // Record: the JOIN names the wave ref once, with no evidence line (nothing was shown frozen).
+    // Record: the decision names the wave ref once, with no evidence (nothing was shown frozen).
     const posted: string[] = [];
     const routed = globalThis.fetch;
     vi.stubGlobal("fetch", async (input: string, init?: RequestInit) => {
       if (String(input).endsWith("/api/actions/join")) posted.push(String(init?.body));
       return routed(input, init);
     });
+    await type("Rationale", "the wave holds");
     await keys("y", "a");
     await until(() => posted.length === 1);
-    const text = JSON.parse(posted[0] as string).text as string;
-    const j = parseJoin({ author: "mural", text }, (r) => r === ref);
-    expect(j?.entries.map((e) => [e.verdict, e.ref])).toEqual([["keep", ref]]);
-    expect(j?.evidence).toEqual([]);
+    const j = JSON.parse(posted[0] as string) as DecisionSubmission;
+    expect(j.dispositions.map((e) => [e.verdict, e.ref])).toEqual([["keep", ref]]);
+    expect(j.evidence).toEqual([]);
     await until(() => !!q("[data-join-result]"));
     expect(q("[data-join-result]")?.getAttribute("role")).toBe("status");
-    // Written by the real `mu` CLI: the decision reads back from mu.
+    // Written by the real `mu` CLI (a typed decision on this v15 mu): it reads back from mu.
     await s.tick();
     await until(() => !!q('[data-set="w1"] [data-set-decision]'));
   }, 60_000);

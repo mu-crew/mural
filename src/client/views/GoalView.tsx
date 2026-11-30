@@ -5,6 +5,7 @@ import type {
   AgentRoleInfo,
   AgentSummary,
   GoalData,
+  GoalSet,
   ReturnPort,
   SessionBinding,
   WorkNode,
@@ -52,7 +53,7 @@ import {
 import { modalOpen } from "../lib/keys";
 import { blurStaleButton, isInteractiveTarget, isTypingTarget, navIndex } from "../lib/nav";
 import { bandsByTask, buildBands } from "../lib/provenance";
-import { useForkPoll } from "../lib/set-cards";
+import { decisionBorder, decisionLabel, decisionStateOf, useForkPoll } from "../lib/set-cards";
 import { escapeLayerOpen } from "../lib/useEscapeCapture";
 import { useJson } from "../lib/useJson";
 import { loadViewState, saveViewState } from "../lib/view-state";
@@ -162,10 +163,67 @@ export function goalRevision(d: GoalData): string {
     d.setsUnreadable ?? false,
     (d.sets ?? []).map((s) => [
       s.id,
-      s.decision?.seq,
+      s.decision?.id,
+      s.decisionState,
+      s.decisionHeads,
+      s.lateLegacy?.map((l) => l.seq),
       s.slots.map((x) => [x.ref, x.observed, x.state, x.unknown]),
     ]),
   ]);
+}
+
+/**
+ * A set's decision state on the Goal: a typed decision solid (a mu record, by content id), a
+ * legacy JOIN note dashed (by number), a conflict or an unreadable history in red, and any
+ * late, never-imported JOIN note as dashed history beside it.
+ */
+function SetDecisionBadge({ set: s }: { set: GoalSet }) {
+  const state = decisionStateOf(s);
+  const late = s.lateLegacy ?? [];
+  return (
+    <>
+      {state === "decided" && s.decision ? (
+        <span
+          data-set-decision={s.decision.kind}
+          data-decision-id={s.decision.id}
+          title={`${s.decision.receipt}${s.decision.legacyNote ? ` · imported from note put ${s.decision.legacyNote}` : ""}`}
+          className={`rounded border ${decisionBorder(s.decision)} border-zinc-600 px-1 text-zinc-300`}
+        >
+          {s.decision.kind === "typed"
+            ? `decided · mu decision ${decisionLabel(s.decision)}`
+            : "decided · recorded by mural (note, unvalidated)"}
+        </span>
+      ) : state === "conflict" ? (
+        <span
+          data-set-decision-conflict
+          title={s.decisionProblem ?? "several decision heads: a reconciling decision settles them"}
+          className="rounded border border-red-500/60 px-1 text-red-300"
+        >
+          decision conflict · {s.decisionHeads?.length ?? 0} head(s) to reconcile
+        </span>
+      ) : state === "unavailable" ? (
+        <span
+          data-set-decision-unavailable
+          title={s.decisionProblem}
+          className="rounded border border-dashed border-red-500/60 px-1 text-red-300"
+        >
+          decision unavailable
+        </span>
+      ) : (
+        <span className="text-zinc-500">undecided</span>
+      )}
+      {late.map((l) => (
+        <span
+          key={l.seq}
+          data-late-legacy={l.seq}
+          title="a JOIN [v1] note newer than the typed decision, never imported: history, not the decision"
+          className="rounded border border-dashed border-amber-600/60 px-1 text-amber-300"
+        >
+          late JOIN note #{l.seq}
+        </span>
+      ))}
+    </>
+  );
 }
 
 /** Thread to peek at for a task: active binding first, then any binding, then a live owner. */
@@ -506,7 +564,12 @@ export function GoalBody({
     const all = setsRef.current;
     const at = all.findIndex((s) => s.id === lastReview.current);
     const order = [...all.slice(at + 1), ...all.slice(0, at + 1)];
-    return ((preferUndecided ? order.find((s) => !s.decision) : undefined) ?? order[0])?.id ?? null;
+    return (
+      (
+        (preferUndecided ? order.find((s) => decisionStateOf(s) !== "decided") : undefined) ??
+        order[0]
+      )?.id ?? null
+    );
   }, []);
   const nodeByKey = useMemo(() => new Map(data.nodes.map((n) => [n.key, n])), [data.nodes]);
   const waveCount = useMemo(() => {
@@ -860,17 +923,7 @@ export function GoalBody({
                         </span>
                       ) : null}
                     </span>
-                    {s.decision ? (
-                      <span
-                        data-set-decision
-                        title={s.decision.receipt}
-                        className="rounded border border-dashed border-zinc-600 px-1 text-zinc-300"
-                      >
-                        decided · recorded by mural (note, unvalidated)
-                      </span>
-                    ) : (
-                      <span className="text-zinc-500">undecided</span>
-                    )}
+                    <SetDecisionBadge set={s} />
                     <button
                       type="button"
                       data-open-review={s.id}

@@ -538,13 +538,46 @@ export interface SetSlot {
   unknown?: string;
 }
 
+/**
+ * A set's decision. `typed`: a mu typed decision revision (solid: mu validated the complete
+ * partition and its ancestry). `legacy`: a `JOIN [v1]` review note (dashed: a convention in
+ * prose, shown only when no applicable typed record exists).
+ */
 export interface GoalDecision {
-  /** Seq of the JOIN note (latest valid one wins). */
-  seq: number;
+  /** Identity: the typed revision's content id, or `note:<seq>` for a legacy JOIN note. */
+  id: string;
+  kind: "typed" | "legacy";
+  /** Legacy: seq of the JOIN note (a display label only, never an identity across peers). */
+  seq?: number;
+  /** Typed: the revision's first live put HLC. */
+  hlc?: string;
+  /** Typed: the JOIN note put this revision was imported from, if any. */
+  legacyNote?: string;
+  /** Typed: who mu recorded as the revision's author. */
+  author?: string;
   entries: { verdict: "keep" | "drop" | "defer"; ref: string; reason: string }[];
   rationale: string;
-  /** `mural-convention:review-note`: dashed until mu ships typed decisions. */
-  receipt: "mural-convention:review-note";
+  /** `mu:decision_sets` (solid) or `mural-convention:review-note` (dashed). */
+  receipt: "mu:decision_sets" | "mural-convention:review-note";
+}
+
+/**
+ * Where a set's decision stands. `undecided`: no decision. `decided`: one current decision.
+ * `conflict`: several typed heads, an unanchored head, or a late legacy JOIN newer than the
+ * typed head (migration divergence): an explicit reconciliation over all `decisionHeads`
+ * settles it. `unavailable`: the decision history could not be read (or mu's capability
+ * reading is not a typed DB nor a known legacy one): nothing may be recorded.
+ */
+export type DecisionState = "undecided" | "decided" | "conflict" | "unavailable";
+
+/** `POST /api/actions/join` (structured): one decision over a LAUNCH set's complete roster.
+ *  `parents` are every head the reviewer saw (`GoalSet.decisionHeads`). */
+export interface DecisionSubmission {
+  setId: string;
+  parents: string[];
+  dispositions: { ref: string; verdict: "keep" | "drop" | "defer"; reason: string }[];
+  evidence: { ref: string; sha256: string }[];
+  rationale: string;
 }
 
 /** A candidate set read from a strict `LAUNCH [v1]` note on the Goal. */
@@ -557,7 +590,24 @@ export interface GoalSet {
   launchedAt?: string;
   receipt: "mural-convention:launch-note";
   slots: SetSlot[];
+  /** The current decision, only when `decisionState` is `decided`. */
   decision?: GoalDecision;
+  /** Absent on a set read before slice 4: `decision` present means decided. */
+  decisionState?: DecisionState;
+  /** What a new decision must name as `parents`: every typed head (sorted), or the legacy
+   *  JOIN note it supersedes (`note:<seq>`) on a legacy installation. */
+  decisionHeads?: string[];
+  /** Which history the heads belong to: mu typed records, or legacy JOIN notes. */
+  decisionSource?: "typed" | "legacy";
+  /** In `conflict`: the competing typed head revisions. */
+  decisionConflict?: GoalDecision[];
+  /** JOIN [v1] notes not linked to any typed revision and newer than the typed head: dashed
+   *  history (and divergence) that is never read as the decision. */
+  lateLegacy?: { seq: number; hlc?: string }[];
+  /** Live typed revisions of this set under another roster: an audit diagnostic only. */
+  foreignRevisions?: number;
+  /** Why the decision is unavailable (or what is odd about it). */
+  decisionProblem?: string;
 }
 
 /** One mu op attributed to an exact harness session (and turn) by upstream provenance. */

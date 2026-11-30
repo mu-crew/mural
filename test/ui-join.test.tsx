@@ -7,8 +7,13 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { JoinReview } from "../src/client/components/JoinReview";
 import { GoalBody } from "../src/client/views/GoalView";
-import { parseJoin } from "../src/shared/conventions";
-import type { ActionResult, GoalData, GoalSet, SetSlot } from "../src/shared/types";
+import type {
+  ActionResult,
+  DecisionSubmission,
+  GoalData,
+  GoalSet,
+  SetSlot,
+} from "../src/shared/types";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 class MemStorage {
@@ -86,9 +91,9 @@ const stubFetch = () =>
     return new Response("{}");
   });
 
-const posts: { path: string; body: { text: string; repo?: string } }[] = [];
+const posts: { path: string; body: DecisionSubmission & { repo?: string } }[] = [];
 const post = async (path: string, body: unknown): Promise<ActionResult> => {
-  posts.push({ path, body: body as { text: string } });
+  posts.push({ path, body: body as DecisionSubmission });
   return { ok: true, code: "ok" };
 };
 
@@ -215,12 +220,14 @@ describe("Join Review r10 smoke", () => {
     await key("a");
     await settle();
     expect(posts).toHaveLength(1);
-    const j = parseJoin({ author: "mural", text: posts[0]?.body.text as string }, () => true);
-    expect(j?.entries).toHaveLength(77);
-    expect(j?.entries.find((e) => e.ref === id(40))?.verdict).toBe("defer");
-    expect(j?.entries.find((e) => e.ref === id(1))?.verdict).toBe("keep");
-    expect(j?.entries.find((e) => e.ref === id(2))?.verdict).toBe("drop");
+    // A structured decision (slice 4): every candidate's disposition, the rationale, no parents.
+    const j = posts[0]?.body;
+    expect(j?.dispositions).toHaveLength(77);
+    expect(j?.dispositions.find((e) => e.ref === id(40))?.verdict).toBe("defer");
+    expect(j?.dispositions.find((e) => e.ref === id(1))?.verdict).toBe("keep");
+    expect(j?.dispositions.find((e) => e.ref === id(2))?.verdict).toBe("drop");
     expect(j?.rationale).toBe("reviewed");
+    expect(j?.parents).toEqual([]);
     expect(q("[data-join-result]").textContent).toContain("recorded by mural (note, unvalidated)");
   });
 
@@ -232,6 +239,9 @@ describe("Join Review r10 smoke", () => {
     for (let n = 0; n < 4; n++) await keys("y", "j");
     expect(record().disabled).toBe(true);
     await key("n");
+    // Complete, but a decision also needs a rationale (slice 4).
+    expect(record().disabled).toBe(true);
+    await typeIn("Rationale", "forks reviewed");
     expect(record().disabled).toBe(false);
   });
 
@@ -318,7 +328,14 @@ describe("Goal page integration", () => {
       sets: [
         {
           ...forkSet,
-          decision: { seq: 4, entries: [], rationale: "", receipt: "mural-convention:review-note" },
+          decision: {
+            id: "note:4",
+            kind: "legacy",
+            seq: 4,
+            entries: [],
+            rationale: "",
+            receipt: "mural-convention:review-note",
+          },
         },
       ],
     } as unknown as GoalData;

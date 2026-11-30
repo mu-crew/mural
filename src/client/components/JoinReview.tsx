@@ -2,12 +2,17 @@
 // one recorded decision. Every candidate is decided explicitly (y keep / n drop / d defer);
 // `a` stays disabled until kept ∪ dropped ∪ deferred = candidates, so an unread, hidden or
 // untouched item is never an implicit drop (refutation r10). At most two full previews.
+// Slice 4: the decision is sent structured, naming every head the review shows as its parents
+// (one head: a successor; several: an explicit reconciliation). `a` also waits for a
+// rationale, and never records while the set's decision history is unavailable. A typed
+// decision (a mu record) is drawn solid; a legacy JOIN note dashed.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { formatJoin, type Verdict } from "../../shared/conventions";
+import type { Verdict } from "../../shared/conventions";
 import { latestAnswerNode } from "../../shared/relay";
 import type {
   ActionResult,
   ConversationTree,
+  DecisionSubmission,
   GoalSet,
   SetSlot,
   TaskDetail,
@@ -16,6 +21,7 @@ import { describeResult, postAction } from "../lib/api";
 import { BUCKET_LABEL, pageRows, rosterBucket } from "../lib/goal-layout";
 import { modalOpen } from "../lib/keys";
 import { blurStaleButton, isInteractiveTarget, navIndex } from "../lib/nav";
+import { decisionBorder, decisionLabel, decisionStateOf } from "../lib/set-cards";
 import { useEscapeCapture } from "../lib/useEscapeCapture";
 import { useJson } from "../lib/useJson";
 import { AttestDialog, type GoalLanding, type UnitLanding } from "./LandingPanel";
@@ -24,6 +30,12 @@ import { PromoteArmDialog, relayResultText } from "./ReviewGestures";
 export const JOIN_PAGE = 10;
 export const MAX_PREVIEWS = 2;
 const RECORDED_LABEL = "recorded by mural (note, unvalidated)";
+const TYPED_LABEL = "recorded in mu (typed decision)";
+
+/** What a new decision names as its parents: every head shown (a set read before slice 4:
+ *  the legacy decision it supersedes, if any). */
+export const parentsOf = (set: GoalSet): string[] =>
+  set.decisionHeads ?? (set.decision ? [set.decision.id] : []);
 
 const KEY_VERDICT: Record<string, Verdict> = { y: "keep", n: "drop", d: "defer" };
 const TONE: Record<Verdict, string> = {
@@ -290,6 +302,19 @@ export function JoinReview({
   const pageSlots = pageRows(shown, page, JOIN_PAGE);
   const undecided = set.slots.filter((s) => !decisions.has(s.ref));
   const complete = undecided.length === 0;
+  const state = decisionStateOf(set);
+  const rationaleOk = rationale.trim() !== "";
+  // Why `a` is off (null: it may record).
+  const blocked =
+    state === "unavailable"
+      ? `decision history unavailable${set.decisionProblem ? `: ${set.decisionProblem}` : ""}`
+      : !complete
+        ? `${undecided.length} candidates still undecided`
+        : !rationaleOk
+          ? "a rationale is required (r)"
+          : busy
+            ? "recording…"
+            : null;
   const prior = new Map(set.decision?.entries.map((e) => [e.ref, e.verdict]));
   // Excerpts actually shown in a preview, by ref: hashed into the JOIN's evidence lines.
   const excerpts = useRef(new Map<string, string>());
@@ -326,31 +351,33 @@ export function JoinReview({
     );
   };
   const record = async () => {
-    if (!complete || busy) return;
+    if (blocked) return;
     setBusy(true);
     const evidence = [];
     for (const s of set.slots) {
       const t = excerpts.current.get(s.ref);
       if (t !== undefined) evidence.push({ ref: s.ref, sha256: await sha256(t) });
     }
-    const text = formatJoin({
-      set: set.id,
-      ...(set.decision ? { supersedes: set.decision.seq } : {}),
-      // Per-entry reasons are not collected yet: never copy the overall rationale onto each.
-      entries: set.slots.map((s) => ({
+    const submission: DecisionSubmission = {
+      setId: set.id,
+      parents: parentsOf(set),
+      // Per-entry reasons are not collected yet (empty is valid): never copy the overall
+      // rationale onto each.
+      dispositions: set.slots.map((s) => ({
         verdict: decisions.get(s.ref) as Verdict,
         ref: s.ref,
         reason: "",
       })),
       evidence,
       rationale,
-    });
-    const r = await post("join", { workstream, task: goal, text });
+    };
+    const r = await post("join", { workstream, task: goal, ...submission });
     setBusy(false);
     const d = describeResult(r);
+    const label = set.decisionSource === "typed" ? TYPED_LABEL : RECORDED_LABEL;
     setResult({
       ok: r.ok,
-      text: r.ok ? `${RECORDED_LABEL}${r.message ? ` · ${r.message}` : ""}` : d.text,
+      text: r.ok ? `${label}${r.message ? ` · ${r.message}` : ""}` : d.text,
     });
     if (r.ok) onRecorded?.();
   };
@@ -447,13 +474,27 @@ export function JoinReview({
         </span>
         {set.decision && (
           <span
-            data-join-prior
+            data-join-prior={set.decision.kind}
+            data-decision-id={set.decision.id}
             title={set.decision.receipt}
-            className="rounded border border-dashed border-zinc-600 px-1 text-zinc-400"
+            className={`rounded border ${decisionBorder(set.decision)} border-zinc-600 px-1 text-zinc-400`}
           >
-            earlier decision · {RECORDED_LABEL}
+            earlier decision ·{" "}
+            {set.decision.kind === "typed"
+              ? `mu decision ${decisionLabel(set.decision)}`
+              : RECORDED_LABEL}
           </span>
         )}
+        {(set.lateLegacy ?? []).map((l) => (
+          <span
+            key={l.seq}
+            data-join-late-legacy={l.seq}
+            title="a JOIN [v1] note newer than the typed decision, never imported: history, not the decision"
+            className="rounded border border-dashed border-amber-600/60 px-1 text-amber-300"
+          >
+            late JOIN note #{l.seq}
+          </span>
+        ))}
         <input
           ref={filterInput}
           type="search"
@@ -474,6 +515,35 @@ export function JoinReview({
           Esc close
         </button>
       </header>
+      {state === "conflict" && (
+        <div
+          data-join-conflict
+          role="alert"
+          className="rounded border border-red-500/60 px-2 py-1 text-red-300"
+        >
+          Decision conflict on this set: {set.decisionHeads?.length ?? 0} head(s)
+          {set.decisionProblem ? ` (${set.decisionProblem})` : ""}. Recording reconciles them: the
+          new decision names every head as its parent.
+          <ul className="mt-1 font-mono text-[11px]">
+            {(set.decisionConflict ?? []).map((d) => (
+              <li
+                key={d.id}
+                data-join-conflict-head={d.id}
+                className={`rounded border ${decisionBorder(d)} border-red-500/40 px-1`}
+              >
+                {decisionLabel(d)} · {d.entries.map((e) => `${e.verdict} ${e.ref}`).join(", ")} ·{" "}
+                {d.rationale}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {state === "unavailable" && (
+        <p data-join-unavailable role="alert" className="text-red-400">
+          This set's decision history could not be read
+          {set.decisionProblem ? ` (${set.decisionProblem})` : ""}: nothing can be recorded.
+        </p>
+      )}
       <ul data-join-roster aria-label="Candidates" className="flex flex-col">
         {pageSlots.map((s) => {
           const v = decisions.get(s.ref);
@@ -578,11 +648,9 @@ export function JoinReview({
         <button
           type="button"
           data-join-record
-          disabled={!complete || busy}
+          disabled={blocked !== null}
           onClick={() => void record()}
-          title={
-            complete ? "Record decision (a)" : `${undecided.length} candidates still undecided`
-          }
+          title={blocked ?? "Record decision (a)"}
           className="rounded border border-sky-500/60 px-2 py-0.5 text-sky-300 disabled:opacity-40"
         >
           a · Record decision

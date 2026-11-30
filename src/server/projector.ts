@@ -7,7 +7,7 @@ import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "n
 import { homedir } from "node:os";
 import { extname, isAbsolute, join, sep } from "node:path";
 import { type PaneView, renderState, type TmuxServer } from "@mu-crew/murmur";
-import { canonicalNote, parseJoin } from "../shared/conventions.js";
+import { canonicalNote, canonicalRef, formatJoin, parseJoin } from "../shared/conventions.js";
 import { landsBefore } from "../shared/fork.js";
 import { latestAnswerNode } from "../shared/relay.js";
 import type {
@@ -18,6 +18,7 @@ import type {
   AgentSummary,
   AgentTelemetry,
   ConversationTree,
+  DecisionSubmission,
   GoalData,
   GoalFork,
   InlineComment,
@@ -50,7 +51,15 @@ import {
   resolveSessionByUuid,
 } from "./adapters/session/resolve.js";
 import { denied, isTooBroadRoot } from "./files.js";
-import { buildGoal, currentDecision, type GoalCandidate, rankGoals } from "./goals.js";
+import {
+  applyTypedDecision,
+  applyUnavailableDecision,
+  buildGoal,
+  currentDecision,
+  type GoalCandidate,
+  legacyJoinNotes,
+  rankGoals,
+} from "./goals.js";
 import { MURAL_AUTHOR } from "./identity.js";
 import {
   type CloseRecord,
@@ -169,15 +178,21 @@ export interface Projector {
   taskNote(ws: string, id: string, text: string, review?: boolean): Promise<ActionResult>;
   closeTask(spec: CloseSpec): Promise<ActionResult>;
   /**
-   * Write a JOIN [v1] review note as mural, all inside the Goal's serialisation: the JOIN is
-   * complete for a set on the Goal, `supersedes` names the current decision (none for the
-   * first), every candidate worktree mu records is clean (`checkout` reads one), and a retry
-   * of the current decision (canonical text) is a no-op.
+   * Record a set's decision as mural, all inside the Goal's serialisation, in the write mode
+   * mu's CLI and SDK agree on (CliActions.decisionCapabilities):
+   * - `typed`: a structured decision (`DecisionSubmission`) over the set's canonical LAUNCH
+   *   roster, recorded with `mu decision record` (mu checks the heads CAS and replays);
+   * - `legacy` (a positively identified pre-typed pair): a JOIN [v1] review note, from JOIN
+   *   text or a structured decision whose parent is the `note:<seq>` it supersedes;
+   * - `refused`: nothing is written (never a downgrade, never both).
+   * Either way the decision is complete, every candidate worktree mu records is clean
+   * (`checkout` reads one), and the LAUNCH roster / decision heads are re-read after that
+   * (slow) probe, right before the write.
    */
   join(
     ws: string,
     id: string,
-    text: string,
+    req: string | DecisionSubmission,
     checkout: (path: string) => Promise<"clean" | "dirty" | "unknown">,
   ): Promise<ActionResult>;
   landed(ws: string, id: string, landed: Landed): Promise<ActionResult>;
@@ -504,6 +519,9 @@ interface Computed {
   /** Jump tokens of live Rex panes (from the structured `pane.server.kind`; tokens stay opaque). */
   rexJumpTargets: Set<string>;
 }
+
+const isString = (v: unknown): v is string => typeof v === "string";
+const refuse = (message: string): ActionResult => ({ ok: false, code: "refused", message });
 
 export function createProjector(o: ProjectorOptions): Projector {
   const now = o.now ?? Date.now;
@@ -958,6 +976,219 @@ export function createProjector(o: ProjectorOptions): Projector {
     };
   }
   /**
+   * Decision precedence for the Goal's LAUNCH sets (slice 4 §5), read through the SDK only:
+   * a typed DB reads mu's decision set for each canonical LAUNCH roster (typed wins, legacy
+   * JOIN notes only where no typed record applies); a pre-typed (v14) DB keeps buildGoal's
+   * legacy reading; anything else (unreadable, unknown stamp, a failed read) is unavailable.
+   */
+  async function resolveDecisions(
+    data: GoalData,
+    notes: readonly { seq: number; author: string; kind?: string; text: string }[],
+  ): Promise<void> {
+    const sets = data.sets ?? [];
+    if (!sets.length) return;
+    const caps = await o.mu.readRecordCapabilities?.();
+    const why = !caps
+      ? "mu's typed-record capability is unknown"
+      : caps.health.status !== "ok" || !caps.data
+        ? `mu's typed-record capability is unreadable (${caps.health.message ?? caps.health.status})`
+        : null;
+    if (why || !caps?.data) {
+      for (const set of sets) applyUnavailableDecision(set, why ?? "unknown");
+      return;
+    }
+    if (!caps.data.typedRecords) {
+      if (caps.data.schema !== null && caps.data.schema <= 14) return; // legacy installation
+      for (const set of sets)
+        applyUnavailableDecision(
+          set,
+          `mu's DB is schema ${caps.data.schema ?? "unknown"} without typed records`,
+        );
+      return;
+    }
+    const refs = new Map<number, readonly string[] | undefined>();
+    const goalKey = data.goalKey as `${string}/${string}`;
+    for (const set of sets) {
+      const r = await o.mu.readDecisionSet?.(goalKey, set.id, {
+        expectedCandidates: set.slots.map((s) => s.ref),
+      });
+      if (r?.health.status !== "ok" || !r.data) {
+        applyUnavailableDecision(
+          set,
+          r?.health.status === "ok"
+            ? `${data.goalKey} is not live in mu`
+            : `mu's decisions are unreadable (${r?.health.message ?? r?.health.status ?? "no reader"})`,
+        );
+        continue;
+      }
+      if (r.data.revisions.length)
+        for (const n of legacyJoinNotes(notes, set.id)) {
+          if (refs.has(n.seq)) continue;
+          const x = await o.mu.readNoteOpRefs?.(goalKey, n.seq);
+          refs.set(n.seq, x?.health.status === "ok" && x.data ? x.data : undefined);
+        }
+      applyTypedDecision(set, notes, r.data, (seq) => refs.get(seq));
+    }
+  }
+
+  /** A structured decision as legacy JOIN [v1] text: its one parent is `note:<seq>`. */
+  function legacyJoinText(req: DecisionSubmission): string | ActionResult {
+    if (!isString(req.rationale) || !req.rationale.trim())
+      return refuse("a decision needs a rationale");
+    const [parent, ...more] = req.parents;
+    const sup = parent === undefined ? undefined : /^note:(\d+)$/.exec(parent)?.[1];
+    if (more.length || (parent !== undefined && sup === undefined))
+      return refuse("the decision's parents are not this set's current JOIN note: reload");
+    try {
+      return formatJoin({
+        set: req.setId,
+        ...(sup !== undefined ? { supersedes: Number(sup) } : {}),
+        entries: req.dispositions,
+        evidence: req.evidence,
+        rationale: req.rationale,
+      });
+    } catch (err) {
+      return refuse(`not a valid decision: ${(err as Error).message}`);
+    }
+  }
+
+  /** Legacy: write a JOIN [v1] review note (canonical `text`) after the checks. */
+  async function legacyJoin(
+    ws: string,
+    id: string,
+    text: string,
+    checkout: (path: string) => Promise<"clean" | "dirty" | "unknown">,
+  ): Promise<ActionResult> {
+    const g = await api.goal(ws, id);
+    if (!g.ok) return refuse(`cannot read goal ${ws}/${id}: ${g.message}`);
+    if (g.data.setsUnreadable)
+      return refuse(`cannot read the notes of ${ws}/${id}: its sets are unknown`);
+    const set = g.data.sets?.find((s) => s.id === /^JOIN \[v1\] set=(\S+)/.exec(text)?.[1]);
+    const refs = new Set(set?.slots.map((s) => s.ref));
+    const j = parseJoin({ author: MURAL_AUTHOR, text }, (r) => refs.has(r));
+    // Completeness: kept ∪ dropped ∪ deferred must equal the set's candidates.
+    if (!set || !j || j.set !== set.id || j.entries.length !== refs.size)
+      return refuse("not a complete JOIN [v1] for a set on this goal");
+    // The dedupe read must succeed: an unread note list cannot prove this is no retry.
+    // The current decision and supersedes are validated on this same (latest) read, so a
+    // JOIN appended by anyone since the Goal read is seen: no duplicate, no stale
+    // predecessor. It runs again after the (slow) checkout probe, right before the write.
+    const recheck = async (): Promise<ActionResult | null> => {
+      const nd = (await o.mu.readTaskDetail(ws, id)).data;
+      if (!nd) return refuse(`cannot read the notes of ${ws}/${id}; not writing`);
+      const cur = currentDecision(nd.notes, set);
+      if (cur && nd.notes.find((n) => n.seq === cur.seq)?.text === text)
+        return { ok: true, code: "ok", message: "already recorded" };
+      if (j.supersedes !== cur?.seq)
+        return refuse(
+          cur
+            ? `supersedes must name the current decision (note #${cur.seq})`
+            : "no earlier decision on this set: supersedes must be omitted",
+        );
+      return null;
+    };
+    const before = await recheck();
+    if (before) return before;
+    const dirty = await candidateCheckouts(g.data, set, checkout);
+    if (dirty) return refuse(dirty);
+    const after = await recheck();
+    if (after) return after;
+    return o.actions.taskNote(ws, id, text, { review: true });
+  }
+
+  /** What is wrong with a structured decision over `roster` (null: a complete partition). */
+  function partitionProblem(req: DecisionSubmission, roster: readonly string[]): string | null {
+    if (!isString(req.rationale) || !req.rationale.trim()) return "a decision needs a rationale";
+    if (!Array.isArray(req.dispositions) || !Array.isArray(req.evidence))
+      return "dispositions and evidence must be lists";
+    if (!Array.isArray(req.parents) || !req.parents.every(isString))
+      return "parents must be a list of decision ids";
+    const want = new Set(roster.map(canonicalRef));
+    const seen = new Set<string>();
+    for (const d of req.dispositions) {
+      if (!d || !isString(d.ref) || !isString(d.reason))
+        return "a disposition needs ref and reason";
+      if (d.verdict !== "keep" && d.verdict !== "drop" && d.verdict !== "defer")
+        return `${d.ref}: verdict must be keep, drop or defer`;
+      const k = canonicalRef(d.ref);
+      if (!want.has(k)) return `${d.ref} is not a candidate of this set`;
+      if (seen.has(k)) return `${d.ref} is decided twice`;
+      seen.add(k);
+    }
+    if (seen.size !== want.size)
+      return `incomplete: ${want.size - seen.size} candidate(s) undecided (keep, drop or defer each)`;
+    const ev = new Set<string>();
+    for (const e of req.evidence) {
+      if (!e || !isString(e.ref) || !isString(e.sha256) || !/^[0-9a-f]{64}$/.test(e.sha256))
+        return "evidence needs a ref and a sha256";
+      const k = canonicalRef(e.ref);
+      if (!want.has(k)) return `evidence for ${e.ref}, not a candidate of this set`;
+      if (ev.has(k)) return `two evidence digests for ${e.ref}`;
+      ev.add(k);
+    }
+    return null;
+  }
+
+  /** Typed: `mu decision record` over the set's canonical LAUNCH roster, after the checks. */
+  async function typedJoin(
+    ws: string,
+    id: string,
+    req: DecisionSubmission,
+    checkout: (path: string) => Promise<"clean" | "dirty" | "unknown">,
+  ): Promise<ActionResult> {
+    const read = async (): Promise<
+      { set: NonNullable<GoalData["sets"]>[number]; goal: GoalData } | ActionResult
+    > => {
+      const g = await api.goal(ws, id);
+      if (!g.ok) return refuse(`cannot read goal ${ws}/${id}: ${g.message}`);
+      if (g.data.setsUnreadable)
+        return refuse(`cannot read the notes of ${ws}/${id}: its sets are unknown`);
+      const set = g.data.sets?.find((s) => s.id === req.setId);
+      if (!set) return refuse(`no LAUNCH set ${req.setId} on ${ws}/${id}`);
+      if (set.decisionState === "unavailable")
+        return refuse(
+          `set ${set.id}: its decision history is unavailable (${set.decisionProblem ?? "unknown"}); not writing`,
+        );
+      return { set, goal: g.data };
+    };
+    const first = await read();
+    if ("ok" in first) return first;
+    const roster = first.set.slots.map((s) => s.ref);
+    const bad = partitionProblem(req, roster);
+    if (bad) return refuse(bad);
+    const dirty = await candidateCheckouts(first.goal, first.set, checkout);
+    if (dirty) return refuse(dirty);
+    // The probe was slow: re-read LAUNCH and the typed heads before the write. A changed roster
+    // is another decision's subject; mu's heads CAS (and its replay check) guards the rest.
+    const again = await read();
+    if ("ok" in again) return again;
+    const now = again.set.slots.map((s) => s.ref);
+    if (JSON.stringify(now) !== JSON.stringify(roster))
+      return refuse(`set ${req.setId}: its LAUNCH roster changed while checking; reload`);
+    const r = await o.actions.recordDecision(ws, id, {
+      setId: req.setId,
+      parents: [...new Set(req.parents)].sort(),
+      candidates: roster,
+      dispositions: req.dispositions.map((d) => ({
+        ref: d.ref,
+        verdict: d.verdict,
+        reason: d.reason,
+      })),
+      evidence: req.evidence.map((e) => ({ ref: e.ref, sha256: e.sha256 })),
+      rationale: req.rationale,
+      legacyNote: null,
+    });
+    if (r.ok && (r.data as { replayed?: unknown } | undefined)?.replayed === true)
+      return { ...r, message: "already recorded" };
+    if (!r.ok && r.code === "conflict")
+      return {
+        ...r,
+        message: `${r.message ?? "stale"}: the set's decision heads moved since this review was read; reload and reconcile`,
+      };
+    return r;
+  }
+
+  /**
    * The candidates' checkouts, resolved from mu's own registry by exact identity: a delegate
    * call's agent and its task (a mux-free delegate's checkout is keyed by its task), in the
    * call's workstream; a task slot's owner by its incarnation's workstream; live agents bound
@@ -1244,6 +1475,7 @@ export function createProjector(o: ProjectorOptions): Projector {
       });
       // No note list: which LAUNCH sets exist (and what they name) is unknown, never "none".
       if (data && !notes) data.setsUnreadable = true;
+      if (data && notes) await resolveDecisions(data, notes);
       if (data && !ov) {
         data.wavesUnreadable = true;
         // No call rows: what a wave:/delegate: slot names (its state, members) is unknown.
@@ -1530,45 +1762,22 @@ export function createProjector(o: ProjectorOptions): Projector {
       serial(`task:${ws}/${id}`, () => o.actions.taskNote(ws, id, text, { review })),
     closeTask: (spec) =>
       serial(`task:${spec.workstream}/${spec.task}`, () => o.actions.close(spec)),
-    join: (ws, id, raw, checkout) =>
+    join: (ws, id, req, checkout) =>
       serial(`task:${ws}/${id}`, async (): Promise<ActionResult> => {
-        const refuse = (message: string): ActionResult => ({ ok: false, code: "refused", message });
-        const text = canonicalNote(raw);
-        const g = await api.goal(ws, id);
-        if (!g.ok) return refuse(`cannot read goal ${ws}/${id}: ${g.message}`);
-        if (g.data.setsUnreadable)
-          return refuse(`cannot read the notes of ${ws}/${id}: its sets are unknown`);
-        const set = g.data.sets?.find((s) => s.id === /^JOIN \[v1\] set=(\S+)/.exec(text)?.[1]);
-        const refs = new Set(set?.slots.map((s) => s.ref));
-        const j = parseJoin({ author: MURAL_AUTHOR, text }, (r) => refs.has(r));
-        // Completeness: kept ∪ dropped ∪ deferred must equal the set's candidates.
-        if (!set || !j || j.set !== set.id || j.entries.length !== refs.size)
-          return refuse("not a complete JOIN [v1] for a set on this goal");
-        // The dedupe read must succeed: an unread note list cannot prove this is no retry.
-        // The current decision and supersedes are validated on this same (latest) read, so a
-        // JOIN appended by anyone since the Goal read is seen: no duplicate, no stale
-        // predecessor. It runs again after the (slow) checkout probe, right before the write.
-        const recheck = async (): Promise<ActionResult | null> => {
-          const nd = (await o.mu.readTaskDetail(ws, id)).data;
-          if (!nd) return refuse(`cannot read the notes of ${ws}/${id}; not writing`);
-          const cur = currentDecision(nd.notes, set);
-          if (cur && nd.notes.find((n) => n.seq === cur.seq)?.text === text)
-            return { ok: true, code: "ok", message: "already recorded" };
-          if (j.supersedes !== cur?.seq)
-            return refuse(
-              cur
-                ? `supersedes must name the current decision (note #${cur.seq})`
-                : "no earlier decision on this set: supersedes must be omitted",
-            );
-          return null;
-        };
-        const before = await recheck();
-        if (before) return before;
-        const dirty = await candidateCheckouts(g.data, set, checkout);
-        if (dirty) return refuse(dirty);
-        const after = await recheck();
-        if (after) return after;
-        return o.actions.taskNote(ws, id, text, { review: true });
+        const caps = await o.mu.readRecordCapabilities?.();
+        if (!caps) return refuse("mu's typed-record capability is unknown; not writing");
+        const mode = await o.actions.decisionCapabilities(caps);
+        if (mode.mode === "refused")
+          return refuse(`cannot record a decision: ${mode.reason}; not writing`);
+        if (mode.mode === "legacy") {
+          const text = typeof req === "string" ? canonicalNote(req) : legacyJoinText(req);
+          return typeof text === "string" ? legacyJoin(ws, id, text, checkout) : text;
+        }
+        if (typeof req === "string")
+          return refuse(
+            "mu records typed decisions here: send { setId, parents, dispositions, evidence, rationale }, not JOIN text",
+          );
+        return typedJoin(ws, id, req, checkout);
       }),
     landed: (ws, id, l) => serial(`task:${ws}/${id}`, () => o.actions.landed(ws, id, l)),
     landingCapabilities: () => o.mu.readRecordCapabilities?.() ?? Promise.resolve(NO_TYPED),

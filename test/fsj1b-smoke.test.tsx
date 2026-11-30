@@ -23,7 +23,6 @@ import { createSessionAdapter } from "../src/server/adapters/session/index.js";
 import { createForkNavigator, createForkSpawner } from "../src/server/fork.js";
 import { defaultGit } from "../src/server/landing.js";
 import { createSplitLauncher, type SplitLauncher } from "../src/server/split.js";
-import { parseJoin } from "../src/shared/conventions.js";
 import type { ForkResultData } from "../src/shared/fork.js";
 import type { GoalData } from "../src/shared/types";
 import {
@@ -203,23 +202,31 @@ describe("(a) s wave -> per-part Join Review -> R one part -> JOIN", () => {
     expect(q("[data-relay-result]")?.getAttribute("role")).toBe("alert");
     expect(q("[data-relay-result]")?.textContent).toMatch(/not a thread/);
 
+    // A decision needs a rationale (slice 4).
+    await type("Rationale", "a is the one");
     await key("a");
     await until(() => !!q("[data-join-result]"));
     expect(q("[data-join-result]")?.getAttribute("role")).toBe("status");
-    const join = posts.find((p) => p.path.endsWith("/api/actions/join"));
-    const j = parseJoin(
-      { author: "mural", text: join?.body.text as string },
-      (r) => r === A || r === B,
-    );
-    expect(j?.entries.map((e) => [e.verdict, e.ref])).toEqual([
+    // Structured (slice 4): every part's disposition and the frozen excerpt's digest.
+    const join = posts.find((p) => p.path.endsWith("/api/actions/join"))?.body;
+    expect(join?.text).toBeUndefined();
+    expect(join).toMatchObject({ parents: [], rationale: "a is the one" });
+    expect(
+      ((join?.dispositions ?? []) as { verdict: string; ref: string }[]).map((e) => [
+        e.verdict,
+        e.ref,
+      ]),
+    ).toEqual([
       ["keep", A],
       ["drop", B],
     ]);
-    expect(j?.evidence).toEqual([{ ref: A, sha256: await sha(answers["w-w1-a"]) }]);
-    // The JOIN is in mu (written by the real CLI) and reads back as the set's decision.
+    expect(join?.evidence).toEqual([{ ref: A, sha256: await sha(answers["w-w1-a"]) }]);
+    // mu here records typed decisions (the real v15 CLI and SDK agree): it reads back as the
+    // set's decision, solid, by its content id.
     await s.tick();
     await until(() => tally("w1").includes("2 decided"));
     const g = (await (await fetch("/api/goals/w/g")).json()) as GoalData;
+    expect(g.sets?.[0]?.decision).toMatchObject({ kind: "typed", receipt: "mu:decision_sets" });
     expect(g.sets?.[0]?.decision?.entries.map((e) => e.verdict)).toEqual(["keep", "drop"]);
   }, 90_000);
 });
@@ -431,6 +438,7 @@ describe("(c) f from a namesession-tail source -> defer -> an arm answers -> Nex
     // Defer both arms: the set is decided, its card leaves Next.
     await key("v");
     await until(() => !!q(`[data-join-review="${set}"]`));
+    await type("Rationale", "wait for answers");
     await keys("d", "j", "d", "a");
     await until(() => !!q("[data-join-result]"));
     expect(q("[data-join-result]")?.getAttribute("role")).toBe("status");

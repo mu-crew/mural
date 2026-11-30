@@ -9,8 +9,13 @@ import { JoinReview } from "../src/client/components/JoinReview";
 import { LandingPanel, useGoalLanding } from "../src/client/components/LandingPanel";
 import { modalOpen } from "../src/client/lib/keys";
 import { GoalBody, GoalView } from "../src/client/views/GoalView";
-import { parseJoin } from "../src/shared/conventions";
-import type { ActionResult, GoalData, GoalSet, SetSlot } from "../src/shared/types";
+import type {
+  ActionResult,
+  DecisionSubmission,
+  GoalData,
+  GoalSet,
+  SetSlot,
+} from "../src/shared/types";
 
 /** LandingPanel over its own landing read, as GoalBody wires it. */
 function Panel(p: Omit<React.ComponentProps<typeof LandingPanel>, "landing">) {
@@ -123,26 +128,31 @@ const goalData = (sets: GoalSet[]): GoalData =>
     sets,
   }) as unknown as GoalData;
 
-/** A server stand-in: GET goal reflects JOINs recorded through POST /api/actions/join. */
+/** A (legacy) server stand-in: GET goal reflects decisions recorded through POST
+ *  /api/actions/join, each a JOIN note `note:<seq>` that the next decision names as parent. */
 function server() {
   const sets = [wave1(), forks()];
   let seq = 10;
-  const joins: string[] = [];
+  const joins: DecisionSubmission[] = [];
   let goalFetches = 0;
   vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
     if (url === "/api/actions/join") {
-      const b = JSON.parse(init?.body as string) as { text: string };
-      joins.push(b.text);
-      const set = sets.find((s) => b.text.startsWith(`JOIN [v1] set=${s.id}`));
-      const j = parseJoin({ author: "mural", text: b.text }, () => true);
-      if (set && j) {
+      const b = JSON.parse(init?.body as string) as DecisionSubmission;
+      joins.push(b);
+      const set = sets.find((s) => s.id === b.setId);
+      if (set) {
         seq++;
         set.decision = {
+          id: `note:${seq}`,
+          kind: "legacy",
           seq,
-          entries: j.entries,
-          rationale: j.rationale,
+          entries: b.dispositions,
+          rationale: b.rationale,
           receipt: "mural-convention:review-note",
         };
+        set.decisionState = "decided";
+        set.decisionHeads = [`note:${seq}`];
+        set.decisionSource = "legacy";
       }
       return new Response(JSON.stringify({ ok: true, code: "ok" }));
     }
@@ -178,6 +188,13 @@ const settle = () =>
   });
 const q = (s: string) => document.querySelector(s) as HTMLElement;
 const reviewing = () => q("[data-join-review]")?.getAttribute("data-join-review");
+/** A decision needs a rationale (slice 4) before `a` records. */
+const rationale = (value: string) =>
+  act(async () => {
+    const el = document.querySelector('[aria-label="Rationale"]') as HTMLInputElement;
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(el, value);
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+  });
 const decideAll = async (n: number, k = "y") => {
   for (let i = 0; i < n; i++) await keys(k, "j");
 };
@@ -191,6 +208,7 @@ describe("finding 2: GoalView refreshes after JOIN; every set is reachable; re-r
     await key("v");
     expect(reviewing()).toBe("wave1");
     await decideAll(77);
+    await rationale("waves reviewed");
     await key("a");
     await settle();
     expect(s.joins).toHaveLength(1);
@@ -201,9 +219,10 @@ describe("finding 2: GoalView refreshes after JOIN; every set is reachable; re-r
     await key("v");
     expect(reviewing()).toBe("forks");
     await decideAll(5);
+    await rationale("forks reviewed");
     await key("a");
     await settle();
-    expect(s.joins[1]).toMatch(/^JOIN \[v1\] set=forks\n/);
+    expect(s.joins[1]).toMatchObject({ setId: "forks", parents: [] });
     await key("Escape");
     // both decided: v still reaches a set, and v inside the review switches to the other one
     await key("v");
@@ -211,9 +230,11 @@ describe("finding 2: GoalView refreshes after JOIN; every set is reachable; re-r
     await key("v");
     expect(reviewing()).toBe("forks");
     await decideAll(5, "n");
+    await rationale("forks again");
     await key("a");
     await settle();
-    expect(s.joins[2]).toMatch(/^JOIN \[v1\] set=forks supersedes=12\n/);
+    // The re-record names the decision it supersedes: the head the review showed.
+    expect(s.joins[2]).toMatchObject({ setId: "forks", parents: ["note:12"] });
   });
 
   it("GoalView re-fetches when the app's refreshKey moves", async () => {
@@ -388,7 +409,7 @@ describe("finding 7: evidence hashes, stale buttons, single verdict", () => {
           )
         : new Response("{}", { status: 404 }),
     );
-    const posts: string[] = [];
+    const posts: DecisionSubmission[] = [];
     const set: GoalSet = { ...wave1(), slots: waveSlots().slice(0, 2) };
     await mountEl(
       <JoinReview
@@ -397,20 +418,23 @@ describe("finding 7: evidence hashes, stale buttons, single verdict", () => {
         set={set}
         onClose={() => {}}
         post={async (_p, b) => {
-          posts.push((b as { text: string }).text);
+          posts.push(b as DecisionSubmission);
           return { ok: true, code: "ok" };
         }}
       />,
     );
     await key("Enter");
     await settle();
+    await rationale("overall");
     await keys("y", "j", "n", "a");
     await settle();
     // sha256("R")
-    expect(posts[0]).toContain(
-      `evidence ${id(1)} sha256=8c2574892063f995fdf756bce07f46c1a5193e54cd52837ed91e32008ccf41ac`,
-    );
-    expect(posts[0]).toContain(`keep ${id(1)} — no reason given`);
+    expect(posts[0]?.evidence).toEqual([
+      { ref: id(1), sha256: "8c2574892063f995fdf756bce07f46c1a5193e54cd52837ed91e32008ccf41ac" },
+    ]);
+    // Per-candidate reasons stay empty (valid): never the overall rationale.
+    expect(posts[0]?.dispositions[0]).toEqual({ verdict: "keep", ref: id(1), reason: "" });
+    expect(posts[0]?.rationale).toBe("overall");
   });
 
   it("j/k blur a stale clicked button; a verdict already in the state is not repeated", async () => {

@@ -1,5 +1,12 @@
 import type { GoalFork } from "../../shared/types";
-import { BAND_COLORS, type Band, forkLinks, threadHref } from "../lib/provenance";
+import {
+  actionParts,
+  BAND_COLORS,
+  type Band,
+  type BandVerb,
+  forkLinks,
+  threadHref,
+} from "../lib/provenance";
 
 export type OpenThread = (sessionKey: string, turn?: string) => void;
 
@@ -35,6 +42,37 @@ export function ThreadChip({
     >
       {children}
     </a>
+  );
+}
+
+/**
+ * An op's declared action context (mu sync v3): initiator, on behalf of, origin. Declared
+ * attribution, not proof: drawn dashed and apart from the session chip and its role, which
+ * are mu's own provenance of who ran the verb.
+ */
+function DeclaredAction({ v }: { v: BandVerb }) {
+  if (!v.action) return null;
+  const p = actionParts(v.action);
+  return (
+    <span
+      data-band-action={v.action.actionId}
+      title={`declared action ${v.action.actionId} (attribution, not proof)`}
+      className="rounded border border-dashed border-zinc-600 px-1 text-[11px] text-zinc-400"
+    >
+      declared by <span data-action-initiator>{p.initiator}</span>
+      {p.onBehalfOf && (
+        <>
+          {" "}
+          for <span data-action-on-behalf-of>{p.onBehalfOf}</span>
+        </>
+      )}
+      {p.origin && (
+        <>
+          {" "}
+          from <span data-action-origin>{p.origin}</span>
+        </>
+      )}
+    </span>
   );
 }
 
@@ -77,17 +115,31 @@ export function ProvenanceBands({
               {b.sessionKey}
             </ThreadChip>
             {b.verbs.map((v) => (
-              <ThreadChip
+              <span
                 key={`${v.verb}:${v.taskKey}:${v.at}:${v.turnId ?? ""}`}
-                data-band-verb={v.verb}
-                sessionKey={b.sessionKey}
-                turn={v.turnId}
-                onOpen={onOpenThread}
-                title={`${v.verb} ${v.taskKey} · ${v.at}`}
-                className="text-sky-200"
+                className="inline-flex items-center gap-1"
               >
-                {v.verb} {v.taskKey.split("/").pop()}
-              </ThreadChip>
+                <ThreadChip
+                  data-band-verb={v.verb}
+                  sessionKey={b.sessionKey}
+                  turn={v.turnId}
+                  onOpen={onOpenThread}
+                  title={`${v.verb} ${v.taskKey} · ${v.at}`}
+                  className="text-sky-200"
+                >
+                  {v.verb} {v.taskKey.split("/").pop()}
+                </ThreadChip>
+                {v.role && (
+                  <span
+                    data-band-role={v.role}
+                    title="the session's role on this op, as mu recorded it"
+                    className="text-[11px] text-zinc-500"
+                  >
+                    as {v.role}
+                  </span>
+                )}
+                <DeclaredAction v={v} />
+              </span>
             ))}
           </li>
         ))}

@@ -3,6 +3,7 @@
 import { execFileSync } from "node:child_process";
 import { realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import type { DecisionInput } from "@mu-crew/mu";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { vi } from "vitest";
@@ -391,6 +392,19 @@ function realStack(o: StackOptions, real: MuAdapter, f: ReturnType<typeof fakes>
     f.calls.push(`close:${JSON.stringify(p)}`);
     return cli.close(p);
   });
+  // Decisions (slice 4): the real CLI's capability probe pairs with the real SDK, so a v15 mu
+  // records typed decisions here.
+  f.actions.decisionCapabilities = (sdk) => {
+    if (!env) throw new Error("stack: decisionCapabilities on a real mu needs muEnv (MU_DB_PATH)");
+    return cli.decisionCapabilities(sdk);
+  };
+  f.actions.recordDecision = write(
+    "recordDecision",
+    async (ws: string, goal: string, input: DecisionInput) => {
+      f.calls.push(`recordDecision:${ws}/${goal}:${JSON.stringify(input)}`);
+      return cli.recordDecision(ws, goal, input);
+    },
+  );
   const wired = wire(o, real, f);
   return {
     f,

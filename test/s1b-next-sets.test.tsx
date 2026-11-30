@@ -27,6 +27,7 @@ import {
   settle,
   stack,
   stubEventSource,
+  type,
   unmount,
   until,
 } from "./fsj1a-stack.js";
@@ -126,11 +127,14 @@ describe("Next set cards on a real mu DB", () => {
       q(`[data-join-row="${ref}"] [data-verdict-label]`)?.textContent ?? "";
     expect(verdictOf("delegate:c1")).toBe("no verdict");
 
+    // A decision needs a rationale (slice 4).
+    await type("Rationale", "c1 holds, c2 later");
     await keys("y", "j", "d", "a");
     await until(() => !!q("[data-join-result]"));
     expect(q("[data-join-result]")?.getAttribute("role")).toBe("status");
     await s.tick();
-    await until(() => !!q('[data-set="s1"] [data-set-decision]'));
+    // A real v15 mu records it as a typed decision: solid, by its content id.
+    await until(() => !!q('[data-set="s1"] [data-set-decision="typed"]'));
     await key("Escape");
     expect(q("[data-join-review]")).toBeNull();
 
@@ -149,5 +153,9 @@ describe("Next set cards on a real mu DB", () => {
     await until(() => !!card("s1"));
     expect(card("s1")?.getAttribute("data-reason")).toBe("new_evidence");
     expect(card("s1")?.textContent).toContain("new evidence since decision");
+    // Named by the typed decision's id (never a note number: no `#undefined`).
+    expect(card("s1")?.getAttribute("data-decision-kind")).toBe("typed");
+    expect(card("s1")?.getAttribute("data-decision-id")).toMatch(/^[0-9a-f]{64}$/);
+    expect(card("s1")?.textContent).not.toContain("undefined");
   });
 });

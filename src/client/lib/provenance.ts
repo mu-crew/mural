@@ -1,5 +1,5 @@
 // Thread bands: exact `GoalData.provenance` (mu op -> harness session/turn), grouped per session.
-import type { GoalFork, Provenance } from "../../shared/types";
+import type { ActionContextView, GoalFork, Provenance } from "../../shared/types";
 import { formatRoute } from "./history";
 
 export interface BandVerb {
@@ -7,6 +7,31 @@ export interface BandVerb {
   taskKey: string;
   turnId?: string;
   at: string;
+  /** mu's recorded actor role of the op (the session's capacity), when it recorded one. */
+  role?: Provenance["role"];
+  /** The op's declared action context: who said they asked, for whom, from where. Declared
+   *  attribution, kept apart from the session/role above and from transcript returns. */
+  action?: ActionContextView;
+}
+
+/** A declared action context as short display parts (never merged with the actor/session). */
+export function actionParts(a: ActionContextView): {
+  initiator: string;
+  onBehalfOf?: string;
+  origin?: string;
+} {
+  const o = a.origin;
+  const origin =
+    o?.kind === "thread"
+      ? `thread:${o.sessionKey}@${o.entryId}`
+      : o?.kind === "task"
+        ? `task:${o.task}`
+        : undefined;
+  return {
+    initiator: a.initiator,
+    ...(a.onBehalfOf ? { onBehalfOf: a.onBehalfOf } : {}),
+    ...(origin ? { origin } : {}),
+  };
 }
 
 export interface Band {
@@ -43,6 +68,8 @@ export function buildBands(provenance: Provenance[]): Band[] {
       taskKey: p.taskKey,
       at: p.at,
       ...(p.turnId ? { turnId: p.turnId } : {}),
+      ...(p.role ? { role: p.role } : {}),
+      ...(p.actionContext ? { action: p.actionContext } : {}),
     });
   }
   return [...bands.values()];

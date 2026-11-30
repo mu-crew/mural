@@ -21,6 +21,13 @@ const SHA = "[0-9a-f]{7,40}";
 
 export const isRef = (s: string): boolean => REF_RE.test(s);
 
+/** mu's canonical form of a candidate ref (slice 4 §2): only the uuid of
+ *  `thread:pi:<uuid>[@entryId]` is case-folded; the entry id and every other ref keep case. */
+export const canonicalRef = (ref: string): string => {
+  const m = /^thread:pi:([^@]+)(@.*)?$/.exec(ref);
+  return m ? `thread:pi:${(m[1] as string).toLowerCase()}${m[2] ?? ""}` : ref;
+};
+
 /** Line 1 is a convention sentinel: only mural's dedicated routes may write such a note. */
 export const isReservedNote = (text: string): boolean =>
   /^(?:LAUNCH|JOIN|LANDED) \[v1\]/.test(text.replace(/^\n+/, ""));

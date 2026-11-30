@@ -6,7 +6,12 @@ import { serve } from "@hono/node-server";
 import { Hono } from "hono";
 import { streamSSE } from "hono/streaming";
 import { isReservedNote } from "../shared/conventions.js";
-import type { ActionResult, ActionTarget, InlineComment } from "../shared/types.js";
+import type {
+  ActionResult,
+  ActionTarget,
+  DecisionSubmission,
+  InlineComment,
+} from "../shared/types.js";
 import type { PromoteSpec } from "./actions.js";
 import { type BeautifyRunner, beautifyTask } from "./beautify.js";
 import { createFiles, type Files } from "./files.js";
@@ -349,15 +354,33 @@ export function createApp(opts: AppOptions): Hono {
       !isString(b.workstream) ||
       !isString(b.task) ||
       !NAME.test(b.workstream) ||
-      !NAME.test(b.task) ||
-      !isString(b.text)
+      !NAME.test(b.task)
     )
-      return bad(c, "need { workstream, task, text }");
-    // Completeness, supersedes, the candidates' worktrees (resolved server-side from mu;
-    // a client-named repo proves nothing) and the retry check all run inside the Goal's
-    // serialisation in the projector.
+      return bad(c, "need { workstream, task, setId, parents, dispositions, evidence, rationale }");
+    // A structured decision (slice 4), or JOIN [v1] text (a legacy installation only: the
+    // projector refuses text where mu records typed decisions).
+    const structured =
+      isString(b.setId) &&
+      Array.isArray(b.parents) &&
+      Array.isArray(b.dispositions) &&
+      Array.isArray(b.evidence) &&
+      isString(b.rationale);
+    if (!structured && !isString(b.text))
+      return bad(c, "need { workstream, task, setId, parents, dispositions, evidence, rationale }");
+    const req: string | DecisionSubmission = structured
+      ? {
+          setId: b.setId as string,
+          parents: b.parents as string[],
+          dispositions: b.dispositions as DecisionSubmission["dispositions"],
+          evidence: b.evidence as DecisionSubmission["evidence"],
+          rationale: b.rationale as string,
+        }
+      : (b.text as string);
+    // Completeness, parents / supersedes, the candidates' worktrees (resolved server-side from
+    // mu; a client-named repo proves nothing), the write mode and the retry check all run
+    // inside the Goal's serialisation in the projector.
     return c.json(
-      await projector.join(b.workstream, b.task, b.text, async (path) => {
+      await projector.join(b.workstream, b.task, req, async (path) => {
         // Explicit modes: a repo's status.showUntrackedFiles=no or a submodule ignore
         // setting must not hide a new file from the dirty check.
         const st = await git(path, [
