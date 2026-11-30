@@ -46,6 +46,7 @@ const projector = {
   }),
   agentWorktree: async () => null,
   closeRecord: async () => null,
+  landingWriteMode: async () => ({ mode: "legacy", reason: "a v14 test pair" }),
   landed: async (...a: unknown[]) => {
     calls.push(`landed:${JSON.stringify(a)}`);
     return { ok: true, code: "ok" };

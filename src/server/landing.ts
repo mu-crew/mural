@@ -2,10 +2,14 @@
 // execFile argv arrays (never a shell, never a mutating verb) and the pure close guard.
 import { execFile } from "node:child_process";
 import { realpath } from "node:fs/promises";
-import type { Landing } from "@mu-crew/mu";
+import type { Landing, LandingReceipt, TaskKey } from "@mu-crew/mu";
 import { LAUNCH_WINDOW_MS, type Landed, parseLanded } from "../shared/conventions.js";
 import type { GoalData, WorkNode } from "../shared/types.js";
+import type { LandingSpec, RecordWriteMode } from "./actions.js";
+import type { MuResult, RecordCapabilityReport } from "./adapters/mu.js";
 import { SETTLED } from "./goals.js";
+
+export type { LandingReceipt, LandingSpec, RecordWriteMode };
 
 export interface GitRun {
   code: number;
@@ -158,9 +162,13 @@ export { formatLanded, type Landed, parseLanded } from "../shared/conventions.js
 // ---- Ladder ----------------------------------------------------------------
 
 export type Rung = "landed" | "attested" | "patch-matched" | "unverified";
+/** What a rung rests on: live Git ancestry of the unit's tip, a typed mu LandingReceipt
+ *  (sync v3), or a legacy LANDED [v1] note. */
+export type EvidenceKind = "live" | "receipt" | "legacy-note";
 export interface LandingEvidence {
   rung: Rung;
-  /** Solid for rungs 1-2 only; everything else is drawn dashed. */
+  /** Solid for rungs 1-2 only; everything else is drawn dashed. A legacy LANDED note on a
+   *  typed-records DB is rung 2 drawn dashed: never solid there. */
   solid: boolean;
   label: string;
   /** Why the unit is not on a stronger rung, when that is known. */
@@ -171,6 +179,9 @@ export interface LandingEvidence {
   landedSha?: string;
   /** git's answer to `--is-ancestor <tip> <ref>`; absent when it was not asked. */
   onTarget?: boolean | null;
+  evidence?: EvidenceKind;
+  /** The typed receipt that verified (evidence "receipt"). */
+  receipt?: { id: string; mode: LandingReceipt["mode"] };
 }
 
 const UNVERIFIED_LABEL = "closed (mu) · landing unverified";
@@ -185,22 +196,26 @@ export interface LadderInputs {
   noTip?: { why: string; label: string };
   /** The unit's base when known (see `unitBase`); a receipt at/behind it never counts. */
   base?: string | undefined;
+  /** "typed": the DB holds typed landing receipts (mu sync v3): rung 2 is a verified receipt
+   *  and a LANDED note is dashed at most. Default "legacy": LANDED notes are rung 2. */
+  records?: "legacy" | "typed";
+  /** Typed: the unit (`<ws>/<id>`) the receipts must name. */
+  unit?: string;
+  /** Typed: the unit's live receipts (mu `readLandingReceipts`), or why they are unknown. */
+  receipts?: readonly LandingReceipt[] | { problem: string };
+  /** Typed: the unit's current folded completion (mu `readLandingCompletion`). */
+  completion?: string | null;
 }
 
-export async function ladder(git: Git, i: LadderInputs): Promise<LandingEvidence> {
-  const tipInfo = i.tip ? { tip: i.tip.sha, tipSource: i.tip.source } : {};
-  const unverified = (why: string, extra: Partial<LandingEvidence> = {}): LandingEvidence => ({
-    rung: "unverified",
-    solid: false,
-    label: (!i.tip && i.noTip?.label) || UNVERIFIED_LABEL,
-    why,
-    ...tipInfo,
-    ...extra,
-  });
-  if (!i.target || !isRef(i.target.ref)) return unverified("no target selected");
-  const { repo, ref } = i.target;
-  // Rung 2 re-verifies every time. With a resolved tip a receipt counts only for that tip;
-  // without one (e.g. after `mu agent close`), only for its own recorded source commit.
+/** The newest LANDED [v1] attestation that still verifies on `ref` in `repo`, for the
+ *  resolved tip when there is one, else for its own recorded source commit. */
+async function legacyAttested(
+  git: Git,
+  i: LadderInputs,
+  repo: string,
+  ref: string,
+  tip: string | null,
+): Promise<Landed | null> {
   // Refs compare by the branch they name (`main` = `refs/heads/main`), not as typed.
   let fullRef: string | null | undefined;
   const sameBranch = async (r: string) => {
@@ -208,18 +223,49 @@ export async function ladder(git: Git, i: LadderInputs): Promise<LandingEvidence
     if (fullRef === undefined) fullRef = await namedBranch(git, repo, ref);
     return fullRef !== null && (await namedBranch(git, repo, r)) === fullRef;
   };
-  const attested = async (tip: string | null) => {
-    for (const a of [...(i.attested ?? [])].reverse()) {
-      if (a.verified !== "attested" || !(await sameBranch(a.ref))) continue;
-      const src = a.sourceSha.toLowerCase();
-      if (tip && !tip.startsWith(src)) continue;
-      if ((await checkoutRoot(git, a.repo)) !== repo) continue;
-      const base = i.tip?.base ?? i.base;
-      if (await attestSourceProblem(git, repo, { source: src, landed: a.landed, base })) continue;
-      if ((await isAncestor(git, repo, a.landed, ref)) === true) return a;
-    }
-    return null;
-  };
+  for (const a of [...(i.attested ?? [])].reverse()) {
+    if (a.verified !== "attested" || !(await sameBranch(a.ref))) continue;
+    const src = a.sourceSha.toLowerCase();
+    if (tip && !tip.startsWith(src)) continue;
+    if ((await checkoutRoot(git, a.repo)) !== repo) continue;
+    const base = i.tip?.base ?? i.base;
+    if (await attestSourceProblem(git, repo, { source: src, landed: a.landed, base })) continue;
+    if ((await isAncestor(git, repo, a.landed, ref)) === true) return a;
+  }
+  return null;
+}
+
+export async function ladder(git: Git, i: LadderInputs): Promise<LandingEvidence> {
+  return i.records === "typed" ? typedLadder(git, i) : legacyLadder(git, i);
+}
+
+function unverifiedOf(i: LadderInputs) {
+  const tipInfo = i.tip ? { tip: i.tip.sha, tipSource: i.tip.source } : {};
+  return (why: string, extra: Partial<LandingEvidence> = {}): LandingEvidence => ({
+    rung: "unverified",
+    solid: false,
+    label: (!i.tip && i.noTip?.label) || UNVERIFIED_LABEL,
+    why,
+    ...tipInfo,
+    ...extra,
+  });
+}
+
+/** `base..tip` for a known base: "empty", "commits", or null when git could not say. */
+async function rangeState(git: Git, repo: string, base: string, tip: string) {
+  const n = await git(repo, ["rev-list", "--count", `${base}..${tip}`]);
+  const out = n.stdout.trim();
+  if (n.code !== 0 || !/^\d+$/.test(out)) return null;
+  return out === "0" ? "empty" : "commits";
+}
+
+async function legacyLadder(git: Git, i: LadderInputs): Promise<LandingEvidence> {
+  const tipInfo = i.tip ? { tip: i.tip.sha, tipSource: i.tip.source } : {};
+  const unverified = unverifiedOf(i);
+  if (!i.target || !isRef(i.target.ref)) return unverified("no target selected");
+  const { repo, ref } = i.target;
+  // Rung 2 re-verifies every time. With a resolved tip a receipt counts only for that tip;
+  // without one (e.g. after `mu agent close`), only for its own recorded source commit.
   const attestedEvidence = (a: Landed, onTarget?: boolean | null): LandingEvidence => ({
     rung: "attested",
     solid: true,
@@ -227,10 +273,11 @@ export async function ladder(git: Git, i: LadderInputs): Promise<LandingEvidence
     ...tipInfo,
     target: i.target,
     landedSha: a.landed,
+    evidence: "legacy-note",
     ...(onTarget === undefined ? {} : { onTarget }),
   });
   if (!i.tip) {
-    const a = await attested(null);
+    const a = await legacyAttested(git, i, repo, ref, null);
     return a ? attestedEvidence(a) : unverified(i.noTip?.why ?? "no source tip resolved");
   }
   const tip = i.tip.sha;
@@ -240,9 +287,9 @@ export async function ladder(git: Git, i: LadderInputs): Promise<LandingEvidence
   if (i.tip.base) {
     const base = await revParse(git, repo, i.tip.base);
     if (!base) return unverified("worktree base unreadable");
-    const n = await git(repo, ["rev-list", "--count", `${base}..${tip}`]);
-    if (n.code !== 0 || !/^\d+$/.test(n.stdout.trim())) return unverified("base..tip unreadable");
-    if (n.stdout.trim() === "0")
+    const range = await rangeState(git, repo, base, tip);
+    if (!range) return unverified("base..tip unreadable");
+    if (range === "empty")
       return unverified("base..tip is empty", {
         label: "no code (tip = base) · landing unverified",
       });
@@ -257,8 +304,9 @@ export async function ladder(git: Git, i: LadderInputs): Promise<LandingEvidence
       ...tipInfo,
       target: i.target,
       onTarget,
+      evidence: "live",
     };
-  const a = await attested(tip);
+  const a = await legacyAttested(git, i, repo, ref, tip);
   if (a) return attestedEvidence(a, onTarget);
   if (onTarget === true)
     return unverified("base unknown: cannot tell the unit's commits from the target's", {
@@ -266,9 +314,8 @@ export async function ladder(git: Git, i: LadderInputs): Promise<LandingEvidence
       target: i.target,
       onTarget,
     });
-  const r = await git(repo, ["cherry", ref, tip]);
-  const lines = r.stdout.split("\n").filter((l) => l.trim() !== "");
-  if (r.code === 0 && lines.length > 0 && lines.every((l) => l.startsWith("- ")))
+  const pm = await patchMatched(git, repo, ref, tip);
+  if (pm)
     return {
       rung: "patch-matched",
       solid: false,
@@ -279,6 +326,178 @@ export async function ladder(git: Git, i: LadderInputs): Promise<LandingEvidence
     };
   return unverified(onTarget === false ? `tip is not on ${ref}` : `git could not check the tip`, {
     onTarget,
+  });
+}
+
+/** Every commit of `tip` not on `ref` has an equivalent patch there (`git cherry`). */
+async function patchMatched(git: Git, repo: string, ref: string, tip: string) {
+  const r = await git(repo, ["cherry", ref, tip]);
+  const lines = r.stdout.split("\n").filter((l) => l.trim() !== "");
+  return r.code === 0 && lines.length > 0 && lines.every((l) => l.startsWith("- "));
+}
+
+const short = (sha: string) => sha.slice(0, 12);
+
+/**
+ * Why a typed receipt does not verify on `fullRef` in `repo` now, or null when it does
+ * (spec §2 "Landing recording and verification", R2-2). It must name this unit, its current
+ * completion and this exact branch, and, when the unit's tip is known, that tip as source. The
+ * landed commit must resolve here and still be on the branch (a force-push that removed it
+ * fails). A receipt base must resolve and leave base..landed non-empty. The source/base check
+ * (source not at/behind the base) runs only when the source is in this object store: a second
+ * clone or a peer may never have received an unpushed detached source.
+ */
+export async function receiptProblem(
+  git: Git,
+  repo: string,
+  fullRef: string,
+  r: LandingReceipt,
+  c: { unit: string; completion: string; tip: Tip | null; tipLocal: boolean; base?: string },
+): Promise<string | null> {
+  if (r.unit !== c.unit) return `it is for ${r.unit}`;
+  if (r.completion !== c.completion) return "it is for an earlier completion of the unit";
+  if (r.targetRef !== fullRef) return `it is for ${r.targetRef}`;
+  for (const sha of [r.sourceSha, r.landedSha, r.targetSha, ...(r.baseSha ? [r.baseSha] : [])])
+    if (!FULL_SHA.test(sha)) return `it names a malformed commit id ${sha}`;
+  if (c.tip && r.sourceSha !== c.tip.sha)
+    return `it names source ${short(r.sourceSha)}, not the unit's tip ${short(c.tip.sha)}`;
+  if ((await revParse(git, repo, r.landedSha)) !== r.landedSha)
+    return `landed ${short(r.landedSha)} is not a commit in ${repo}`;
+  const on = await isAncestor(git, repo, r.landedSha, fullRef);
+  if (on !== true)
+    return on === false
+      ? `landed ${short(r.landedSha)} is no longer on ${fullRef}`
+      : `git could not check landed ${short(r.landedSha)} against ${fullRef}`;
+  if (r.mode === "attested" && r.sourceSha === r.landedSha)
+    return "an attested receipt names its landed commit as source";
+  if (r.mode === "ancestor" && (r.sourceSha !== r.landedSha || r.baseSha === null))
+    return "an ancestor receipt needs source = landed and a base";
+  if (r.baseSha !== null) {
+    if ((await revParse(git, repo, r.baseSha)) !== r.baseSha)
+      return `base ${short(r.baseSha)} is not a commit in ${repo}`;
+    if (r.baseSha === r.landedSha || r.baseSha === r.sourceSha)
+      return `base ${short(r.baseSha)} is the landed or source commit`;
+    const range = await rangeState(git, repo, r.baseSha, r.landedSha);
+    if (range !== "commits")
+      return range === "empty" ? "base..landed is empty" : "base..landed unreadable";
+  }
+  const sourceLocal = c.tipLocal || (await revParse(git, repo, r.sourceSha)) === r.sourceSha;
+  const known = c.base ?? r.baseSha ?? undefined;
+  if (known && sourceLocal) {
+    const behind = await isAncestor(git, repo, r.sourceSha, known);
+    if (behind !== false)
+      return behind
+        ? `source ${short(r.sourceSha)} is the unit's base or before it`
+        : `git could not check source ${short(r.sourceSha)} against base ${short(known)}`;
+  }
+  return null;
+}
+
+/**
+ * The ladder on a typed-records DB (spec §5 Landing). Rung 1 is unchanged: the unit's own tip,
+ * in this checkout, with base..tip non-empty and the tip on the target. Rung 2 is a typed
+ * receipt re-verified now (receiptProblem). A LANDED [v1] note is at most dashed evidence: it
+ * cannot stand in for a missing, stale or unreadable receipt.
+ */
+async function typedLadder(git: Git, i: LadderInputs): Promise<LandingEvidence> {
+  const tipInfo = i.tip ? { tip: i.tip.sha, tipSource: i.tip.source } : {};
+  const plain = unverifiedOf(i);
+  if (!i.target || !isRef(i.target.ref)) return plain("no target selected");
+  const { repo, ref } = i.target;
+  const fullRef = await namedBranch(git, repo, ref);
+  if (!fullRef) return plain(`target ${ref} is not a branch in ${repo}`);
+  const tip = i.tip ?? null;
+  // A tip mu recorded on another machine or in another clone may be absent here.
+  const tipLocal = tip !== null && (await revParse(git, repo, tip.sha)) === tip.sha;
+  const base = tip?.base ?? i.base;
+
+  let onTarget: boolean | null | undefined;
+  if (tip && tipLocal) {
+    let baseKnown = false;
+    const b = tip.base ? await revParse(git, repo, tip.base) : null;
+    if (b) {
+      const range = await rangeState(git, repo, b, tip.sha);
+      if (range === "empty")
+        return plain("base..tip is empty", { label: "no code (tip = base) · landing unverified" });
+      baseKnown = range === "commits";
+    }
+    onTarget = await isAncestor(git, repo, tip.sha, fullRef);
+    if (onTarget === true && baseKnown)
+      return {
+        rung: "landed",
+        solid: true,
+        label: `landed (${ref})`,
+        ...tipInfo,
+        target: i.target,
+        onTarget,
+        evidence: "live",
+      };
+  }
+  const withOnTarget = onTarget === undefined ? {} : { onTarget };
+
+  // Rung 2: a typed receipt for the current completion, verified on this checkout now.
+  let receiptWhy: string | undefined;
+  const receipts = i.receipts ?? { problem: "landing receipts unreadable" };
+  if ("problem" in receipts) receiptWhy = receipts.problem;
+  else if (!i.completion) receiptWhy = "mu reports no current completion for the unit";
+  else {
+    for (const r of [...receipts].reverse()) {
+      const problem = await receiptProblem(git, repo, fullRef, r, {
+        unit: i.unit ?? r.unit,
+        completion: i.completion,
+        tip,
+        tipLocal,
+        ...(base ? { base } : {}),
+      });
+      if (problem === null)
+        return {
+          rung: r.mode === "ancestor" ? "landed" : "attested",
+          solid: true,
+          label:
+            r.mode === "ancestor"
+              ? `landed (receipt, ${ref})`
+              : `landed (attested receipt, ${ref})`,
+          ...tipInfo,
+          target: i.target,
+          landedSha: r.landedSha,
+          ...withOnTarget,
+          evidence: "receipt",
+          receipt: { id: r.id, mode: r.mode },
+        };
+      receiptWhy ??= `receipt ${short(r.id)}: ${problem}`;
+    }
+  }
+  const unverified = (why: string, extra: Partial<LandingEvidence> = {}) =>
+    plain(receiptWhy ? `${receiptWhy}; ${why}` : why, extra);
+
+  // Dashed evidence only from here on.
+  if (tip && tipLocal && onTarget === true)
+    return unverified("base unknown: cannot tell the unit's commits from the target's", {
+      label: "on target · base unknown",
+      target: i.target,
+      onTarget,
+    });
+  const legacy = await legacyAttested(git, i, repo, ref, tip?.sha ?? null);
+  if (legacy)
+    return unverified("a legacy LANDED [v1] note is not a typed landing receipt", {
+      rung: "attested",
+      label: `legacy LANDED note (${ref}) · no typed receipt`,
+      target: i.target,
+      landedSha: legacy.landed,
+      evidence: "legacy-note",
+      ...withOnTarget,
+    });
+  if (tip && tipLocal && (await patchMatched(git, repo, fullRef, tip.sha)))
+    return unverified(`patch-matched only (${ref})`, {
+      rung: "patch-matched",
+      label: `patch-matched (${ref})`,
+      target: i.target,
+      ...withOnTarget,
+    });
+  if (!tip) return unverified(i.noTip?.why ?? "no source tip resolved");
+  if (!tipLocal) return unverified(`the unit's tip ${short(tip.sha)} is not a commit in ${repo}`);
+  return unverified(onTarget === false ? `tip is not on ${ref}` : "git could not check the tip", {
+    ...withOnTarget,
   });
 }
 
@@ -325,6 +544,53 @@ export interface LandingDeps {
   closeRecord(ws: string, id: string): Promise<CloseRecord | null>;
   /** closeRecord for every unit of one landing read at once (one scan of mu's ops). */
   closeRecords?(ws: string, ids: readonly string[]): Promise<Record<string, CloseRecord | null>>;
+  /** The typed-record capability of the DB mural reads (SDK). Absent: a pre-typed reader,
+   *  the legacy ladder. */
+  landingCapabilities?(): Promise<MuResult<RecordCapabilityReport>>;
+  /** mu's live landing receipts for the unit's CURRENT completion (records, not a verdict). */
+  landingReceipts?(unit: TaskKey): Promise<MuResult<LandingReceipt[]>>;
+  /** The unit's current folded completion HLC; null data when it has none. */
+  landingCompletion?(unit: TaskKey): Promise<MuResult<string | null>>;
+}
+
+/** What a typed reader the adapter lacks answers: unknown, never an empty history. */
+export const NO_TYPED: MuResult<never> = {
+  health: { status: "version_mismatch", message: "this mu adapter has no typed-record readers" },
+  data: null,
+};
+
+/** Which ladder the DB calls for: typed receipts (schema 15+), legacy LANDED notes (a
+ *  positively identified pre-typed DB), or unknown: typed rules with every receipt unreadable,
+ *  so a legacy note never turns solid on a DB whose capability could not be read. */
+export async function landingRecords(
+  deps: Pick<LandingDeps, "landingCapabilities">,
+): Promise<"typed" | "legacy" | { unknown: string }> {
+  if (!deps.landingCapabilities) return "legacy";
+  const r = await deps.landingCapabilities();
+  if (r.health.status === "ok" && r.data) {
+    if (r.data.typedRecords) return "typed";
+    if (r.data.schema !== null && r.data.schema <= 14) return "legacy";
+    return { unknown: `schema ${r.data.schema ?? "unknown"} reports no typed records` };
+  }
+  return { unknown: r.health.message ?? r.health.status };
+}
+
+/** The unit's typed ladder inputs: its current completion and receipts, or why unknown. */
+async function typedInputs(
+  deps: LandingDeps,
+  unit: TaskKey,
+): Promise<Pick<LadderInputs, "receipts" | "completion">> {
+  const unread = (what: string, r?: MuResult<unknown>) => ({
+    receipts: {
+      problem: `landing ${what} unreadable${r ? `: ${r.health.message ?? r.health.status}` : ""}`,
+    },
+  });
+  if (!deps.landingCompletion || !deps.landingReceipts) return unread("receipts");
+  const c = await deps.landingCompletion(unit);
+  if (c.health.status !== "ok") return unread("completion", c);
+  const r = await deps.landingReceipts(unit);
+  if (r.health.status !== "ok") return unread("receipts", r);
+  return { completion: c.data, receipts: r.data ?? [] };
 }
 
 export interface UnitLanding extends LandingEvidence {
@@ -437,6 +703,8 @@ export async function goalLanding(
     deps.closeRecords && closeIds.length
       ? await deps.closeRecords(goal.workstream, closeIds)
       : null;
+  // Typed receipts or legacy LANDED notes, read once per landing request.
+  const records = relevant.some(done) ? await landingRecords(deps) : "legacy";
   for (const n of relevant) {
     if (!done(n)) {
       // Only CLOSED/done units make landing claims. A merge that is still open, or was
@@ -465,15 +733,25 @@ export async function goalLanding(
     const tip = await resolveTip(git, { worktree, close });
     const noTip = noTipReason(n.owner, close, k !== null);
     const base = unitBase(tip, { worktree, close });
+    const typed =
+      records === "legacy"
+        ? {}
+        : {
+            records: "typed" as const,
+            unit: n.key,
+            ...(records === "typed"
+              ? await typedInputs(deps, n.key as TaskKey)
+              : { receipts: { problem: `landing receipts unreadable: ${records.unknown}` } }),
+          };
     const ev = t.ok
-      ? await ladder(git, { target: target ?? undefined, tip, attested, noTip, base })
+      ? await ladder(git, { target: target ?? undefined, tip, attested, noTip, base, ...typed })
       : await ladder(git, {});
     const unit: UnitLanding = { key: n.key, title: n.title, ...ev };
     if (!t.ok) unit.why = "task notes unreadable";
     units.push(unit);
     if (isMerge(n))
       merges.push(
-        ev.rung === "landed" || ev.rung === "attested"
+        ev.solid
           ? { key: n.key, state: "landed" }
           : ev.onTarget === false
             ? { key: n.key, state: "detached" }

@@ -21,7 +21,7 @@ import {
   releaseTask,
 } from "@mu-crew/mu";
 import { afterAll, afterEach, describe, expect, it } from "vitest";
-import { createMuAdapter } from "../src/server/adapters/mu.js";
+import { createMuAdapter, type MuAdapter } from "../src/server/adapters/mu.js";
 import { createApp } from "../src/server/http.js";
 import { defaultGit, goalLanding } from "../src/server/landing.js";
 import { createProjector } from "../src/server/projector.js";
@@ -67,7 +67,16 @@ function stack() {
   addTask(db, { localId: "root", workstream: "w", title: "Goal" });
   addTask(db, { localId: "merge_unit", workstream: "w", title: "merge" });
   addBlockEdge(db, "w", "root", "merge_unit");
-  const mu = createMuAdapter({ dbPath: path });
+  // The fake CLI is a legacy (v14) pair: read the DB as one too, so these cases keep testing
+  // the LANDED [v1] rung (typed receipts: test/s4d-landing.test.ts).
+  const real = createMuAdapter({ dbPath: path });
+  const mu: MuAdapter = {
+    ...real,
+    readRecordCapabilities: async () => ({
+      health: { status: "ok" },
+      data: { dbPath: path, schema: 14, capture: 9, typedRecords: false },
+    }),
+  };
   const f = fakes();
   const projector = createProjector({
     mu,

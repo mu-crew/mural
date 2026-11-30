@@ -1,5 +1,6 @@
 // Landing evidence per code unit (spec §6): ladder badges, `L` attest dialog, `C` close
-// with the guard. Solid only for rungs 1-2; everything unverified is dashed.
+// with the guard. Solid only for rungs 1-2; everything unverified is dashed. On a typed-records
+// DB (slice 4 §5) rung 2 is a verified mu LandingReceipt; a legacy LANDED note is dashed there.
 import { useEffect, useRef, useState } from "react";
 import type { ActionResult } from "../../shared/types";
 import { describeResult, postAction } from "../lib/api";
@@ -9,6 +10,13 @@ import { escapeLayerOpen, useEscapeCapture } from "../lib/useEscapeCapture";
 import { useJson } from "../lib/useJson";
 
 type Rung = "landed" | "attested" | "patch-matched" | "unverified";
+/** What the badge rests on (server landing.ts EvidenceKind). */
+type Evidence = "live" | "receipt" | "legacy-note";
+const EVIDENCE_TAG: Record<Evidence, string | null> = {
+  live: null,
+  receipt: "receipt",
+  "legacy-note": "legacy note",
+};
 export interface UnitLanding {
   key: string;
   title: string;
@@ -20,6 +28,8 @@ export interface UnitLanding {
   target?: { repo: string; ref: string };
   landedSha?: string;
   why?: string;
+  evidence?: Evidence;
+  receipt?: { id: string; mode: "ancestor" | "attested" };
 }
 export interface GoalLandingData {
   /** The target the server checked against; null = landing unknown. */
@@ -205,8 +215,10 @@ export function LandingPanel({
               key={u.key}
               data-landing-unit={u.key}
               data-rung={u.rung}
+              data-evidence={u.evidence}
               title={[
                 u.tip ? `tip ${u.tip.slice(0, 12)} (${u.tipSource})` : "no tip resolved",
+                u.receipt ? `receipt ${u.receipt.id.slice(0, 12)} (${u.receipt.mode})` : null,
                 u.why,
               ]
                 .filter(Boolean)
@@ -218,6 +230,11 @@ export function LandingPanel({
               }`}
             >
               {u.key} · {u.label}
+              {u.evidence && EVIDENCE_TAG[u.evidence] && (
+                <span data-evidence-tag className="ml-1 opacity-70">
+                  {EVIDENCE_TAG[u.evidence]}
+                </span>
+              )}
             </li>
           ))}
         </ul>
@@ -343,7 +360,9 @@ export function AttestDialog({
   return (
     <Shell kind="attest" heading={`Attest landed: ${unit.key}`} root={first}>
       <p className="text-[11px] text-zinc-500">
-        mural verifies the sha with <code>git merge-base --is-ancestor</code> before recording.
+        mural verifies the sha with <code>git merge-base --is-ancestor</code> before recording: a
+        typed landing receipt for the unit's current completion where mu records them, else a LANDED
+        note.
       </p>
       <input
         aria-label="Repo"

@@ -52,7 +52,15 @@ import {
 import { denied, isTooBroadRoot } from "./files.js";
 import { buildGoal, currentDecision, type GoalCandidate, rankGoals } from "./goals.js";
 import { MURAL_AUTHOR } from "./identity.js";
-import type { CloseRecord, Landed, WorktreeFact } from "./landing.js";
+import {
+  type CloseRecord,
+  type Landed,
+  type LandingDeps,
+  type LandingSpec,
+  NO_TYPED,
+  type RecordWriteMode,
+  type WorktreeFact,
+} from "./landing.js";
 import { classifyRole } from "./roles.js";
 
 // ---- Public types --------------------------------------------------------
@@ -173,6 +181,16 @@ export interface Projector {
     checkout: (path: string) => Promise<"clean" | "dirty" | "unknown">,
   ): Promise<ActionResult>;
   landed(ws: string, id: string, landed: Landed): Promise<ActionResult>;
+  /** Typed landing receipts (slice 4 §5): the DB's capability, a unit's receipts for its
+   *  current completion and that completion, all read through the SDK. */
+  landingCapabilities: NonNullable<LandingDeps["landingCapabilities"]>;
+  landingReceipts: NonNullable<LandingDeps["landingReceipts"]>;
+  landingCompletion: NonNullable<LandingDeps["landingCompletion"]>;
+  /** Whether `L` records a typed receipt, a legacy LANDED note, or nothing (CLI + SDK agree,
+   *  CliActions.decisionCapabilities). */
+  landingWriteMode(): Promise<RecordWriteMode>;
+  /** `mu landing record`, serialised on the unit. */
+  recordLanding(spec: LandingSpec): Promise<ActionResult>;
   model(target: ActionTarget, model: string, effort?: string): Promise<ActionResult>;
   /** Move a live pi agent to an entry (pi /tree), then send `text` there: `mu agent navigate`. */
   navigate(target: ActionTarget, entryId: string, text?: string): Promise<ActionResult>;
@@ -1553,6 +1571,13 @@ export function createProjector(o: ProjectorOptions): Projector {
         return o.actions.taskNote(ws, id, text, { review: true });
       }),
     landed: (ws, id, l) => serial(`task:${ws}/${id}`, () => o.actions.landed(ws, id, l)),
+    landingCapabilities: () => o.mu.readRecordCapabilities?.() ?? Promise.resolve(NO_TYPED),
+    landingReceipts: (unit) => o.mu.readLandingReceipts?.(unit) ?? Promise.resolve(NO_TYPED),
+    landingCompletion: (unit) => o.mu.readLandingCompletion?.(unit) ?? Promise.resolve(NO_TYPED),
+    landingWriteMode: async () =>
+      o.actions.decisionCapabilities(await (o.mu.readRecordCapabilities?.() ?? NO_TYPED)),
+    recordLanding: (spec) =>
+      serial(`task:${spec.workstream}/${spec.unit}`, () => o.actions.recordLanding(spec)),
     model: (t, model, effort) => serial(targetKey(t), () => o.actions.model(t, model, effort)),
     navigate: (t, entryId, text) =>
       serial(targetKey(t), () => o.actions.navigate(t, entryId, text)),

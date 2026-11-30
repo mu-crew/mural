@@ -168,6 +168,7 @@ describe("attest-landed refusals", () => {
       task: async () => ({ ok: true, data: { owner: null, ...task, notes: [] } }),
       agentWorktree: async () => null,
       closeRecord: async () => close,
+      landingWriteMode: async () => ({ mode: "legacy", reason: "a v14 test pair" }),
       landed: async (...a: unknown[]) => {
         calls.push(JSON.stringify(a));
         return { ok: true, code: "ok" };

@@ -19,6 +19,7 @@ import {
   goalLanding,
   isRef,
   isSha,
+  namedBranch,
   resolveTip,
   revParse,
   unitBase,
@@ -296,14 +297,48 @@ export function createApp(opts: AppOptions): Hono {
       return refuse(
         `source_sha ${b.source_sha} is not the unit's current tip ${source.slice(0, 12)}`,
       );
+    // Typed receipt, legacy note, or nothing: the CLI and the SDK must agree (slice 4 §5).
+    const mode = await projector.landingWriteMode();
+    if (mode.mode === "refused") return refuse(`landing not recorded: ${mode.reason}`);
+    if (mode.mode === "legacy")
+      return c.json(
+        await projector.landed(b.workstream, b.task, {
+          unit: `${b.workstream}/${b.task}`,
+          sourceSha: source,
+          repo,
+          ref: b.target,
+          landed: b.landed_sha,
+          verified: "attested",
+        }),
+      );
+    // Typed: bind the receipt to the unit's folded completion and pin the branch tip it was
+    // checked against (mu re-verifies both inside its write).
+    const unit = `${b.workstream}/${b.task}` as const;
+    const completion = await projector.landingCompletion(unit);
+    if (completion.health.status !== "ok")
+      return refuse(
+        `cannot read ${unit}'s completion: ${completion.health.message ?? completion.health.status}`,
+      );
+    if (!completion.data) return refuse(`mu reports no current completion for ${unit}`);
+    const fullRef = await namedBranch(git, repo, b.target);
+    const targetSha = fullRef ? await revParse(git, repo, fullRef) : null;
+    const landedSha = await revParse(git, repo, b.landed_sha);
+    if (!fullRef || !targetSha || !landedSha)
+      return refuse(`cannot pin ${b.target} and ${b.landed_sha} in ${repo}`);
+    const baseSha = base ? await revParse(git, repo, base) : null;
+    if (base && !baseSha) return refuse(`the unit's base ${base.slice(0, 12)} is not in ${repo}`);
     return c.json(
-      await projector.landed(b.workstream, b.task, {
-        unit: `${b.workstream}/${b.task}`,
-        sourceSha: source,
+      await projector.recordLanding({
+        workstream: b.workstream,
+        unit: b.task,
         repo,
-        ref: b.target,
-        landed: b.landed_sha,
-        verified: "attested",
+        target: fullRef,
+        targetSha,
+        completion: completion.data,
+        sourceSha: source,
+        landedSha,
+        mode: "attested",
+        ...(baseSha ? { baseSha } : {}),
       }),
     );
   });

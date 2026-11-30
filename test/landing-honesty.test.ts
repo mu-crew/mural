@@ -259,6 +259,7 @@ describe("finding 3 / client 1.3: an attestation counts only for this tip on thi
       }),
       agentWorktree: async () => null,
       closeRecord: async () => closed(off, base),
+      landingWriteMode: async () => ({ mode: "legacy", reason: "a v14 test pair" }),
       landed: async (...a: unknown[]) => {
         calls.push(JSON.stringify(a));
         return { ok: true, code: "ok" };
