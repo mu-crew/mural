@@ -121,8 +121,24 @@ function world(o: { repo?: string; cap?: number } = {}) {
     db.close();
   });
   const writes = () => argv.filter((a) => !(a[0] === "agent" || a[1] === "run"));
-  const spawns = () => argv.filter((a) => a[0] === "agent" && a[1] === "spawn").map((a) => a[7]);
-  return { db, path, dir, mu, env, git, exec, argv, gate, launcher, writes, spawns, repo };
+  const spawnArgv = () => argv.filter((a) => a[0] === "agent" && a[1] === "spawn");
+  const spawns = () => spawnArgv().map((a) => a[7]);
+  return {
+    db,
+    path,
+    dir,
+    mu,
+    env,
+    git,
+    exec,
+    argv,
+    gate,
+    launcher,
+    writes,
+    spawns,
+    spawnArgv,
+    repo,
+  };
 }
 
 const subtasks = (
@@ -193,25 +209,30 @@ describe("H1 #1: a spawn mu replays without a claim is not re-pumped", () => {
     await flush();
     expect(w.spawns()).toEqual(["a", "b"]);
     expect(getTask(w.db, "a", "w")).toMatchObject({ status: "IN_PROGRESS", ownerName: "a" });
+    const aid = (n: number) => {
+      const a = w.spawnArgv()[n] ?? [];
+      return a[a.indexOf("--action-id") + 1];
+    };
 
     // The worker (its pane still live) hands the task back: mu makes it OPEN/todo, unowned.
     releaseTask(w.db, "a", { workstream: "w" });
     expect(getTask(w.db, "a", "w")).toMatchObject({ status: "OPEN", substate: "todo" });
     await l.pump();
     await flush();
-    // mu replays manual:a (its agent is live) and claims nothing: mural spawns it once, then
-    // records that it is already running elsewhere instead of spinning.
+    // The task's action id is kept (slice 4): mu replays its done receipt and claims nothing;
+    // mural records that it already ran instead of spinning, and never mints a second worker.
     expect(w.spawns()).toEqual(["a", "b", "a"]);
+    expect(aid(2)).toBe(aid(0));
     expect(getTask(w.db, "a", "w")?.ownerName ?? null).toBeNull();
     const err = l.status("w/g").subtasks.errors["w/a"];
-    expect(err).toMatch(/already running elsewhere/);
-    expect(err).toMatch(/manual:a/);
+    expect(err).toMatch(/already ran/);
+    expect(err).toMatch(/replayed action/);
     for (let i = 0; i < 3; i++) await l.pump();
     await flush();
     expect(w.spawns()).toEqual(["a", "b", "a"]);
 
     // mu state changes (the worker's agent is gone, someone parks then unparks the task):
-    // the error is re-armed once, and mu's own answer (exit 4: attempt ended) is recorded.
+    // the error is re-armed once, and mu's journal answers the same id again (a replay).
     deleteAgent(w.db, "a", "w");
     const park = (verb: string, extra: string[] = []) =>
       defaultExec("mu", ["task", verb, "a", "-w", "w", ...extra, "--json"], {
@@ -227,7 +248,8 @@ describe("H1 #1: a spawn mu replays without a claim is not re-pumped", () => {
     await l.pump();
     await flush();
     expect(w.spawns()).toEqual(["a", "b", "a", "a"]);
-    expect(l.status("w/g").subtasks.errors["w/a"]).toMatch(/gone|attempt/);
+    expect(aid(3)).toBe(aid(0));
+    expect(l.status("w/g").subtasks.errors["w/a"]).toMatch(/replayed action/);
     await l.pump();
     await flush();
     expect(w.spawns()).toEqual(["a", "b", "a", "a"]);

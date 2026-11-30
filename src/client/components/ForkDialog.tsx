@@ -210,7 +210,7 @@ export function ForkDialog({
   const [ws, setWs] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<ActionResult | null>(null);
-  // The one submitted request: a retry re-posts it verbatim (same request id), so a server
+  // The one submitted request: a retry re-posts it (same request id, `retry: true`), so a server
   // that dedupes by id re-spawns only the failed arms under the same LAUNCH.
   const sent = useRef<ForkRequest & { requestId: string }>(null);
 
@@ -283,8 +283,10 @@ export function ForkDialog({
             }: check each pane before re-sending`,
           }
         : { kind: "ok", text: "Launched" };
+  // An explicit Retry says so: a server that no longer holds this request (it restarted)
+  // refuses it instead of launching it afresh.
   const retry = async () => {
-    if (retryable && sent.current) await send(sent.current);
+    if (retryable && sent.current) await send({ ...sent.current, retry: true });
   };
 
   return (

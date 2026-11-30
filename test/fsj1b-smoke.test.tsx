@@ -20,7 +20,7 @@ import { App } from "../src/client/App";
 import { ThreadView } from "../src/client/views/ThreadView";
 import { defaultExec, type Exec, type ExecOutcome } from "../src/server/actions.js";
 import { createSessionAdapter } from "../src/server/adapters/session/index.js";
-import { createForkNavigator, createForkSpawner } from "../src/server/fork.js";
+import { createForkNavigator, createForkNoter, createForkSpawner } from "../src/server/fork.js";
 import { defaultGit } from "../src/server/landing.js";
 import { createSplitLauncher, type SplitLauncher } from "../src/server/split.js";
 import type { ForkResultData } from "../src/shared/fork.js";
@@ -305,7 +305,8 @@ describe("(b) s subtasks -> a worker releases its task -> no spawn loop -> C", (
     expect(spawns).toEqual(["a", "b"]);
     expect(getTask(m.db, "a", "w")).toMatchObject({ status: "IN_PROGRESS", ownerName: "a" });
 
-    // Worker a hands its task back (its pane still live): mu's replay claims nothing.
+    // Worker a hands its task back (its pane still live): mu replays the task's action id
+    // (its done receipt) and claims nothing.
     releaseTask(m.db, "a", { workstream: "w" });
     await launcher?.pump();
     await until(() => spawns.length === 3);
@@ -314,8 +315,7 @@ describe("(b) s subtasks -> a worker releases its task -> no spawn loop -> C", (
     expect(spawns).toEqual(["a", "b", "a"]);
     await s.tick();
     await until(
-      () =>
-        q("[data-goal-split-errors]")?.textContent?.includes("already running elsewhere") === true,
+      () => q("[data-goal-split-errors]")?.textContent?.includes("already ran") === true,
       20_000,
     );
     expect(q("[data-goal-split-errors]")?.textContent).toContain("w/a");
@@ -384,6 +384,9 @@ function forkWorld(o: { fail?: (n: number) => boolean } = {}) {
     app: {
       fork: {
         env: { MU_MUX: "rex" },
+        initiator: "mural:test",
+        // The tagged LAUNCH (slice 4) through the real mu CLI on this disposable DB.
+        note: createForkNoter({ env: m.env }),
         spawn: createForkSpawner({ exec: (_f, a, opts) => pane.spawn(a, opts.input), env: {} }),
         navigate: createForkNavigator({
           exec: (_f, a, opts) => pane.navigate(a, opts.input),
@@ -492,7 +495,7 @@ describe("(d) partial fork failure -> recovery", () => {
     await until(() => !q('[data-fork-arm="failed"]'));
     const forks = posts.filter((p) => p.path.endsWith("/api/actions/fork"));
     expect(forks).toHaveLength(2);
-    expect(forks[1]?.body).toEqual(first);
+    expect(forks[1]?.body).toEqual({ ...first, retry: true });
     // The retried arm's transcript exists now; the projector re-probes a missed session after
     // its negative-lookup TTL (5s).
     let g2 = await goal();

@@ -89,6 +89,7 @@ function forkWorld(o: Parameters<typeof forkPane>[3] & { hold?: (n: number) => b
     app: {
       fork: {
         env: { MU_MUX: "rex" },
+        initiator: "mural:test",
         spawn: createForkSpawner({ exec, env: {} }),
         navigate: createForkNavigator({
           exec: (_f, a, opts) => pane.navigate(a, opts.input),

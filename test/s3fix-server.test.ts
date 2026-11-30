@@ -184,10 +184,13 @@ const source = (leaf = "a2"): ForkSource => ({
 function deps(exec: Exec, over: Partial<ForkDeps> = {}): ForkDeps {
   const cli = createCliActions({ exec, env: {} });
   let i = 0;
+  let a = 0;
   return {
     source: async () => source(),
     goalKnows: async () => true,
-    note: (ws, id, text) => cli.taskNote(ws, id, text),
+    note: (ws, id, text, ctx) => cli.taskNote(ws, id, text, { actionContext: ctx }),
+    initiator: "mural:t",
+    actionId: () => `00000000-0000-4000-8000-${String(++a).padStart(12, "0")}`,
     spawn: createForkSpawner({ exec, env: {} }),
     navigate: createForkNavigator({ exec, env: {} }),
     armExists: async () => ({ kind: "none" }),

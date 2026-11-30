@@ -376,6 +376,7 @@ function forkSetup(o: { fail?: (arm: SpawnArm, n: number) => boolean } = {}) {
     app: {
       fork: {
         env: { MU_MUX: "rex" },
+        initiator: "mural:test",
         spawn: async (arm): Promise<ActionResult> => {
           spawned.push(arm);
           if (o.fail?.(arm, spawned.length - 1))
@@ -494,7 +495,8 @@ describe("C9: Fork is disabled after a submit; a partial failure retries the fai
     expect(forks).toHaveLength(2);
     const [first, retry] = forks;
     expect(typeof first?.body.requestId).toBe("string");
-    expect(retry?.body).toEqual(first?.body);
+    // The same request, marked an explicit Retry (a restarted server refuses it, slice 4).
+    expect(retry?.body).toEqual({ ...first?.body, retry: true });
     // Server side: arm A once, arm B twice (failed, then retried) under its original uuid.
     expect(spawned).toHaveLength(3);
     expect(spawned[2]?.uuid).toBe(spawned[1]?.uuid);

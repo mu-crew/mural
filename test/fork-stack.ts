@@ -105,6 +105,9 @@ export function forkStack(o: {
     app: {
       fork: {
         env: { MU_MUX: "rex" },
+        initiator: "mural:test",
+        // The tagged LAUNCH writer (slice 4): mural's note, with the request's action context.
+        note: (ws, id, text, ctx) => s.f.actions.taskNote(ws, id, text, { actionContext: ctx }),
         spawn: async (arm): Promise<ActionResult> => {
           if (o.failSpawn?.(attempts++))
             return { ok: false, code: "failed", message: "pane failed" };

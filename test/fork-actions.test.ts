@@ -58,10 +58,22 @@ const git: Git = async (_repo, args) =>
       ? { code: 0, stdout: `${SHA}\n` }
       : { code: 1, stdout: "" };
 
+/** Action ids the deps mint: the LAUNCH note's first, then one per arm (index + 2). */
+const AID = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+const actionFlags = (n: number, entry = "e2") => [
+  "--action-id",
+  AID(n),
+  "--initiator",
+  "mural:t",
+  "--action-origin",
+  `thread:pi:${SRC}@${entry}`,
+];
+
 function deps(exec: Exec, over: Partial<ForkDeps> = {}): ForkDeps & { minted: number[] } {
   const cli = createCliActions({ exec, env: {} });
   const minted: number[] = [];
   let i = 0;
+  let a = 0;
   return {
     minted,
     source: async () => ({
@@ -73,9 +85,11 @@ function deps(exec: Exec, over: Partial<ForkDeps> = {}): ForkDeps & { minted: nu
       nodes: NODES,
     }),
     goalKnows: async () => true,
-    note: (ws, id, text) => cli.taskNote(ws, id, text),
+    note: (ws, id, text, ctx) => cli.taskNote(ws, id, text, { actionContext: ctx }),
     spawn: createForkSpawner({ exec, env: {} }),
     navigate: createForkNavigator({ exec, env: {} }),
+    initiator: "mural:t",
+    actionId: () => AID(++a),
     git,
     uuid: () => U[i++] as string,
     setId: () => "fork-t1",
@@ -104,6 +118,7 @@ const spawnArgv = (uuid: string) => [
   `pi --fork '/s/2026_${SRC}.jsonl' --session-id ${uuid}`,
   "--cwd",
   "/repo/sub",
+  ...actionFlags(U.indexOf(uuid) + 2),
   "--json",
 ];
 const navArgv = ["agent", "navigate", "fork", "-w", "w", "--entry", "e2", "--send", "-", "--json"];
@@ -122,7 +137,18 @@ describe("fork: LAUNCH then spawn", () => {
     ]);
     const note = x.calls[0] as Call;
     expect(note.file).toBe("mu");
-    expect(note.args).toEqual(["task", "note", "g", "-w", "w", "--author", "mural", "--json", "-"]);
+    expect(note.args).toEqual([
+      "task",
+      "note",
+      "g",
+      "-w",
+      "w",
+      "--author",
+      "mural",
+      "--json",
+      ...actionFlags(1),
+      "-",
+    ]);
     expect(note.input).toBe(
       [
         "LAUNCH [v1] set=fork-t1 kind=fork",

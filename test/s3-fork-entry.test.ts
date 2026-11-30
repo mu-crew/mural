@@ -81,10 +81,13 @@ const source = (): ForkSource => ({
 function deps(exec: Exec, over: Partial<ForkDeps> = {}): ForkDeps {
   const cli = createCliActions({ exec, env: {} });
   let i = 0;
+  let a = 0;
   return {
     source: async () => source(),
     goalKnows: async () => true,
-    note: (ws, id, text) => cli.taskNote(ws, id, text),
+    note: (ws, id, text, ctx) => cli.taskNote(ws, id, text, { actionContext: ctx }),
+    initiator: "mural:t",
+    actionId: () => `00000000-0000-4000-8000-${String(++a).padStart(12, "0")}`,
     spawn: createForkSpawner({ exec, env: {} }),
     navigate: createForkNavigator({ exec, env: {} }),
     armExists: async () => ({ kind: "none" }),
@@ -102,7 +105,9 @@ const req = (o: Partial<ForkRequest> = {}): ForkRequest => ({
   arms: [{ prompt: "try A" }],
   ...o,
 });
-const bareSpawn = (uuid: string) => [
+/** The arm's spawn, tagged: its action id (the deps mint the note's first, then the arm's,
+ *  index + 2) and the selected turn as its origin. */
+const bareSpawn = (uuid: string, entry = "a1") => [
   "agent",
   "spawn",
   "fork",
@@ -115,6 +120,12 @@ const bareSpawn = (uuid: string) => [
   `pi --fork '${FILE}' --session-id ${uuid}`,
   "--cwd",
   "/repo",
+  "--action-id",
+  `00000000-0000-4000-8000-${String(U.indexOf(uuid) + 2).padStart(12, "0")}`,
+  "--initiator",
+  "mural:t",
+  "--action-origin",
+  `thread:pi:${SRC}@${entry}`,
   "--json",
 ];
 const navArgv = (entry: string, agent = "fork") => [
@@ -149,7 +160,7 @@ describe("entry-level fork: spawn without --send, then mu agent navigate", () =>
     const r = await forkSession(deps(x.exec), req({ entryId: "a2" }));
     expect(r.ok).toBe(true);
     expect(x.calls.map((c) => [c.args, c.input])).toEqual([
-      [bareSpawn(U[0] as string), undefined],
+      [bareSpawn(U[0] as string, "a2"), undefined],
       [navArgv("a2"), "try A"],
     ]);
   });

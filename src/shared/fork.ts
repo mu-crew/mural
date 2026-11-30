@@ -24,6 +24,12 @@ export interface ForkRequest {
   goal?: { workstream: string; id: string };
   /** Opt-in: each arm runs in its own git worktree of the source repo at its HEAD. */
   worktree?: boolean;
+  /**
+   * An explicit Retry of an earlier submit (same requestId): the server re-drives only a request
+   * it still holds in memory, and refuses one it does not know (mural restarted): never a new
+   * set, never a relaunched arm.
+   */
+  retry?: boolean;
 }
 
 export interface ForkArmResult {

@@ -204,8 +204,21 @@ const flush = async () => {
   for (let i = 0; i < 20; i++) await new Promise((r) => setTimeout(r, 0));
 };
 const launchers: SplitLauncher[] = [];
+/** Action ids a launcher mints, in order (the LAUNCH note's first). */
+const AID = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+/** mu's action flags of mural's n-th tagged write on Goal w/g. */
+const tagged = (n: number) => [
+  "--action-id",
+  AID(n),
+  "--initiator",
+  CALLER,
+  "--action-origin",
+  "task:w/g",
+];
 function launcher(w: ReturnType<typeof world>, o: { cap?: number; env?: NodeJS.ProcessEnv } = {}) {
+  let n = 0;
   const l = createSplitLauncher({
+    actionId: () => AID(++n),
     mu: w.mu,
     exec: w.exec,
     git: w.git,
@@ -270,6 +283,7 @@ describe("split -> wave", () => {
       "a",
       "--text",
       "-",
+      ...tagged(2),
       "--json",
     ]);
     expect(w.rows[0]?.request.text).toBe("Refute the claim.\n\nangle a");
@@ -472,6 +486,7 @@ describe("split -> subtasks", () => {
         REPO,
         "--from",
         SHA,
+        ...tagged(2),
         "--json",
       ],
       [
@@ -488,6 +503,7 @@ describe("split -> subtasks", () => {
         REPO,
         "--from",
         SHA,
+        ...tagged(3),
         "--json",
       ],
     ]);

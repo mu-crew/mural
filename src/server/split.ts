@@ -6,11 +6,32 @@
 // wave's queue is mural's `queued` delegate rows in mu, a subtask split's queue is its LAUNCH
 // note plus the tasks' states. A restart re-reads both and carries on; memory only holds the
 // children this process runs and the errors it saw.
+//
+// Tagged writes (slice 4 §5, S4b): the LAUNCH note, every registration and every subtask spawn
+// carry mu action flags (`--initiator` = the caller, `--action-origin task:<ws>/<goal>`), each
+// its own action id. A write whose answer is uncertain consults mu's journal (readActionReceipt)
+// and is re-run only under the same id. Each subtask's spawn action id is kept for the runner's
+// life: a pending one is reconciled even though its own provisional claim made the task
+// ineligible for fresh dispatch (at most once per hold), a frozen `unknown` is never re-run nor
+// replaced by a fresh dispatch, and a done or proved-failed one re-arms (when the task moves in
+// mu) under the same id, so mu replays a done spawn rather than starting a second worker.
+// None of this survives a restart: mural keeps no durable launch queue.
+
+import { randomUUID } from "node:crypto";
+import type { ActionContext } from "@mu-crew/mu";
 
 import { formatLaunch, isReservedNote, type Launch, parseLaunch } from "../shared/conventions.js";
 import type { ActionResult, TaskDetail, WorkGraph } from "../shared/types.js";
-import { buildEnv, defaultExec, type Exec, mapMu } from "./actions.js";
+import { buildEnv, defaultExec, type Exec, formatActionFlags, mapMu } from "./actions.js";
 import type { MuAdapter } from "./adapters/mu.js";
+import {
+  consultJournal,
+  type Journal,
+  type LaunchTools,
+  mapTagged,
+  receiptOf,
+  uncertain,
+} from "./fork.js";
 import { dependencyCone } from "./goals.js";
 import { checkoutRoot, defaultGit, type Git, revParse } from "./landing.js";
 
@@ -25,6 +46,8 @@ const T_RUN = 6 * 60 * 60_000;
 const RUN_BUFFER = 16 * 1024 * 1024;
 const MAX_BUFFER = 1024 * 1024;
 const IN_FLIGHT = new Set(["starting", "running", "recording"]);
+/** A pending subtask spawn is re-asked (same action id) at most this often. */
+const HOLD_MS = 30_000;
 
 export interface SplitPart {
   id: string;
@@ -54,8 +77,12 @@ export interface SplitRunnerStatus {
 }
 
 export interface SplitLauncherOptions {
-  mu: Pick<MuAdapter, "readOverview" | "readWorkstreamGraph" | "readTaskDetail">;
-  /** `mural:<installation-id>`: the --caller of every wave mural registers. */
+  mu: Pick<
+    MuAdapter,
+    "readOverview" | "readWorkstreamGraph" | "readTaskDetail" | "readActionReceipt"
+  >;
+  /** `mural:<installation-id>`: the --caller of every wave mural registers, and the declared
+   *  --initiator of every tagged write. */
   caller: string;
   exec?: Exec;
   env?: NodeJS.ProcessEnv;
@@ -65,6 +92,11 @@ export interface SplitLauncherOptions {
   cap?: number;
   /** Runner poll interval; 0 = no timer (tests pump by hand). */
   pollMs?: number;
+  /** Mints action ids (default: random UUIDs). */
+  actionId?: () => string;
+  /** How long a pending subtask spawn is held before its same-id re-ask (default 30 s). */
+  holdMs?: number;
+  now?: () => number;
 }
 
 export interface SplitLauncher {
@@ -86,12 +118,13 @@ export interface SplitLauncher {
   /**
    * Run another launcher's writes on `goal` (a pinned fork) inside the same fence: refused while
    * its Close runs (or mural is stopping); while `fn` runs, `label` is in flight on the Goal.
-   * `fn` gets the shutdown signal: aborted by stop(), after which it must start nothing new.
+   * `fn` gets the shutdown signal (aborted by stop(), after which it must start nothing new) and
+   * this launcher's tagged note writer and mu's action journal.
    */
   fenceLaunch(
     goal: string,
     label: string,
-    fn: (signal: AbortSignal) => Promise<ActionResult>,
+    fn: (signal: AbortSignal, tools: LaunchTools) => Promise<ActionResult>,
   ): Promise<ActionResult>;
   /** mural's shutdown signal (aborted by stop()): an unpinned fork's launches stop on it too. */
   readonly signal: AbortSignal;
@@ -227,7 +260,7 @@ export function createSplitLauncher(o: SplitLauncherOptions): SplitLauncher {
   const env = () => buildEnv(o.env ?? process.env);
   /** Aborted by stop(): every pending launch write is SIGINTed and no new one starts. */
   const writes = new AbortController();
-  const write = async (args: string[], input?: string): Promise<ActionResult> => {
+  const write = async (args: string[], input?: string, typed = false): Promise<ActionResult> => {
     if (stopped) return fail("refused", "mural is shutting down: nothing more written");
     const out = await exec(mu, args, {
       timeout: T_WRITE,
@@ -239,7 +272,40 @@ export function createSplitLauncher(o: SplitLauncherOptions): SplitLauncher {
     });
     if (out.errorCode === "ABORT_ERR")
       return fail("refused", "mural is shutting down: the pending mu call was aborted");
-    return mapMu(out, "write");
+    return typed ? mapTagged(out) : mapMu(out, "write");
+  };
+  const mint = o.actionId ?? randomUUID;
+  const now = o.now ?? Date.now;
+  const holdMs = o.holdMs ?? HOLD_MS;
+  const journal = (id: string): Promise<Journal> => consultJournal(o.mu.readActionReceipt, id);
+  /** mural's declared action on Goal `goal` (`ws/id`): one id per note, registration, spawn. */
+  const action = (goal: string): ActionContext => ({
+    actionId: mint(),
+    initiator: o.caller as ActionContext["initiator"],
+    onBehalfOf: null,
+    origin: { kind: "task", task: goal as `${string}/${string}` },
+  });
+  /**
+   * A tagged register / note: the call under `ctx`. An uncertain failure consults mu's journal:
+   * done is the earlier call's result; no receipt (nothing was done under the id) is re-run once
+   * under the same id; anything else is reported, not re-run. Never a fresh id.
+   */
+  const tagged = async (args: string[], input: string, ctx: ActionContext) => {
+    let flags: string[];
+    try {
+      flags = formatActionFlags(ctx);
+    } catch (e) {
+      return fail("usage", (e as Error).message);
+    }
+    const argv = [...args.slice(0, -1), ...flags, ...args.slice(-1)];
+    const r = await write(argv, input, true);
+    if (r.ok || !uncertain(r) || stopped) return r;
+    const j = await journal(ctx.actionId);
+    if (j.state === "done")
+      return { ok: true, code: "ok", data: { actionReceipt: j.receipt, replayed: true } } as const;
+    if (j.state === "none") return write(argv, input, true);
+    const why = j.state === "unreadable" ? `journal unreadable: ${j.why}` : j.state;
+    return { ...r, message: `${r.message ?? r.code} (action ${ctx.actionId}: ${why}; not re-run)` };
   };
 
   const runs = new Map<string, AbortController>();
@@ -252,6 +318,16 @@ export function createSplitLauncher(o: SplitLauncherOptions): SplitLauncher {
     spawnErrors[key] = message;
     spawnErrorAt.set(key, at);
   };
+  /**
+   * Each dispatched subtask's spawn action, by task key: the id every re-run reuses.
+   * `pending`: re-asked (same id) once `next` passes, whatever the task's state; `unknown`:
+   * frozen, never re-run or replaced; `armed`: done (a re-dispatch replays mu's saved result),
+   * or a proved failure / nothing done under the id, re-run once the task is dispatchable.
+   */
+  const spawnActions = new Map<
+    string,
+    { ctx: ActionContext; state: "pending" | "unknown" | "armed"; next: number }
+  >();
   /** Goals (`ws/id`) with a mural subtask split still to drive. Rebuilt from mu by start(). */
   const watched = new Set<string>();
   /** Goals mid-launch: their LAUNCH can name tasks not added yet. */
@@ -311,12 +387,25 @@ export function createSplitLauncher(o: SplitLauncherOptions): SplitLauncher {
     );
   }
 
-  function startSpawn(ws: string, id: string, root: string, base: string, at: string) {
+  function startSpawn(
+    ws: string,
+    id: string,
+    root: string,
+    base: string,
+    at: string,
+    ctx: ActionContext,
+  ) {
     const key = `${ws}/${id}`;
+    const args = ["agent", "spawn", id, "-w", ws, "--next-free", "--task", id];
+    args.push("--worktree", "--root", root, "--from", base);
+    try {
+      args.push(...formatActionFlags(ctx), "--json");
+    } catch (e) {
+      spawnActions.set(key, { ctx, state: "armed", next: 0 });
+      return spawnFailed(key, (e as Error).message, at);
+    }
     const ac = new AbortController();
     spawns.set(key, ac);
-    const args = ["agent", "spawn", id, "-w", ws, "--next-free", "--task", id];
-    args.push("--worktree", "--root", root, "--from", base, "--json");
     track(
       exec(mu, args, {
         timeout: T_SPAWN,
@@ -326,26 +415,26 @@ export function createSplitLauncher(o: SplitLauncherOptions): SplitLauncher {
         killSignal: "SIGINT",
       })
         .then(async (out) => {
+          // Aborted at shutdown: mu's journal holds whatever the call did; nothing re-runs here.
           if (out.errorCode === "ABORT_ERR") return;
-          const r = mapMu(out, "write");
-          if (!r.ok) return spawnFailed(key, r.message ?? "spawn failed", at);
-          // mu keys the attempt `manual:<id>` (no --attempt): a "sent" receipt whose agent is
-          // still live is REPLAYED (exit 0, task.replay) and claims nothing (mu
-          // src/agents/task-spawn.ts). A task still unowned after the spawn is not ours to
-          // re-spawn: the worker for it runs elsewhere (or released it). Recorded once, and
-          // not spawned again until the task moves in mu.
-          const replay = (r.data as { task?: { replay?: unknown } } | undefined)?.task?.replay;
-          const now = (await o.mu.readTaskDetail(ws, id)).data;
-          const unclaimed = !!now && now.status === "OPEN" && !now.owner;
-          if (replay === true || unclaimed) {
-            const how = replay === true ? "replayed attempt" : "claimed nothing for";
-            const state = now
-              ? `${now.status.toLowerCase()}${now.owner ? "" : ", unowned"}`
-              : "unreadable";
+          const r = mapTagged(out);
+          const state = receiptOf(r)?.state;
+          const t = (await o.mu.readTaskDetail(ws, id)).data;
+          if (!r.ok && state !== "done") return spawnUnsettled(key, ctx, r, t ? taskState(t) : at);
+          // Done: mu settled this action (a replay answers with the earlier run's result). The
+          // id stays the task's: a later dispatch replays it (mu's saved result), never a second
+          // worker for a task this runner already started one for.
+          spawnActions.set(key, { ctx, state: "armed", next: 0 });
+          delete spawnErrors[key];
+          spawnErrorAt.delete(key);
+          // A task still unowned after a done spawn is not ours to re-spawn: its worker runs
+          // elsewhere (or released it). Recorded once, not spawned again until the task moves.
+          if (t && t.status === "OPEN" && !t.owner) {
+            const replayed = (r.data as { replayed?: unknown } | undefined)?.replayed === true;
             spawnFailed(
               key,
-              `already running elsewhere: mu agent spawn exited 0 but ${how} manual:${id} and ${key} is ${state} (a worker spawned for it is still live, or released it); not spawned again until the task changes in mu`,
-              now ? taskState(now) : at,
+              `already ran: mu agent spawn ${replayed ? "replayed" : "finished"} action ${ctx.actionId} but ${key} is open, unowned (its worker released it, or runs elsewhere); not spawned again until the task changes in mu`,
+              taskState(t),
             );
           }
         })
@@ -354,6 +443,67 @@ export function createSplitLauncher(o: SplitLauncherOptions): SplitLauncher {
           if (!stopped) void pump();
         }),
     );
+  }
+
+  /** A subtask spawn mu did not settle as done: keep its id, and say what mu holds. */
+  function spawnUnsettled(key: string, ctx: ActionContext, r: ActionResult, at: string) {
+    const state = receiptOf(r)?.state;
+    const id = ctx.actionId;
+    const why = r.message ?? r.code;
+    if (state === "unknown") {
+      spawnActions.set(key, { ctx, state: "unknown", next: Number.POSITIVE_INFINITY });
+      spawnErrors[key] =
+        `${why} (action ${id}: mu journals the spawn as unknown; it is never re-run, and the task is not dispatched again by this server: check the worker's pane)`;
+      spawnErrorAt.delete(key);
+      return;
+    }
+    if (state === "pending" || (state !== "failed" && uncertain(r))) {
+      spawnActions.set(key, { ctx, state: "pending", next: now() + holdMs });
+      spawnErrors[key] = `${why} (action ${id}: not settled; re-asked under the same id)`;
+      spawnErrorAt.delete(key);
+      return;
+    }
+    // Proved unsent and rolled back (`failed`), or refused with nothing done under the id.
+    spawnActions.set(key, { ctx, state: "armed", next: 0 });
+    spawnFailed(key, why, at);
+  }
+
+  /** Re-ask mu about a pending subtask spawn: its journal first, then the same id again. */
+  async function reconcile(r: { ws: string; id: string; root: string; base: string; at: string }) {
+    const key = `${r.ws}/${r.id}`;
+    const a = spawnActions.get(key);
+    if (a?.state !== "pending") return;
+    a.next = now() + holdMs;
+    const j = await journal(a.ctx.actionId);
+    if (stopped || spawns.has(key)) return;
+    if (j.state === "done") {
+      a.state = "armed";
+      delete spawnErrors[key];
+      return;
+    }
+    if (j.state === "unknown")
+      return spawnUnsettled(
+        key,
+        a.ctx,
+        {
+          ok: false,
+          code: "failed",
+          message: "delivery unknown",
+          data: { actionReceipt: j.receipt },
+        },
+        r.at,
+      );
+    if (j.state === "failed" || j.state === "none") {
+      // Rolled back (or never started): re-armed like any spawn error, same id.
+      a.state = "armed";
+      return spawnFailed(
+        key,
+        `action ${a.ctx.actionId}: ${j.state === "failed" ? "mu proved the spawn unsent and rolled it back" : "mu holds no receipt (nothing was done)"}; re-run under the same id once the task moves in mu`,
+        r.at,
+      );
+    }
+    // pending, or the journal is unreadable: the same id again; mu's lock and journal decide.
+    startSpawn(r.ws, r.id, r.root, r.base, r.at, a.ctx);
   }
 
   async function pumpWaves() {
@@ -374,14 +524,9 @@ export function createSplitLauncher(o: SplitLauncherOptions): SplitLauncher {
 
   async function pumpSubtasks() {
     let busy = spawns.size;
-    const ready: {
-      ws: string;
-      id: string;
-      root: string;
-      base: string;
-      goal: string;
-      at: string;
-    }[] = [];
+    type Ready = { ws: string; id: string; root: string; base: string; goal: string; at: string };
+    const ready: Ready[] = [];
+    const pending: Ready[] = [];
     for (const goalKey of [...watched]) {
       if (launching.has(goalKey)) continue;
       const [ws = "", id = ""] = goalKey.split("/");
@@ -402,9 +547,21 @@ export function createSplitLauncher(o: SplitLauncherOptions): SplitLauncher {
         for (const slot of l.slots) {
           const key = slot.slice("task:".length);
           const n = byKey.get(key);
-          if (!n || n.status === "CLOSED") continue;
+          if (!n || n.status === "CLOSED") {
+            if (n) spawnActions.delete(key);
+            continue;
+          }
           open++;
           if (spawns.has(key)) continue;
+          const act = spawnActions.get(key);
+          // An unsettled spawn of ours holds its slot whatever the task looks like now (its own
+          // provisional claim may own it): reconciled (pending), or frozen (unknown).
+          if (act && act.state !== "armed") {
+            busy++;
+            if (act.state === "pending" && now() >= act.next && !pending.some((p) => p.id === n.id))
+              pending.push({ ws, id: n.id, root, base, goal: goalKey, at: taskState(n) });
+            continue;
+          }
           // A spawn error holds until the task moves in mu (any status, substate or owner).
           if (key in spawnErrors && spawnErrorAt.get(key) !== taskState(n)) {
             delete spawnErrors[key];
@@ -427,10 +584,19 @@ export function createSplitLauncher(o: SplitLauncherOptions): SplitLauncher {
       }
       if (sets.length > 0 && open === 0) watched.delete(goalKey);
     }
+    for (const r of pending) {
+      if (stopped) break;
+      goalOf.set(`${r.ws}/${r.id}`, r.goal);
+      await reconcile(r);
+    }
     for (const r of ready) {
       if (busy >= cap || stopped) break;
-      goalOf.set(`${r.ws}/${r.id}`, r.goal);
-      startSpawn(r.ws, r.id, r.root, r.base, r.at);
+      const key = `${r.ws}/${r.id}`;
+      goalOf.set(key, r.goal);
+      // A re-armed spawn re-runs its own action id; a first dispatch mints one.
+      const ctx = spawnActions.get(key)?.ctx ?? action(r.goal);
+      spawnActions.set(key, { ctx, state: "armed", next: 0 });
+      startSpawn(r.ws, r.id, r.root, r.base, r.at, ctx);
       busy++;
     }
   }
@@ -569,8 +735,19 @@ export function createSplitLauncher(o: SplitLauncherOptions): SplitLauncher {
     return { ok: true, text, launch };
   }
 
+  const noteArgs = (ws: string, id: string) => [
+    "task",
+    "note",
+    id,
+    "-w",
+    ws,
+    "--author",
+    "mural",
+    "--json",
+    "-",
+  ];
   const noteLaunch = (s: SplitLaunchSpec, text: string) =>
-    write(["task", "note", s.goal, "-w", s.workstream, "--author", "mural", "--json", "-"], text);
+    tagged(noteArgs(s.workstream, s.goal), text, action(`${s.workstream}/${s.goal}`));
 
   async function launchWave(
     s: SplitLaunchSpec,
@@ -590,7 +767,7 @@ export function createSplitLauncher(o: SplitLauncherOptions): SplitLauncher {
       const callId = `${s.workstream}-${s.label}-${p.id}`;
       const goal = await goalOpen(s);
       if (isResult(goal)) return partial(goal, callId);
-      const r = await write(
+      const r = await tagged(
         [
           "delegates",
           "register",
@@ -612,6 +789,7 @@ export function createSplitLauncher(o: SplitLauncherOptions): SplitLauncher {
           "--json",
         ],
         s.brief ? `${s.brief}\n\n${p.text}` : p.text,
+        action(`${s.workstream}/${s.goal}`),
       );
       if (!r.ok) return partial(r, callId);
       registered.push(callId);
@@ -751,7 +929,11 @@ export function createSplitLauncher(o: SplitLauncherOptions): SplitLauncher {
       if (closing.has(goal))
         return fail("refused", `goal ${goal} is being closed: nothing launched`);
       inFlight.set(goal, [...(inFlight.get(goal) ?? []), label]);
-      const run = fn(writes.signal);
+      const tools: LaunchTools = {
+        note: (ws, id, text, ctx) => tagged(noteArgs(ws, id), text, ctx),
+        ...(o.mu.readActionReceipt ? { readActionReceipt: o.mu.readActionReceipt } : {}),
+      };
+      const run = fn(writes.signal, tools);
       launches.add(run);
       try {
         return await run;
