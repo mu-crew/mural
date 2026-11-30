@@ -91,6 +91,11 @@ export const graph: WorkGraph = {
   edges: [],
 };
 
+const NO_TYPED = {
+  health: { status: "version_mismatch" as const, message: "no typed records (fake v14 mu)" },
+  data: null,
+};
+
 export function fakes(init: { ov?: MuOverview | null; panes?: PaneView[] } = {}) {
   const state = {
     ov: init.ov === undefined ? muOverview() : init.ov,
@@ -121,6 +126,18 @@ export function fakes(init: { ov?: MuOverview | null; panes?: PaneView[] } = {})
           : null,
     }),
     readProvenance: async () => ({ health: OK, data: state.provenance }),
+    // A pre-typed-records (v14) mu: capabilities say so, and typed readers refuse.
+    readRecordCapabilities: async () => ({
+      health: OK,
+      data: { dbPath: "/fake/mu.db", schema: 14, capture: 9, typedRecords: false },
+    }),
+    readDecisionSet: async () => NO_TYPED,
+    listDecisionSets: async () => NO_TYPED,
+    readLandingReceipts: async () => NO_TYPED,
+    readLandingCompletion: async () => ({ health: OK, data: null }),
+    readGoalNoteSnapshot: async () => ({ health: OK, data: "0".repeat(64) }),
+    readNoteOpRefs: async () => ({ health: OK, data: [] }),
+    readActionReceipt: async () => NO_TYPED,
     close: () => {},
   };
   const murmur: MurmurAdapter = {
@@ -167,6 +184,20 @@ export function fakes(init: { ov?: MuOverview | null; panes?: PaneView[] } = {})
     },
     taskNote: async (ws, id, text, o) => {
       calls.push(`taskNote:${ws}/${id}:${o?.review ? "review:" : ""}${text}`);
+      return res("ok");
+    },
+    // Paired with the fake v14 mu above: an old CLI, so the pair is legacy.
+    decisionCapabilities: async () => ({ mode: "legacy", reason: "fake legacy mu" }),
+    recordDecision: async (ws, goal, input) => {
+      calls.push(`recordDecision:${ws}/${goal}:${JSON.stringify(input)}`);
+      return res("ok");
+    },
+    importLegacyDecision: async (ws, goal, plan) => {
+      calls.push(`importLegacyDecision:${ws}/${goal}:${JSON.stringify(plan)}`);
+      return res("ok");
+    },
+    recordLanding: async (p) => {
+      calls.push(`recordLanding:${JSON.stringify(p)}`);
       return res("ok");
     },
     close: async (p) => {

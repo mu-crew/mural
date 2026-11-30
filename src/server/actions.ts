@@ -1,8 +1,12 @@
 // cli-actions: narrow execFile wrapper for mu/murmur write verbs (Spike 3 matrix).
 // Strict argv arrays, no shell, bounded timeouts, structured ActionResult mapping.
 import { execFile as nodeExecFile } from "node:child_process";
+import { realpathSync } from "node:fs";
+import { isAbsolute } from "node:path";
+import type { ActionContext, DecisionInput } from "@mu-crew/mu";
 import { renderFeedback } from "../shared/feedback.js";
 import type { ActionCode, ActionResult, ActionTarget, InlineComment } from "../shared/types.js";
+import type { MuResult, RecordCapabilityReport } from "./adapters/mu.js";
 import { MURAL_AUTHOR } from "./identity.js";
 import { formatLanded, type Landed } from "./landing.js";
 
@@ -218,6 +222,128 @@ function mapSuccess(
   return { ok: true, code: "ok", data };
 }
 
+/**
+ * mapMu for a typed record write or a tagged (`--action-id`) call: a failure also keeps mu's
+ * error class (`data.error`: a stale completion and a Git refusal are both exit 4) and, for a
+ * tagged call, the receipt mu saved (`actionReceipt`, `replayed`; busy, conflict, pending and
+ * unknown delivery all carry it), so the caller consults it instead of minting a new id.
+ */
+export function mapTyped(o: ExecOutcome): ActionResult {
+  const r = mapMu(o, "write");
+  if (r.ok) return r;
+  const json = parseJson(o.stdout);
+  if (!json) return r;
+  const extra: Record<string, unknown> = {};
+  if (typeof json.error === "string") extra.error = json.error;
+  for (const k of ["actionReceipt", "replayed", "delivery"]) if (k in json) extra[k] = json[k];
+  return Object.keys(extra).length > 0
+    ? { ...r, data: { ...((r.data as Record<string, unknown> | undefined) ?? {}), ...extra } }
+    : r;
+}
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/** An opaque id mu accepts in an identity field: no whitespace or control bytes, <= 128 bytes. */
+const opaqueOk = (v: string) =>
+  v.length > 0 && Buffer.byteLength(v) <= 128 && !/[\s\p{Cc}]/u.test(v);
+const PRINCIPAL_RE = /^(mural|user):(.+)$/;
+
+/**
+ * mu's action flags for a declared action context (slice 4 §1): `--action-id`,
+ * `--initiator`, then `--on-behalf-of` and `--action-origin` when set. Throws on a context mu
+ * would refuse (or that could read as a flag); mu validates it again.
+ */
+export function formatActionFlags(ctx: ActionContext): string[] {
+  const bad = (what: string): never => {
+    throw new Error(`invalid action context: ${what}`);
+  };
+  if (!UUID_RE.test(ctx.actionId)) bad("actionId must be a UUID");
+  const p = PRINCIPAL_RE.exec(ctx.initiator);
+  const agent = /^agent:([^/]+)\/([^/]+)$/.exec(ctx.initiator);
+  if (!(p && opaqueOk(p[2] as string)) && !(agent && NAME_RE.test(agent[1] as string)))
+    bad("initiator must be mural:<id>, user:<id> or agent:<ws>/<name>");
+  const args = ["--action-id", ctx.actionId.toLowerCase(), "--initiator", ctx.initiator];
+  if (ctx.onBehalfOf !== null) {
+    if (!ctx.onBehalfOf.startsWith("user:") || !opaqueOk(ctx.onBehalfOf.slice(5)))
+      bad("onBehalfOf must be user:<id>");
+    args.push("--on-behalf-of", ctx.onBehalfOf);
+  }
+  const o = ctx.origin;
+  if (o?.kind === "thread") {
+    const sid = o.sessionKey.startsWith("pi:") ? o.sessionKey.slice(3) : "";
+    if (!opaqueOk(sid) || sid.includes("@") || !opaqueOk(o.entryId) || o.entryId.includes("@"))
+      bad("a thread origin is pi:<session>@<entryId>");
+    args.push("--action-origin", `thread:${o.sessionKey}@${o.entryId}`);
+  } else if (o?.kind === "task") {
+    const [ws, id, ...rest] = o.task.split("/");
+    if (rest.length > 0 || !NAME_RE.test(ws ?? "") || !NAME_RE.test(id ?? ""))
+      bad("a task origin is <workstream>/<id>");
+    args.push("--action-origin", `task:${o.task}`);
+  }
+  return args;
+}
+
+/** formatActionFlags as an argv suffix, or the usage failure for a bad context. */
+function actionFlags(ctx: ActionContext | undefined): string[] | ActionResult {
+  if (ctx === undefined) return [];
+  try {
+    return formatActionFlags(ctx);
+  } catch (err) {
+    return fail("usage", (err as Error).message);
+  }
+}
+
+/**
+ * Whether mural may record typed decisions/landings (slice 4 §5). `typed`: the mu CLI and the
+ * SDK mural reads both support typed records on the same canonical DB. `legacy`: a positively
+ * identified legacy pair (a CLI that predates `mu decision`, beside a pre-typed DB): legacy
+ * notes as before. Anything else (a mismatch, an unreadable side, output mural does not
+ * recognise) is `refused`: never a silent downgrade to legacy writes, never a dual write.
+ */
+export type RecordWriteMode =
+  | { mode: "typed"; dbPath: string }
+  | { mode: "legacy"; reason: string }
+  | { mode: "refused"; reason: string };
+
+export interface DecisionImportPlan {
+  setId: string;
+  /** The set's legacy revisions, oldest first (mu `ImportLegacyOptions.revisions`). */
+  revisions: unknown[];
+  /** The goal's note snapshot token the plan was made against (`readGoalNoteSnapshot`). */
+  expectedNoteSnapshot: string;
+}
+
+export interface LandingSpec {
+  workstream: string;
+  unit: string;
+  /** Absolute checkout root mu verifies in (never stored). */
+  repo: string;
+  /** The named branch (or `refs/heads/<name>`). */
+  target: string;
+  /** The branch tip mural resolved and pins. */
+  targetSha: string;
+  /** The unit's folded completion HLC (`readLandingCompletion`). */
+  completion: string;
+  sourceSha: string;
+  landedSha: string;
+  mode: "ancestor" | "attested";
+  baseSha?: string;
+  /** Only the explicit migration imports a LANDED note. */
+  legacyNote?: string;
+}
+
+const OID_RE = /^[0-9a-fA-F]{4,64}$/;
+const HLC_RE = /^\d{15}\.\d{6}\.[^\s.]+$/;
+const BRANCH_RE = /^[A-Za-z0-9_][A-Za-z0-9._/-]*$/;
+const T_PROBE = 15_000;
+
+function canonicalPath(p: string): string {
+  try {
+    return realpathSync(p);
+  } catch {
+    return p;
+  }
+}
+
 /** murmur exits 1 for everything; classify by message text (Spike 3). */
 const REX_APP_RE =
   /Rex\.app.*?(is not connected to this machine's Rex server|does not show that machine's Rex server)/i;
@@ -309,6 +435,8 @@ export interface PromoteSpec {
     placement: { kind: "local" } | { kind: "mule" | "host"; host: string };
     model?: string;
     effort?: string;
+    /** Tag the spawn with a declared action (mu journals it; the same id replays). */
+    actionContext?: ActionContext;
   };
 }
 export interface SplitSpec {
@@ -353,12 +481,29 @@ export interface CliActions {
     comments: InlineComment[],
     opts?: { note?: string; taskKey?: string; turnOrder?: string[] },
   ): Promise<ActionResult>;
+  /** `mu task note`. With `actionContext`: a tagged note (`data.actionReceipt`, `replayed`). */
   taskNote(
     workstream: string,
     task: string,
     text: string,
-    opts?: { review?: boolean },
+    opts?: { review?: boolean; actionContext?: ActionContext },
   ): Promise<ActionResult>;
+  /** Probe `mu decision capabilities --json` and pair it with the SDK's reading (`sdk`, from
+   *  MuAdapter.readRecordCapabilities): see RecordWriteMode. */
+  decisionCapabilities(sdk: MuResult<RecordCapabilityReport>): Promise<RecordWriteMode>;
+  /** `mu decision record <goal> -w <ws> --input - --author mural --json` (input on stdin).
+   *  Exit 2 usage, 3 not_found, 4 conflict (stale heads), 5 substrate; `data.error` names
+   *  mu's error. Only in `typed` mode. */
+  recordDecision(workstream: string, goal: string, input: DecisionInput): Promise<ActionResult>;
+  /** The migration-only `mu decision record --import-legacy`: one set's chain, all or nothing. */
+  importLegacyDecision(
+    workstream: string,
+    goal: string,
+    plan: DecisionImportPlan,
+  ): Promise<ActionResult>;
+  /** `mu landing record <unit> -w <ws> --repo … --json`: a typed landing receipt for the
+   *  unit's completion, verified by mu in `repo`. Exit 4: stale completion or Git refusal. */
+  recordLanding(spec: LandingSpec): Promise<ActionResult>;
   /** `mu task close --if-ready`, the evidence / reason on stdin (`--evidence -` / `--why -`).
    *  mu refuses a rejected work blocker (exit 4); open blockers are a no-op, mapped to
    *  `refused` (upstream #10). */
@@ -439,15 +584,126 @@ export function createCliActions(options: CliActionsOptions = {}): CliActions {
     workstream: string,
     task: string,
     text: string,
-    o: { review?: boolean } = {},
+    o: { review?: boolean; actionContext?: ActionContext } = {},
   ): Promise<ActionResult> {
     const bad = badName("workstream", workstream) ?? badName("task", task);
     if (bad) return bad;
     if (text.trim() === "") return fail("usage", "text must not be empty");
+    const flags = actionFlags(o.actionContext);
+    if (!Array.isArray(flags)) return flags;
     const args = ["task", "note", task, "-w", workstream, "--author", MURAL_AUTHOR, "--json"];
     if (o.review) args.push("--review");
-    args.push("-");
-    return mapMu(await run(mu, args, T_WRITE, text), "write");
+    args.push(...flags, "-");
+    const out = await run(mu, args, T_WRITE, text);
+    return o.actionContext ? mapTyped(out) : mapMu(out, "write");
+  }
+
+  async function decisionCapabilities(
+    sdk: MuResult<RecordCapabilityReport>,
+  ): Promise<RecordWriteMode> {
+    const refused = (reason: string): RecordWriteMode => ({ mode: "refused", reason });
+    if (sdk.health.status !== "ok" || !sdk.data)
+      return refused(`mural cannot read mu's DB (${sdk.health.message ?? sdk.health.status})`);
+    const db = sdk.data;
+    const o = await run(mu, ["decision", "capabilities", "--json"], T_PROBE);
+    const tf = transportFailure(o, "mu");
+    if (tf) return refused(`mu decision capabilities: ${tf.message}`);
+    const json = parseJson(o.stdout);
+    if (o.code !== 0) {
+      // A mu that predates the verb (commander's own refusal, exit 2) beside a DB the SDK reads
+      // as pre-typed: the one legacy pair. Such a CLI cannot write a typed DB at all (it
+      // refuses schema 15), so its legacy notes never sit beside typed history.
+      const old =
+        o.code === 2 &&
+        json?.error === "CommanderError" &&
+        typeof json.message === "string" &&
+        json.message.startsWith("unknown command 'decision'");
+      if (old && !db.typedRecords && db.schema !== null && db.schema <= 14)
+        return {
+          mode: "legacy",
+          reason: `mu predates typed records and ${db.dbPath} is schema ${db.schema}`,
+        };
+      if (old)
+        return refused(
+          `the mu CLI predates typed records but ${db.dbPath} is schema ${db.schema ?? "unknown"}: upgrade mu`,
+        );
+      return refused(`mu decision capabilities failed: ${messageOf(o, json)}`);
+    }
+    const d = (json && "data" in json ? json.data : null) as Record<string, unknown> | null;
+    if (
+      !d ||
+      typeof d.dbPath !== "string" ||
+      typeof d.typedRecords !== "boolean" ||
+      !(d.schema === null || typeof d.schema === "number") ||
+      !(d.capture === null || typeof d.capture === "number")
+    )
+      return refused("mu decision capabilities answered in a shape mural does not know");
+    const cliPath = canonicalPath(d.dbPath);
+    if (cliPath !== db.dbPath)
+      return refused(`the mu CLI writes ${cliPath} but mural reads ${db.dbPath}`);
+    if (d.typedRecords && db.typedRecords && d.schema === db.schema && d.capture === db.capture)
+      return { mode: "typed", dbPath: db.dbPath };
+    if (!d.typedRecords && !db.typedRecords)
+      return refused(
+        `${db.dbPath} is schema ${db.schema ?? "unknown"}: this mu records typed decisions only once the DB is upgraded (stop writers, upgrade, check mu doctor)`,
+      );
+    return refused(
+      `the mu CLI and mural disagree on ${db.dbPath}: CLI schema ${d.schema}/capture ${d.capture} typed=${d.typedRecords}, SDK schema ${db.schema}/capture ${db.capture} typed=${db.typedRecords}`,
+    );
+  }
+
+  async function recordDecision(
+    workstream: string,
+    goal: string,
+    input: DecisionInput,
+  ): Promise<ActionResult> {
+    const bad = badName("workstream", workstream) ?? badName("goal", goal);
+    if (bad) return bad;
+    const args = ["decision", "record", goal, "-w", workstream, "--input", "-"];
+    args.push("--author", MURAL_AUTHOR, "--json");
+    return mapTyped(await run(mu, args, T_WRITE, JSON.stringify(input)));
+  }
+
+  async function importLegacyDecision(
+    workstream: string,
+    goal: string,
+    plan: DecisionImportPlan,
+  ): Promise<ActionResult> {
+    const bad = badName("workstream", workstream) ?? badName("goal", goal);
+    if (bad) return bad;
+    const args = ["decision", "record", goal, "-w", workstream, "--import-legacy"];
+    args.push("--input", "-", "--author", MURAL_AUTHOR, "--json");
+    return mapTyped(await run(mu, args, T_WRITE, JSON.stringify(plan)));
+  }
+
+  async function recordLanding(p: LandingSpec): Promise<ActionResult> {
+    const bad = badName("workstream", p.workstream) ?? badName("unit", p.unit);
+    if (bad) return bad;
+    if (!isAbsolute(p.repo) || /[\0\r\n]/.test(p.repo))
+      return fail("usage", "repo must be an absolute checkout path");
+    if (!BRANCH_RE.test(p.target)) return fail("usage", "target must be a branch name");
+    for (const [k, v] of [
+      ["targetSha", p.targetSha],
+      ["sourceSha", p.sourceSha],
+      ["landedSha", p.landedSha],
+      ["baseSha", p.baseSha],
+    ] as const)
+      if (v !== undefined && !OID_RE.test(v)) return fail("usage", `${k} must be a commit id`);
+    for (const [k, v] of [
+      ["completion", p.completion],
+      ["legacyNote", p.legacyNote],
+    ] as const)
+      if (v !== undefined && !HLC_RE.test(v)) return fail("usage", `${k} must be an op HLC`);
+    if (p.mode !== "ancestor" && p.mode !== "attested")
+      return fail("usage", "mode must be ancestor or attested");
+    const args = ["landing", "record", p.unit, "-w", p.workstream, "--repo", p.repo];
+    args.push("--target", p.target, "--target-sha", p.targetSha);
+    args.push("--completion", p.completion, "--source-sha", p.sourceSha);
+    args.push("--landed-sha", p.landedSha, "--mode", p.mode);
+    if (p.baseSha !== undefined) args.push("--base-sha", p.baseSha);
+    if (p.legacyNote !== undefined) args.push("--legacy-note", p.legacyNote);
+    args.push("--author", MURAL_AUTHOR, "--json");
+    return mapTyped(await run(mu, args, T_WRITE));
   }
 
   const modelSpec = (model: string, effort?: string): ActionResult | string => {
@@ -461,6 +717,10 @@ export function createCliActions(options: CliActionsOptions = {}): CliActions {
   return {
     send,
     taskNote,
+    decisionCapabilities,
+    recordDecision,
+    importLegacyDecision,
+    recordLanding,
     async close(p) {
       const bad = badName("workstream", p.workstream) ?? badName("task", p.task);
       if (bad) return bad;
@@ -543,10 +803,13 @@ export function createCliActions(options: CliActionsOptions = {}): CliActions {
         const m = s.model === undefined ? undefined : modelSpec(s.model, s.effort);
         if (m !== undefined && typeof m !== "string") return m;
         if (m === undefined && s.effort !== undefined) return fail("usage", "effort needs a model");
+        const flags = actionFlags(s.actionContext);
+        if (!Array.isArray(flags)) return flags;
         spawnArgs = ["agent", "spawn", s.agent, "-w", p.workstream, "--task", p.id, "--json"];
         if (s.placement.kind === "mule") spawnArgs.push("--mule", s.placement.host);
         else if (s.placement.kind === "host") spawnArgs.push("--host", s.placement.host);
         if (m) spawnArgs.push("--model", m);
+        spawnArgs.push(...flags);
       }
       const add = [
         "task",
@@ -562,7 +825,8 @@ export function createCliActions(options: CliActionsOptions = {}): CliActions {
       add.push("--json");
       const added = mapMu(await run(mu, add, T_WRITE, p.note), "write");
       if (!added.ok || !spawnArgs) return added;
-      const spawned = mapMu(await run(mu, spawnArgs, T_SPAWN), "write");
+      const spawnOut = await run(mu, spawnArgs, T_SPAWN);
+      const spawned = p.spawn?.actionContext ? mapTyped(spawnOut) : mapMu(spawnOut, "write");
       const taskKey = `${p.workstream}/${p.id}`;
       return spawned.ok
         ? { ...spawned, data: { taskKey, spawn: spawned.data } }

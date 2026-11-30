@@ -571,6 +571,25 @@ export interface Provenance {
   /** mu's recorded `actor_role` for the op; absent when mu recorded none. */
   role?: "orchestrator" | "worker" | "delegate";
   receipt: Receipt;
+  /** The op's declared action context (mu sync v3): who said they asked for it, and from
+   *  where. Declared attribution, not proof; separate from the session/role above. Absent
+   *  when the op carries none. */
+  actionContext?: ActionContextView;
+  /** The op's HLC (its cross-machine identity, with `machineId`). */
+  hlc?: string;
+  /** The peer that wrote the op. */
+  machineId?: string;
+}
+
+/** mu's `ActionContext` (slice 4 §1), structurally: a declared action, never authentication. */
+export interface ActionContextView {
+  actionId: string;
+  initiator: string;
+  onBehalfOf: string | null;
+  origin:
+    | { kind: "thread"; sessionKey: string; entryId: string }
+    | { kind: "task"; task: string }
+    | null;
 }
 
 export interface ModelInfo {

@@ -7,11 +7,15 @@ import {
   type DashboardAttention,
   type DashboardHumanNeed,
   type Db,
+  type DecisionRead,
+  type DecisionSetSummary,
   type DelegateRow,
   defaultDbPath,
   getWorktreeAt,
   getWorktreeFor,
+  type LandingReceipt,
   listAgents,
+  listDecisionSets,
   listDelegates,
   listLogs,
   listNotes,
@@ -20,12 +24,27 @@ import {
   listWorkstreamEdges,
   listWorktrees,
   loadDashboard,
+  localMachineId,
   readCloseRecord as muCloseRecord,
   latestSeq as muLatestSeq,
+  type OpHlc,
   openDb,
+  type RecordCapabilities,
+  readActionReceipt,
+  readDecisionSet,
+  readGoalNoteSnapshot,
+  readLandingCompletion,
+  readLandingReceipts,
+  readNoteOpRefs,
+  readRecordCapabilities,
   SchemaTooNewError,
   SchemaTooOldError,
+  type TaggedActionReceipt,
+  type TaskKey,
+  TaskNoteRangeError,
+  TaskNotFoundError,
   type TaskRow,
+  TypedRecordsUnavailableError,
   WorkstreamNotFoundError,
 } from "@mu-crew/mu";
 import type {
@@ -122,6 +141,12 @@ export interface SessionOpsRoles {
   unrecorded: boolean;
 }
 
+/** What the DB the SDK reads supports (mu `readRecordCapabilities`), and which DB that is:
+ *  `dbPath` is its canonical (realpath) path, to compare with the CLI's. */
+export interface RecordCapabilityReport extends RecordCapabilities {
+  dbPath: string;
+}
+
 export interface MuAdapterOptions {
   /** Defaults to mu's own resolution (MU_DB_PATH > state dir). */
   dbPath?: string;
@@ -164,8 +189,50 @@ export interface MuAdapter {
   /** mu's agent rows whose recorded pane command runs pi session `sessionId`
    *  (`--session-id <id>`, as a fork arm's spawn records it). */
   readSessionAgents?(sessionId: string): Promise<MuResult<{ name: string; workstream: string }[]>>;
+
+  // ---- Typed records (mu sync v3 / slice 4). Task keys are `<ws>/<id>`. A DB without typed
+  // records answers `version_mismatch`, never an empty history; a goal/unit that is not live
+  // (or a note that does not exist) is `ok` with null data. Optional like every later reader:
+  // a consumer treats an adapter without one as typed records unavailable.
+
+  /** The DB's typed-record capability (read-only; alone it never enables typed writes: the CLI
+   *  must agree, see CliActions.decisionCapabilities). */
+  readRecordCapabilities?(): Promise<MuResult<RecordCapabilityReport>>;
+  /** One decision set's live state. mural passes the canonical LAUNCH roster as
+   *  `expectedCandidates`; without it several roster lanes read as a conflict. */
+  readDecisionSet?(
+    goal: TaskKey,
+    setId: string,
+    opts?: { expectedCandidates?: readonly string[] },
+  ): Promise<MuResult<DecisionRead>>;
+  /** Every set of the goal with a live revision (unfiltered reads). */
+  listDecisionSets?(goal: TaskKey): Promise<MuResult<DecisionSetSummary[]>>;
+  /** The unit's live receipts for its CURRENT completion (records, not a Git verdict). */
+  readLandingReceipts?(unit: TaskKey): Promise<MuResult<LandingReceipt[]>>;
+  /** The HLC of the unit's current CLOSED/done completion; null data when it has none. */
+  readLandingCompletion?(unit: TaskKey): Promise<MuResult<OpHlc | null>>;
+  /** The read-only token over the goal's live note log that `--import-legacy` rechecks. */
+  readGoalNoteSnapshot?(goal: TaskKey): Promise<MuResult<string>>;
+  /** Every surviving put HLC of live note `n` (1-based) of the task, never a guessed winner. */
+  readNoteOpRefs?(task: TaskKey, n: number): Promise<MuResult<OpHlc[]>>;
+  /** mu's action receipt for `actionId` on this DB; null data when it has none. */
+  readActionReceipt?(actionId: string): Promise<MuResult<TaggedActionReceipt | null>>;
   close(): void;
 }
+
+/** The typed-record readers (optional on MuAdapter for fakes). */
+type TypedReaders =
+  | "readRecordCapabilities"
+  | "readDecisionSet"
+  | "listDecisionSets"
+  | "readLandingReceipts"
+  | "readLandingCompletion"
+  | "readGoalNoteSnapshot"
+  | "readNoteOpRefs"
+  | "readActionReceipt";
+
+/** The SDK adapter: every reader present. */
+export type SdkMuAdapter = MuAdapter & Required<Pick<MuAdapter, TypedReaders>>;
 
 /**
  * Open downstream tasks transitively reachable via `blocks` edges. Closed tasks are
@@ -201,7 +268,11 @@ export function computeUnblocksCounts(
 
 function classify(err: unknown): AdapterHealth {
   const message = err instanceof Error ? err.message : String(err);
-  if (err instanceof SchemaTooNewError || err instanceof SchemaTooOldError) {
+  if (
+    err instanceof SchemaTooNewError ||
+    err instanceof SchemaTooOldError ||
+    err instanceof TypedRecordsUnavailableError
+  ) {
     return { status: "version_mismatch", message };
   }
   return { status: "io_error", message };
@@ -396,7 +467,7 @@ function closeRecords(
   return Object.fromEntries(ids.map((id) => [id, one(id)]));
 }
 
-export function createMuAdapter(options: MuAdapterOptions = {}): MuAdapter {
+export function createMuAdapter(options: MuAdapterOptions = {}): SdkMuAdapter {
   let db: Db | null = null;
 
   function open(): { db: Db } | { health: AdapterHealth } {
@@ -422,7 +493,12 @@ export function createMuAdapter(options: MuAdapterOptions = {}): MuAdapter {
     try {
       return { health: OK, data: await fn(opened.db) };
     } catch (err) {
-      if (err instanceof WorkstreamNotFoundError) return { health: OK, data: null };
+      if (
+        err instanceof WorkstreamNotFoundError ||
+        err instanceof TaskNotFoundError ||
+        err instanceof TaskNoteRangeError
+      )
+        return { health: OK, data: null };
       // Drop the handle so the next call reopens (DB may have been replaced/migrated).
       try {
         db?.close();
@@ -433,6 +509,21 @@ export function createMuAdapter(options: MuAdapterOptions = {}): MuAdapter {
       return { health: classify(err), data: null };
     }
   }
+
+  /** The DB's canonical path (realpath when it exists), as the CLI's report is compared. */
+  const canonicalDbPath = () => {
+    const path = options.dbPath ?? defaultDbPath();
+    try {
+      return realpathSync(path);
+    } catch {
+      return path;
+    }
+  };
+  /** Action receipts live in schema 15 (with the typed tables): an older DB has no journal. */
+  const requireTyped = (d: Db) => {
+    if (!readRecordCapabilities(d).typedRecords)
+      throw new TypedRecordsUnavailableError("action_receipts");
+  };
 
   const roles = {
     seq: 0,
@@ -683,6 +774,10 @@ export function createMuAdapter(options: MuAdapterOptions = {}): MuAdapter {
               precision: turnId?.includes(":") ? "tool_call" : turnId ? "entry" : "entity",
               durability: "durable",
             },
+            // Declared attribution rides beside (never replaces) the session/role above.
+            ...(r.actionContext ? { actionContext: r.actionContext } : {}),
+            hlc: r.hlc,
+            machineId: r.machineId,
           });
         }
         return out;
@@ -731,33 +826,89 @@ export function createMuAdapter(options: MuAdapterOptions = {}): MuAdapter {
 
     readClaimWorktrees: (ws, id) =>
       run((d): WorktreeFact[] => {
-        // A claim op names the claimant (`source`) and its incarnation (`owner_id`), not its
-        // workstream. A live incarnation pins the workstream. A reaped one could be in any:
-        // every registry row of that name made at or before the claim (a namesake spawned
-        // later is not it) is probed; over-probing only refuses, it never passes dirty work.
+        // A claim op names the claimant (`source`) and its incarnation (`owner_id`); since mu
+        // capture rev 10 (#20) also its workstream (`agent_workstream`). Only THIS machine's
+        // claims count: a peer's claimant has no checkout here, and its claim cannot stand in
+        // for local evidence. A live incarnation is exact: its own agent row's local cwd and
+        // base, checked against that registry row. A reaped one is narrowed to its recorded
+        // workstream (older claims: any workstream), newest row of the name made at or before
+        // the claim (a namesake spawned later is not it). The registry has no incarnation
+        // column, so a historical match narrows what to probe, it does not prove the
+        // incarnation; over-probing only refuses, it never passes dirty work.
+        const me = localMachineId(d);
         const claims = listLogs(d, { workstream: ws }).filter(
           (r) =>
             r.key === `${ws}/${id}` &&
             r.intent === "task.claim" &&
+            r.machineId === me &&
             jsonField(r.payload, "owner_id") != null,
         );
         if (claims.length === 0) return [];
         const agents = listAgents(d);
-        const rows = listWorktrees(d);
         const out = new Map<string, WorktreeFact>();
+        const add = (w: { path: string; root: string; base: string }) =>
+          out.set(w.path, { path: w.path, root: w.root, base: w.base });
         for (const c of claims) {
           const live = agents.find((a) => a.incarnation === jsonField(c.payload, "owner_id"));
+          if (live) {
+            const at =
+              live.host === null && live.cwd && live.base ? getWorktreeAt(d, live.cwd) : undefined;
+            if (
+              at &&
+              at.agent === live.name &&
+              at.workstream === live.workstreamName &&
+              at.base === live.base
+            )
+              add(at);
+            continue;
+          }
+          const scope = jsonField(c.payload, "agent_workstream");
+          const rows = typeof scope === "string" ? listWorktrees(d, scope) : listWorktrees(d);
           const newest = new Map<string, (typeof rows)[number]>(); // per workstream
           for (const w of rows) {
             if (w.agent !== c.source || w.createdAt > c.createdAt) continue;
-            if (live && w.workstream !== live.workstreamName) continue;
             const prev = newest.get(w.workstream);
             if (!prev || w.createdAt >= prev.createdAt) newest.set(w.workstream, w);
           }
-          for (const w of newest.values())
-            out.set(w.path, { path: w.path, root: w.root, base: w.base });
+          for (const w of newest.values()) add(w);
         }
         return [...out.values()];
+      }),
+
+    readRecordCapabilities: () =>
+      run(
+        (d): RecordCapabilityReport => ({
+          dbPath: canonicalDbPath(),
+          ...readRecordCapabilities(d),
+        }),
+      ),
+
+    readDecisionSet: (goal, setId, opts = {}) =>
+      run((d) =>
+        readDecisionSet(
+          d,
+          goal,
+          setId,
+          opts.expectedCandidates !== undefined
+            ? { expectedCandidates: opts.expectedCandidates }
+            : {},
+        ),
+      ),
+
+    listDecisionSets: (goal) => run((d) => listDecisionSets(d, goal)),
+
+    readLandingReceipts: (unit) => run((d) => readLandingReceipts(d, unit)),
+
+    readLandingCompletion: (unit) => run((d) => readLandingCompletion(d, unit)),
+
+    readGoalNoteSnapshot: (goal) => run((d) => readGoalNoteSnapshot(d, goal)),
+
+    readNoteOpRefs: (task, n) => run((d) => readNoteOpRefs(d, task, n)),
+
+    readActionReceipt: (actionId) =>
+      run((d) => {
+        requireTyped(d);
+        return readActionReceipt(d, actionId) ?? null;
       }),
 
     readReportLengths: (taskKeys) =>
