@@ -692,6 +692,54 @@ describe("subtask runner: pending actions reconciled, never replaced", () => {
       if (state === "unknown") expect(ids).toHaveLength(1);
     });
 
+  it("a new split on the same Goal after restart never redispatches a pre-restart set's tasks", async () => {
+    const w = splitWorld();
+    const l1 = w.launcher(2);
+    w.setSpawn((a) =>
+      flag(a, "--task") === "a"
+        ? failOut(1, "AgentSendIndeterminateError", receipt(102, "unknown"))
+        : undefined,
+    );
+    w.journal.set(id(102), receipt(102, "unknown"));
+    expect((await l1.launch(subBody(["a", "b"]))).ok).toBe(true);
+    await flush();
+    await l1.stop();
+    expect(w.spawns().filter((a) => flag(a, "--task") === "a")).toHaveLength(1);
+    const l2 = w.launcher(2);
+    w.setSpawn(() => undefined);
+    expect((await l2.launch({ ...subBody(["c", "d"]), label: "s2" })).ok).toBe(true);
+    await flush();
+    expect(w.spawns().filter((a) => flag(a, "--task") === "a")).toHaveLength(1);
+    expect(w.spawns().filter((a) => flag(a, "--task") === "c")).toHaveLength(1);
+    await l2.stop();
+  });
+
+  it("closing ALL subtasks while a pending action remains keeps the Goal watched for reconciliation on reopen", async () => {
+    const w = splitWorld();
+    const l = w.launcher(2);
+    w.setSpawn((a) => (flag(a, "--task") === "a" ? out(null, undefined, "ETIMEDOUT") : undefined));
+    w.journal.set(id(102), receipt(102, "pending"));
+    expect((await l.launch(subBody(["a", "b"]))).ok).toBe(true);
+    await flush();
+    for (const k of ["a", "b"]) {
+      const t = w.tasks.get(k) as Task;
+      t.status = "CLOSED";
+      t.substate = "done";
+    }
+    await l.pump();
+    await flush();
+    expect(l.status().subtasks.watched).toContain("w/g");
+    const ta = w.tasks.get("a") as Task;
+    ta.status = "OPEN";
+    ta.substate = "todo";
+    w.journal.set(id(102), receipt(102, "done"));
+    w.clock.t += 60_000;
+    await l.pump();
+    await flush();
+    expect(w.spawns().filter((a) => flag(a, "--task") === "a")).toHaveLength(1);
+    await l.stop();
+  });
+
   it("a proved failure is held until the task moves, then re-run under the SAME id", async () => {
     const { w, l } = await setup();
     let n = 0;

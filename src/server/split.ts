@@ -332,7 +332,7 @@ export function createSplitLauncher(o: SplitLauncherOptions): SplitLauncher {
     { ctx: ActionContext; state: "pending" | "unknown" | "armed"; next: number }
   >();
   /** Goals (`ws/id`) with a mural subtask split still to drive. Rebuilt from mu by start(). */
-  const watched = new Set<string>();
+  const watched = new Map<string, Set<string>>();
   /** Goals mid-launch: their LAUNCH can name tasks not added yet. */
   const launching = new Set<string>();
   /** Goal -> labels of the launches accepted and not yet settled (waiting ones included). */
@@ -530,7 +530,7 @@ export function createSplitLauncher(o: SplitLauncherOptions): SplitLauncher {
     type Ready = { ws: string; id: string; root: string; base: string; goal: string; at: string };
     const ready: Ready[] = [];
     const pending: Ready[] = [];
-    for (const goalKey of [...watched]) {
+    for (const [goalKey, setIds] of [...watched]) {
       if (launching.has(goalKey)) continue;
       const [ws = "", id = ""] = goalKey.split("/");
       const [d, g] = await Promise.all([o.mu.readTaskDetail(ws, id), o.mu.readWorkstreamGraph(ws)]);
@@ -542,8 +542,9 @@ export function createSplitLauncher(o: SplitLauncherOptions): SplitLauncher {
       }
       const graph = g.data;
       const byKey = new Map(graph.nodes.map((n) => [n.key, n]));
-      const sets = subtaskSets(d.data.notes, graph, goalKey);
+      const sets = subtaskSets(d.data.notes, graph, goalKey).filter((l) => setIds.has(l.set));
       let open = 0;
+      let unsettled = 0;
       for (const l of sets) {
         if (l.checkout.kind !== "worktree") continue;
         const { root, base } = l.checkout;
@@ -554,7 +555,9 @@ export function createSplitLauncher(o: SplitLauncherOptions): SplitLauncher {
             // A settled action (done, or proved unsent) is retired with its task. An unsettled
             // one (`unknown`, `pending`) is kept: a task closing or reopening is no proof the
             // send failed, so a reopen never mints a fresh id for it.
-            if (n && spawnActions.get(key)?.state === "armed") spawnActions.delete(key);
+            const act = spawnActions.get(key);
+            if (n && act?.state === "armed") spawnActions.delete(key);
+            else if (act && act.state !== "armed") unsettled++;
             continue;
           }
           open++;
@@ -563,6 +566,7 @@ export function createSplitLauncher(o: SplitLauncherOptions): SplitLauncher {
           // An unsettled spawn of ours holds its slot whatever the task looks like now (its own
           // provisional claim may own it): reconciled (pending), or frozen (unknown).
           if (act && act.state !== "armed") {
+            unsettled++;
             busy++;
             if (act.state === "pending" && now() >= act.next && !pending.some((p) => p.id === n.id))
               pending.push({ ws, id: n.id, root, base, goal: goalKey, at: taskState(n) });
@@ -588,7 +592,7 @@ export function createSplitLauncher(o: SplitLauncherOptions): SplitLauncher {
             ready.push({ ws, id: n.id, root, base, goal: goalKey, at: taskState(n) });
         }
       }
-      if (sets.length > 0 && open === 0) watched.delete(goalKey);
+      if (sets.length > 0 && open === 0 && unsettled === 0) watched.delete(goalKey);
     }
     for (const r of pending) {
       if (stopped) break;
@@ -830,7 +834,12 @@ export function createSplitLauncher(o: SplitLauncherOptions): SplitLauncher {
         if (!r.ok) return partial(r, p.id);
         added.push(p.id);
       }
-      watched.add(goalKey);
+      let setIds = watched.get(goalKey);
+      if (!setIds) {
+        setIds = new Set();
+        watched.set(goalKey, setIds);
+      }
+      setIds.add(s.label);
       const co = l.checkout.kind === "worktree" ? l.checkout : null;
       return {
         ok: true,
@@ -895,7 +904,7 @@ export function createSplitLauncher(o: SplitLauncherOptions): SplitLauncher {
       subtasks: {
         spawning: keep(spawns.keys(), goal),
         errors: pick(spawnErrors, goal),
-        watched: [...watched].filter((g) => goal === undefined || g === goal),
+        watched: [...watched.keys()].filter((g) => goal === undefined || g === goal),
       },
     }),
     inFlight: (goal) => [...(inFlight.get(goal) ?? [])],
