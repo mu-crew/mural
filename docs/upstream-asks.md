@@ -20,14 +20,21 @@ Recorded 2026-11-27, against `mu` 5.7.0 and `murmur` 3.0 in `/Users/mtrojer/hack
 | 10 | mu | `task close --if-ready` fails on a rejected required blocker; `--why` / `--evidence` read stdin (fsj U3) | Bug: false `done` closes | Resolved in mu 6.0.0 (`68d7c999`..`13344230`, durable finding mark); **adopted (Slice 2)**: mural's Close is `mu task close --if-ready` with `--evidence -` / `--why -` on stdin; mural's guard no longer re-checks a rejected required blocker (`src/server/actions.ts`, `src/server/landing.ts`) |
 | 11 | mu | Transcript-settle delivery independent of shell `mu wait` cursors; `owed` kept across Esc (fsj U4) | Bug: 26.4% lost returns | Resolved in mu 6.0.0 (settle lane, `MU_WAIT_SETTLE`; changelog in `5b3b2d39`) |
 | 12 | pi | `pi --fork <src> --at-entry / --before-entry <id> --session-id <uuid>`, `originEntryId` in the header, prompt-1 flush (fsj U5) | Missing feature | Forwarded to pi as an external ask, with the requirement that a fork emits its own OSC 7577 resume record (Rex / vtmux restore) |
-| 13 | mu | Typed action context `{initiator, onBehalfOf, origin, actionId}` on register / spawn / note (fsj U6) | Missing provenance | Needs a design first (sync v3, shared with #14) |
-| 14 | mu | Typed `DecisionSet` + per-unit landing receipt, sync v3 (fsj U7) | Missing record | Needs a design first (sync v3, shared with #13) |
+| 13 | mu | Typed action context `{initiator, onBehalfOf, origin, actionId}` on register / spawn / note (fsj U6) | Missing provenance | Built on mu `feat/sync-v3` (action receipts, `readActionReceipt`); adopted on mural `feat/slice4` (S4a/S4b). Merge pending (see below) |
+| 14 | mu | Typed `DecisionSet` + per-unit landing receipt, sync v3 (fsj U7) | Missing record | Built on mu `feat/sync-v3` (`mu decision`, `mu landing`, `--import-legacy`); adopted on mural `feat/slice4` (S4c/S4d, `mural migrate-receipts` in S4e). Merge pending (see below) |
 | 15 | mu | Keep-driving settle entries carry the structured list of shown answers (`details.shown`) | Missing record: returns from settles are corroborated from text | Resolved in mu 6.0.1 (`d8315f6c`); mural reads `details.shown` (`fd3f886`) |
 | 16 | pi | Code mode records each nested tool's result id (e.g. `mu_delegate`'s `call_id`) in `details.calls[]` | Missing record: code-mode-issued calls have no caller turn | Open |
 | 17 | mu | `agent.close` op payload names the agent's workstream and incarnation (agent id) | Ambiguity: a namesake close in another workstream can't be told apart | Resolved (mu `bdf34628`, `readCloseRecord`); adopted in mural (exact-incarnation match; legacy closes keep the fallback) |
-| 18 | mu | Every `markDelegate` state change (`queued→refused`, `refused→queued`, `starting→running`) moves a workstream's `latestSeq` | Missing signal: snapshot readers can't see these transitions | Open |
+| 18 | mu | Every `markDelegate` state change (`queued→refused`, `refused→queued`, `starting→running`) moves a workstream's `latestSeq` | Missing signal: snapshot readers can't see these transitions | Built on mu `feat/sync-v3` (`delegate-state` ops, capture revision 10); adopted on mural `feat/slice4`. Merge pending (see below) |
 | 19 | mu | `listSessionRoles` also reports sessions whose ops carry no `actor_role` (`role: null`) | Missing read API: "no role recorded" needs a payload-loading `listLogs` scan | Resolved (mu `3ed61a91`, `includeUnrecorded`); adopted in mural (`listLogs` scan deleted) |
-| 20 | mu | `task.claim` op payload names the claimant's workstream | Ambiguity: a reaped claimant's worktree can't be pinned to one workstream | Open; mural probes every registry row of the claimant's name made at or before the claim (refuses more, never less) |
+| 20 | mu | `task.claim` op payload names the claimant's workstream | Ambiguity: a reaped claimant's worktree can't be pinned to one workstream | Built on mu `feat/sync-v3` (`agent_workstream` on the claim delta); adopted on mural `feat/slice4` (S4a: local claims only, scoped probe). Older claims keep the conservative namesake probe. Merge pending (see below) |
+
+**Sync v3 / Slice 4 (2026-11-30).** #13, #14, #18 and #20 are built on mu branch `feat/sync-v3`
+(schema 15, capture revision 10, segment writer v3; [design](design/sync-v3-slice4-spec.md)) and
+adopted on mural branch `feat/slice4`. Neither branch is merged. mu's schema bump waits for a
+coordinated merge with the `hooks-channel-on-osc` Stop-recorder table, and mural's branch
+follows it. Until then mu `main` and mural `main` keep the behaviour described in the entries
+below.
 
 Status updated 2026-11-27 against mu main `a3003d25` and murmur main `61d4824`, neither
 published to npm yet. mural uses the SDKs through `file:` links to the sibling repos and the
@@ -259,7 +266,7 @@ Recorded from the approved [fork / split / join spec](design/fork-split-join-spe
 - **#11 (U4) mu settle delivery.** 26.4% of delegate calls never settle into the caller transcript: shell `mu wait` consumes `wait_cursors` and Esc wipes `owed`. Ask: decouple the transcript acknowledgement from shell waits and keep `owed` across Esc. mural today: `⇠` only on observed entries.
 - **#12 (U5) pi entry-level fork.** Stock RPC `fork` only cuts before a user message, in its own process, and writes no file for prompt-1 forks. Ask: `pi --fork <src> [--at-entry <id> | --before-entry <id>] --session-id <uuid>`, with `originEntryId` + position in the child header and prompt-1 forks flushed. ~~mural today: whole-session fork only; historical branches read-only.~~ **Not needed (2026-11-29):** mural Slice 3 forks at / before any entry and continues historical branches through `mu agent navigate` (pi's own `navigateTree` over mu's ctl socket); see the spec's Amendments.
 - **#13 (U6) mu typed action context.** mural can only pass `--caller mural:<id>` and `--author mural`. Ask: `{initiator, onBehalfOf, origin, actionId}` on register / spawn / note, exposed on the receipt read surface.
-- **#14 (U7) mu typed DecisionSet.** Ask: a validated decision record (`kept ∪ dropped ∪ deferred = candidates`, `supersedes`, per-unit `source_sha → landed_sha`), synced in segment v3. mural today: dashed `JOIN [v1]` / `LANDED [v1]` notes, migrated when it lands.
+- **#14 (U7) mu typed DecisionSet.** Ask: a validated decision record (`kept ∪ dropped ∪ deferred = candidates`, `supersedes`, per-unit `source_sha → landed_sha`), synced in segment v3. mural today: dashed `JOIN [v1]` / `LANDED [v1]` notes, migrated when it lands. **Built (2026-11-30, merge pending):** #13 and #14 are mu `feat/sync-v3`, adopted on mural `feat/slice4`. The legacy notes are imported by `mural migrate-receipts` (dry run by default; `JOIN [v1]` all or nothing per set, `LANDED [v1]` per receipt).
 
 ## 15. mu: keep-driving settles carry no structured `shown` list
 
@@ -303,6 +310,8 @@ Recorded from the approved [fork / split / join spec](design/fork-split-join-spe
 
 **Verify.** `markDelegate(c, "refused")` on a queued call advances the call's workstream `latestSeq`.
 
+**Built (2026-11-30, merge pending)** on mu `feat/sync-v3`: a `delegate-state` op (`queued`, `starting`, `running`, `refused`) under the call task's key moves `latestSeq`. Adopted on mural `feat/slice4`.
+
 ## 19. mu: `listSessionRoles` skips ops without a role
 
 **What breaks.** `listSessionRoles` (`src/logs.ts`) filters `actor_role IS NOT NULL`. A session whose ops all predate `actor_role` (capture revision < 8), or whose ops mu did not tag (a plain note from a human-started session), is missing from the result, the same as a session with no mu ops. Those are different claims: the first is a mu actor whose role mu did not record, the second is not a mu actor.
@@ -329,3 +338,5 @@ scan and its first-read payload load are gone.
 **Ask.** Add the claimant's `workstream` to the `task.claim` payload (or keep a durable incarnation → workstream record past reap).
 
 **Verify.** `claimTask(t, {agentName: "worker-1", agentWorkstream: "x"})` writes a claim op that names `x`.
+
+**Built (2026-11-30, merge pending)** on mu `feat/sync-v3`: a claim that sets `owner_id` records `agent_workstream`. Adopted on mural `feat/slice4` (S4a). `readClaimWorktrees` looks at local claims only, probes the reaped claimant's own workstream, and keeps the namesake probe for older claims.

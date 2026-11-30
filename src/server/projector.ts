@@ -206,6 +206,9 @@ export interface Projector {
   landingWriteMode(): Promise<RecordWriteMode>;
   /** `mu landing record`, serialised on the unit. */
   recordLanding(spec: LandingSpec): Promise<ActionResult>;
+  /** mu's action receipt journal (SDK `readActionReceipt`), read at call time; unreadable when
+   *  the mu adapter has no reader. An unpinned fork's Retry consults it (slice 4 §5). */
+  readActionReceipt?: NonNullable<MuAdapter["readActionReceipt"]>;
   model(target: ActionTarget, model: string, effort?: string): Promise<ActionResult>;
   /** Move a live pi agent to an entry (pi /tree), then send `text` there: `mu agent navigate`. */
   navigate(target: ActionTarget, entryId: string, text?: string): Promise<ActionResult>;
@@ -1787,6 +1790,12 @@ export function createProjector(o: ProjectorOptions): Projector {
       o.actions.decisionCapabilities(await (o.mu.readRecordCapabilities?.() ?? NO_TYPED)),
     recordLanding: (spec) =>
       serial(`task:${spec.workstream}/${spec.unit}`, () => o.actions.recordLanding(spec)),
+    readActionReceipt: (actionId) =>
+      o.mu.readActionReceipt?.(actionId) ??
+      Promise.resolve({
+        health: { status: "version_mismatch", message: "this mu adapter has no receipt reader" },
+        data: null,
+      }),
     model: (t, model, effort) => serial(targetKey(t), () => o.actions.model(t, model, effort)),
     navigate: (t, entryId, text) =>
       serial(targetKey(t), () => o.actions.navigate(t, entryId, text)),

@@ -745,6 +745,8 @@ export function createApp(opts: AppOptions): Hono {
   const split = opts.split;
   registerForkRoutes(app, {
     git,
+    // mu's action journal for every fork, pinned or not (a pinned fork's fence lends its own).
+    ...(projector.readActionReceipt ? { readActionReceipt: projector.readActionReceipt } : {}),
     ...opts.fork,
     projector,
     ...(split
