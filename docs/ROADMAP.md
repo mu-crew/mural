@@ -121,7 +121,7 @@ Shipped from dogfooding v0.4.0 on the `mural-demo` playground and live crews.
     delivers an Escape that pi ignores mid-tool, so mural reports it as unconfirmed
     (upstream ask #7).
 
-## v0.5 (planned): fork / split / join
+## v0.5.0 (released 2026-11-30): fork / split / join
 
 Approved design: [`docs/design/fork-split-join-spec.md`](design/fork-split-join-spec.md) (tournament, refutations and council in [`design/fsj-tournament/`](design/fsj-tournament/)).
 
@@ -132,7 +132,7 @@ Approved design: [`docs/design/fork-split-join-spec.md`](design/fork-split-join-
 - **Slice 1b (done 2026-11-29):** smoke-gated on Rex and tmux; Next set cards + `J`; `L` inside Join Review; `f` whole-session fork (N arms, `LAUNCH [v1]`, idempotent retry, Context shelf); `s` waves (`mural:<id>`, per-part `delegate:` slots, bounded runner) and subtasks (diamond-wired, worktrees default-on, capped); `p` Promote (never auto-dispatched); `R` relay (`RELAY [v1]`).
 - **Slice 2 (done 2026-11-28):** Close runs `mu task close --if-ready` (U3; mu's `skipped: not_ready` is shown as refused); mural's guard keeps waves, launched slots and merge landing, re-run on the server for every close; the Slice 1a known issues are fixed; U2 close landing is read by the ladder; U4/#15 settles are read structurally. U1's op-level `actor_session` needed no mural deletion: mural reads each call's caller turn from transcripts, and the op session adds to that.
 - **Slice 3 (done 2026-11-29, no pi change):** built on `mu agent navigate` (pi's own `navigateTree` over mu's ctl socket) instead of pi ask #12. Entry-level fork: an arm at any entry other than the active leaf, or before a user prompt, is spawned without `--send` and moved with `mu agent navigate --entry <id> --send -`; the child's fork point is read off its own branch (`forkedFrom.nodeId`, or `atRoot` for prompt 1), the Goal observes the arm "at" or "before" the LAUNCH entry, and inherited answers never count as the arm's. Prompt Rail ⋯ → Fork from here and `f` on any selected turn; a historical `/tree` branch offers Continue here (live idle pi agent) and Fork from here. Spec Amendments 2026-11-29; `test/s3-*.test.ts*`.
-- **Slice 4 (built 2026-11-30, pending a coordinated merge):** mu sync v3 ([`design/sync-v3-slice4-spec.md`](design/sync-v3-slice4-spec.md)) is built on mu branch `feat/sync-v3` (schema 15, capture revision 10, segment writer v3) and adopted on mural branch `feat/slice4`. Neither is merged: mu's schema bump has to be coordinated with the `hooks-channel-on-osc` Stop-recorder table first (one combined bump, or the next free number), and mural follows mu. What mural adopts:
+- **Slice 4 (done 2026-11-30, mural 0.5.0 on mu 7.0.0):** mu sync v3 ([`design/sync-v3-slice4-spec.md`](design/sync-v3-slice4-spec.md); schema 15, capture revision 10, segment writer v3, combined with the `hooks-channel-on-osc` tables). What mural adopts:
   - S4a: the SDK/CLI adapter for typed records, declared action context and #20 claimant scope.
   - S4b: tagged LAUNCH / register / spawn actions; Retry reuses the same action id and consults mu's receipt journal (also for unpinned forks); no replay promise across a mural restart.
   - S4c: typed decisions in Goal, Join and Next, with legacy JOIN notes dashed.
