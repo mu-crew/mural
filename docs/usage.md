@@ -2,13 +2,14 @@
 
 ## Start
 
-Use Node 22.14 or newer (below 27). Install the release with the latest `mu` and `murmur` CLIs:
+Use Node 22.14 or newer (below 27). Install the three CLIs from npm:
 
 ```sh
-npm install -g @mu-crew/mu @mu-crew/murmur \
-  https://github.com/mu-crew/mural/releases/download/v0.5.1/mu-crew-mural-0.5.1.tgz
+npm install -g @mu-crew/mu @mu-crew/murmur @mu-crew/mural
 mural
 ```
+
+If `mu` and `murmur` are already on `PATH`, install only `@mu-crew/mural`.
 
 Start from a normal terminal, not an agent sandbox. Waves, forks, and subtask dispatch require pi. Forks and workers use the tmux or Rex backend used to start mural. To run from source instead, run `npm ci`, `npm run build`, and `node dist/cli.js` in the checkout. No sibling checkouts are needed.
 

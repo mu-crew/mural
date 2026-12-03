@@ -18,11 +18,10 @@ From a Goal, split a question into a **wave** of independent delegate calls, or 
 
 ## Run it
 
-Use Node 22.14–26. Install the CLI tools and the mural release tarball, then start mural from a regular terminal:
+Use Node 22.14–26. Install the three CLIs from npm, then start mural from a regular terminal:
 
 ```sh
-npm install -g @mu-crew/mu @mu-crew/murmur \
-  https://github.com/mu-crew/mural/releases/download/v0.5.1/mu-crew-mural-0.5.1.tgz
+npm install -g @mu-crew/mu @mu-crew/murmur @mu-crew/mural
 mural
 ```
 
