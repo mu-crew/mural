@@ -1,0 +1,68 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 340" width="720" height="340" role="img" aria-labelledby="title desc">
+  <title id="title">Split into a wave or subtasks</title>
+  <desc id="desc">A wave asks two delegates in parallel and groups their answers for review. Subtasks are required work: pack-check waits for pack-draft, and both block the Goal.</desc>
+  <style>
+    .background { fill: #f4f6fb; }
+    .label { fill: #172745; }
+    .detail { fill: #435876; }
+    .rule { stroke: #c3cddd; }
+    .edge { stroke: #536888; }
+    .tip { fill: #536888; }
+    .wave { fill: #f1e8fa; stroke: #8861a3; }
+    .task { fill: #e9effa; stroke: #6880a7; }
+    @media (prefers-color-scheme: dark) {
+      .background { fill: #111827; }
+      .label { fill: #eff4ff; }
+      .detail { fill: #c3d2ec; }
+      .rule { stroke: #3e4d66; }
+      .edge { stroke: #8297bb; }
+      .tip { fill: #8297bb; }
+      .wave { fill: #302349; stroke: #946ab3; }
+      .task { fill: #1c2940; stroke: #6880a7; }
+    }
+  </style>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path class="tip" d="M 0 0 L 10 5 L 0 10 Z"/>
+    </marker>
+  </defs>
+  <rect class="background" width="720" height="340" rx="12"/>
+  <path class="rule" d="M 24 185 H 696"/>
+  <g class="edge" fill="none" stroke-width="2" marker-end="url(#arrow)">
+    <path d="M 180 105 H 201 Q 222 105 222 85 H 255"/>
+    <path d="M 180 105 H 201 Q 222 105 222 134 H 255"/>
+    <path d="M 460 85 H 486 Q 511 85 511 105 H 536"/>
+    <path d="M 460 134 H 486 Q 511 134 511 105 H 536"/>
+    <path d="M 180 270 H 274"/>
+    <path d="M 442 270 H 536"/>
+    <path d="M 102 291 V 298 Q 102 311 117 311 H 603 Q 618 311 618 296"/>
+  </g>
+  <g class="wave">
+    <rect x="24" y="84" width="156" height="42" rx="20"/>
+    <rect x="259" y="66" width="201" height="38" rx="19"/>
+    <rect x="259" y="115" width="201" height="38" rx="19"/>
+    <rect x="540" y="84" width="156" height="42" rx="20"/>
+  </g>
+  <g class="task">
+    <rect x="24" y="249" width="156" height="42" rx="6"/>
+    <rect x="278" y="249" width="164" height="42" rx="6"/>
+    <rect x="540" y="249" width="156" height="42" rx="6"/>
+  </g>
+  <g class="label" font-family="system-ui, sans-serif" font-size="16">
+    <text x="24" y="36" font-weight="bold">Wave: gather advice</text>
+    <text x="24" y="222" font-weight="bold">Subtasks: assign required work</text>
+    <g text-anchor="middle">
+      <text x="102" y="111">Ask in parallel</text>
+      <text x="360" y="91">Sunny plan</text>
+      <text x="360" y="140">Rain fallback</text>
+      <text x="618" y="111">Review set</text>
+      <text x="102" y="276">pack-draft</text>
+      <text x="360" y="276">pack-check</text>
+      <text x="618" y="276">Picnic Goal</text>
+    </g>
+    <g class="detail" font-size="13">
+      <text x="24" y="169">Answers are linked to the Goal, not added as required tasks.</text>
+      <text x="24" y="330">The check waits for the draft. Both tasks block the Goal.</text>
+    </g>
+  </g>
+</svg>
