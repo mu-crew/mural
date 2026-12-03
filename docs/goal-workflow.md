@@ -23,7 +23,7 @@ Launch registers the calls. Watch the set on the Goal for answers or failures. W
 
 ## Assign work: subtasks
 
-Use **Split → subtasks** when you know what needs doing. In the same form, `after` names a prerequisite. Mural starts workers in separate Git worktrees for ready tasks, up to its configured cap.
+Use **Split → subtasks** when you know what needs doing. In the same form, `after` names a prerequisite. The split starts workers in separate Git worktrees for ready tasks, up to its configured cap.
 
 ```text
 pack-draft: Draft a four-item packing list and put it in the task report
@@ -48,6 +48,6 @@ Open **Join review** beside a set. Pin two previews with `Enter` if a comparison
 
 ![Join Review records a decision; promoting, relaying, and closing are separate actions](images/join-review.svg)
 
-Close the Goal when the required work is done. Mural checks the linked launches and landing evidence; mu checks task readiness. For code, a worker closing a task and its commits reaching the target branch are different events. Use **Attest landed** when you need to verify and record that a change is on the target ref. Join Review does not merge code or close tasks.
+Close the Goal when the required work is done. Before closing, mural checks linked launches and landing evidence; mu checks task readiness. For code, a worker closing a task and its commits reaching the target branch are different events. Use **Attest landed** when you need to verify and record that a change is on the target ref. Join Review does not merge code or close tasks.
 
 If you already know the work and its dependencies, go straight to tasks. Use a wave to compare opinions, or a fork to see what changes when you change the prompt.

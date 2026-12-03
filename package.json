@@ -1,10 +1,20 @@
 {
   "name": "@mu-crew/mural",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "description": "Localhost web control plane over mu and murmur: attention triage, workstream DAG, rich thread viewer.",
   "type": "module",
   "license": "MIT",
-  "private": true,
+  "repository": "https://github.com/mu-crew/mural.git",
+  "files": [
+    "dist",
+    "docs/usage.md",
+    "docs/goal-workflow.md",
+    "docs/images"
+  ],
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  },
   "engines": {
     "node": ">=22.14 <27"
   },
@@ -13,6 +23,7 @@
   },
   "scripts": {
     "build": "tsup && vite build",
+    "prepack": "npm run build",
     "dev": "vite",
     "test": "vitest run",
     "lint": "biome check src test *.config.ts package.json tsconfig.json biome.json",
@@ -23,8 +34,8 @@
   "dependencies": {
     "@dagrejs/dagre": "^3.0.0",
     "@hono/node-server": "^1.19.0",
-    "@mu-crew/mu": "file:../mu",
-    "@mu-crew/murmur": "file:../murmur",
+    "@mu-crew/mu": "latest",
+    "@mu-crew/murmur": "latest",
     "@xyflow/react": "^12.8.0",
     "better-sqlite3": "^13.0.3",
     "commander": "^15.0.0",

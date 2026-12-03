@@ -2,7 +2,6 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
-import { settleBody } from "../node_modules/@mu-crew/mu/extension/settle-events.js";
 import {
   findDelegateSessionFile,
   legacySessionKey,
@@ -377,7 +376,7 @@ describe("extractCallLinks", () => {
   });
 });
 
-describe("keep-driving deliveries (mu's own settleBody)", () => {
+describe("keep-driving deliveries", () => {
   const A = `pi:${U1}:2524ed-1`;
   const B = `pi:${U1}:2524ed-2`;
   const C = `pi:${U1}:2524ed-3`;
@@ -394,46 +393,22 @@ describe("keep-driving deliveries (mu's own settleBody)", () => {
       details: { call_id: id, task: `scratch/${task}` },
     }),
   ];
-  type Row = { callId: string; task: string; workstream: string; state: string; wave?: string };
-  /** The keep-driving entry exactly as mu's nudge.ts words it around `settleBody`. */
-  const settle = async (rows: Row[], events: string[], reports: Record<string, string>) => {
-    const ok = (data: Record<string, unknown>) => ({ ok: true, data });
-    const body = await settleBody(
-      {
-        wait: async () => ({
-          code: 1,
-          stdout: JSON.stringify({ ok: false, error: "WaitNothingError" }),
-          stderr: "",
-        }),
-        mu: async (args) => {
-          if (args[0] === "delegates" && args[1] === "show")
-            return ok({ call: rows.find((r) => r.callId === args[2]) });
-          if (args[0] === "delegates" && args[1] === "list")
-            return ok({ items: rows.filter((r) => r.wave === args[3]) });
-          if (args[0] === "task" && args[1] === "notes") {
-            const r = rows.find((x) => x.task === args[2]);
-            return ok({ items: [{ kind: "report", content: reports[r?.callId ?? ""] ?? "" }] });
-          }
-          return undefined;
-        },
-        aborted: () => false,
-      },
-      { events: events.map((id) => ({ kind: "delegate", ref: `delegate:${id}` })) },
-      "Work you own is still running, so the settle ran `mu wait --ready` for you.",
-      new Set(),
-    );
-    const content = ["[mu] keep driving", "", ...body.head, ...body.blocks.flatMap((b) => ["", b])];
-    return { shown: body.shown, content: content.join("\n") };
-  };
-  const row = (callId: string, task: string, state = "done", wave?: string): Row => ({
-    callId,
-    task,
-    workstream: "scratch",
-    state,
-    ...(wave ? { wave } : {}),
-  });
-  const quote = (id: string, task: string) =>
-    `My answer.\n\nDelegate answer: call ${id}, task scratch/${task}, done.\nquoted from elsewhere`;
+  // Transcript fixtures in mu's settle format. The published SDK doesn't expose its formatter.
+  const head =
+    "[mu] keep driving\n\nWork you own is still running, so the settle ran `mu wait --ready` for you.";
+  const answer = (id: string, task: string) =>
+    `Delegate answer: call ${id}, task scratch/${task}, done.`;
+  const legacy = `${head}\n\n${answer(A, "delegate_a_1")}\na\n\n${answer(B, "delegate_b_1")}\nb`;
+  const wave = `${head}\n\nWave w1: 0/3 CONFIRMED, 0 REFUTED, 3 UNVERIFIED, 0 pending, 0 refused.
+- scratch/delegate_a_1: done (call ${A})
+- scratch/delegate_b_1: done (call ${B})
+- scratch/delegate_c_1: done (call ${C})
+
+${answer(A, "delegate_a_1")}
+My answer.
+
+${answer(C, "delegate_c_1")}
+quoted from elsewhere`;
   const linksFor = (content: string, details?: unknown) =>
     extractCallLinks([
       ...issue("tc1", A, "delegate_a_1", "a1", null),
@@ -451,37 +426,20 @@ describe("keep-driving deliveries (mu's own settleBody)", () => {
   const returned = (calls: ReturnType<typeof linksFor>) =>
     calls.filter((c) => c.returnEntryId === "k1").map((c) => c.callId);
 
-  it("a wave summary listing an unshown finished sibling never marks it returned", async () => {
-    const rows = [
-      row(A, "delegate_a_1", "done", "w1"),
-      row(B, "delegate_b_1", "done", "w1"),
-      row(C, "delegate_c_1", "done", "w1"),
-    ];
-    const s = await settle(rows, [A], { [A]: quote(C, "delegate_c_1") });
-    expect(s.shown).toEqual([A]);
-    expect(s.content).toContain(`(call ${C})`);
-    expect(returned(linksFor(s.content))).not.toContain(C);
-    expect(returned(linksFor(s.content, { shown: s.shown }))).toEqual([A]);
+  it("a wave summary listing an unshown finished sibling never marks it returned", () => {
+    expect(returned(linksFor(wave))).toEqual([]);
+    expect(returned(linksFor(wave, { shown: [A] }))).toEqual([A]);
   });
 
-  it("a legacy entry with answer headers and no structured list marks nothing returned", async () => {
-    const s = await settle([row(A, "delegate_a_1"), row(B, "delegate_b_1")], [A, B], {
-      [A]: "a",
-      [B]: "b",
-    });
-    expect(s.content).toContain(`Delegate answer: call ${A}, task scratch/delegate_a_1, done`);
-    const calls = linksFor(s.content);
+  it("a legacy entry with answer headers and no structured list marks nothing returned", () => {
+    const calls = linksFor(legacy);
     expect(returned(calls)).toEqual([]);
     expect(calls.every((c) => c.returnEntryId === undefined && c.verdict === undefined)).toBe(true);
   });
 
-  it("a structured shown list on the entry is the only delivery record", async () => {
-    const s = await settle([row(A, "delegate_a_1"), row(B, "delegate_b_1")], [A, B], {
-      [A]: "a",
-      [B]: "b",
-    });
-    expect(returned(linksFor(s.content, { shown: [A] }))).toEqual([A]);
-    expect(returned(linksFor(s.content, { calls: [B] }))).toEqual([B]);
+  it("a structured shown list on the entry is the only delivery record", () => {
+    expect(returned(linksFor(legacy, { shown: [A] }))).toEqual([A]);
+    expect(returned(linksFor(legacy, { calls: [B] }))).toEqual([B]);
   });
 });
 

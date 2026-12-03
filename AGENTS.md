@@ -6,6 +6,6 @@ Rules: never raw SQL against mu/murmur DBs (SDK reads, CLI writes); never paper 
 
 ## Gates
 
-- Install: `npm install --registry=https://registry.npmjs.org` is flaky; use `npm install --registry=https://registry.npmmirror.com` (also set in `.npmrc`). `@mu-crew/mu` / `@mu-crew/murmur` are `file:` deps on sibling repos in `/Users/mtrojer/hacking/crew/` (build them first).
+- Install: `npm ci` uses the mirror in `.npmrc`. The mu and murmur SDKs come from npm; some tests also use the installed `mu` CLI on `PATH`.
 - `npm run check` = `typecheck` (tsc) + `lint` (biome check) + `test` (vitest run) + `build` (tsup + vite build). Must exit 0.
 - `npm run lint:fix` to autoformat.

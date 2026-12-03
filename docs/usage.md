@@ -1,14 +1,16 @@
-# Using Mural
+# Using mural
 
 ## Start
 
-Mural currently runs from a checkout. Use Node 22.14 or newer (below 27), with `mu` 7.0+ and `murmur` 3.2+ on `PATH`. Build the sibling `../mu` and `../murmur` checkouts first; Mural links their SDKs locally. Start it from a normal terminal, not an agent sandbox. Waves, forks, and subtask dispatch require pi. Forks and workers use the tmux or Rex backend Mural starts under.
+Use Node 22.14 or newer (below 27). Install the release with the latest `mu` and `murmur` CLIs:
 
 ```sh
-npm ci
-npm run build
-node dist/cli.js
+npm install -g @mu-crew/mu @mu-crew/murmur \
+  https://github.com/mu-crew/mural/releases/download/v0.5.1/mu-crew-mural-0.5.1.tgz
+mural
 ```
+
+Start from a normal terminal, not an agent sandbox. Waves, forks, and subtask dispatch require pi. Forks and workers use the tmux or Rex backend used to start mural. To run from source instead, run `npm ci`, `npm run build`, and `node dist/cli.js` in the checkout. No sibling checkouts are needed.
 
 Open [127.0.0.1:4317](http://127.0.0.1:4317). The server binds only to loopback. Use `--port <port>` to change the port or `--no-open` to skip opening the browser. `--split-cap <n>` limits concurrent wave calls and, separately, concurrent subtask workers (default 2 each).
 
