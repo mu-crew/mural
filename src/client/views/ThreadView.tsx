@@ -85,6 +85,7 @@ import { loadViewState, saveViewState } from "../lib/view-state";
 import {
   buildOutline,
   diffStats,
+  forkPointOf,
   groupTurns,
   hoistedDiffs,
   type OutlineEntry,
@@ -925,13 +926,14 @@ function ThreadBody({
   };
 
   const diffAvailable = !!pill && pill.files > 0;
-  // `f` forks from the active turn, else the viewed head (the active leaf: whole session); the
+  // `f` forks from the selected turn, deep-linked turn, or viewed head; the
   // Prompt Rail forks from a prompt and a historical branch from its leaf (Slice 3).
   const [forkAt, setForkAt] = useState<{ entry: string | null } | null>(null);
   const forkEntry = (() => {
     const it = activeItemIdx >= 0 ? rendered[activeItemIdx] : undefined;
-    const t = it ? (it.kind === "work_run" ? it.turns[it.turns.length - 1] : it.turn) : undefined;
-    return t?.id ?? viewLeaf;
+    if (it) return forkPointOf(it);
+    const linkedEntry = turn ? entryIdOf(turn) : null;
+    return linkedEntry && path.some((n) => n.id === linkedEntry) ? linkedEntry : viewLeaf;
   })();
   // Re-registered each render so the handler sees current state. Capture phase, so Esc
   // closes only the open overlay before App's (bubble) handler can close the thread.
@@ -1036,15 +1038,18 @@ function ThreadBody({
   const actionContext = (
     a: ThreadAnchor,
     item: ThreadActionContext["item"],
-    onComment?: () => void,
-    copyText?: string,
-  ) => (
-    <ThreadActionsMenu
-      context={{ ...a, item, capability: tree.capability, harness: tree.harness }}
-      onComment={onComment}
-      copyText={copyText}
-    />
-  );
+    opts: { onComment?: () => void; copyText?: string; entry?: string } = {},
+  ) => {
+    const entry = item.kind === "thread" ? forkEntry : (opts.entry ?? a.turnId);
+    return (
+      <ThreadActionsMenu
+        context={{ ...a, item, capability: tree.capability, harness: tree.harness }}
+        onComment={opts.onComment}
+        onFork={entry ? () => setForkAt({ entry }) : undefined}
+        copyText={opts.copyText}
+      />
+    );
+  };
   const threadAnchor: ThreadAnchor = {
     sessionKey,
     turnId: viewLeaf ?? "",
@@ -1110,13 +1115,15 @@ function ThreadBody({
       actions={actionContext(
         { ...anchor, turnId: n.id },
         { kind: "turn", id: n.id },
-        () =>
-          setPending({
-            anchor: { type: "turn", turnId: n.id },
-            quote: n.text.slice(0, 200) || n.role,
-            label: `Comment on ${n.role} turn`,
-          }),
-        formatTurnForCopy(n),
+        {
+          onComment: () =>
+            setPending({
+              anchor: { type: "turn", turnId: n.id },
+              quote: n.text.slice(0, 200) || n.role,
+              label: `Comment on ${n.role} turn`,
+            }),
+          copyText: formatTurnForCopy(n),
+        },
       )}
     />
   );
@@ -1193,7 +1200,13 @@ function ThreadBody({
         runningTool={runningTool}
         hidden={run.turns.length - shown.length}
         onToggle={() => setToggled((m) => ({ ...m, [run.id]: !expanded }))}
-        actions={actionContext(run.anchor, { kind: "work_run", id: run.id })}
+        actions={actionContext(
+          run.anchor,
+          { kind: "work_run", id: run.id },
+          {
+            entry: forkPointOf(run),
+          },
+        )}
         prominent={prominent}
       >
         {shown.map((t) => turnCard(t, run.anchor, undefined, true))}

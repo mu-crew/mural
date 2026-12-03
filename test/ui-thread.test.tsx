@@ -870,7 +870,7 @@ describe("ThreadDrawer", () => {
     const m = buildLineage(graph, "w/t1");
     expect(m.children.find((c) => c.key === "w/grand")?.depth).toBe(2);
   });
-  it("lists thread actions with fork disabled and write actions gated on a workstream", () => {
+  it("explains why a non-pi thread cannot fork", () => {
     const html = renderToStaticMarkup(
       <ThreadActionsMenu
         defaultOpen
@@ -879,13 +879,14 @@ describe("ThreadDrawer", () => {
           turnId: "a",
           item: { kind: "turn", id: "a" },
           capability: "tree",
-          harness: "pi",
+          harness: "claude",
         }}
+        onFork={() => {}}
       />,
     );
     expect(html).toContain('data-action-id="copy_link"');
     expect(html).toMatch(/data-action-id="fork_branch"[^>]*disabled/);
-    expect(html).toContain("Fork arrives in a later release");
+    expect(html).toContain("Forking requires a pi transcript");
   });
 });
 

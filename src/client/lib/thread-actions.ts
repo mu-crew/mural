@@ -1,4 +1,4 @@
-// Thread Actions registry (Spike 0.2-A §6). Write actions open a WriteModal; fork stays disabled.
+// Thread Actions registry. Write actions open a WriteModal; fork opens the thread’s ForkDialog.
 import type { ConversationTree } from "../../shared/types";
 import type { WriteKind } from "../components/WriteModals";
 import { copyText } from "./clipboard";
@@ -27,8 +27,6 @@ export interface ThreadAction {
   /** Opens this write modal instead of running. */
   write?: WriteKind;
 }
-
-const FUTURE = { ok: false, reason: "Fork arrives in a later release" } as const;
 
 const needsWorkstream: ThreadAction["enabled"] = (c) =>
   c.workstream ? { ok: true } : { ok: false, reason: "This thread is not bound to a workstream" };
@@ -67,7 +65,14 @@ export const THREAD_ACTIONS: ThreadAction[] = [
       await copyText(c.sessionKey);
     },
   },
-  { id: "fork_branch", label: "Fork branch from here", enabled: () => FUTURE },
+  {
+    id: "fork_branch",
+    label: "Fork branch from here",
+    enabled: (c) =>
+      c.harness === "pi" && c.capability !== "pane_only"
+        ? { ok: true }
+        : { ok: false, reason: "Forking requires a pi transcript" },
+  },
   {
     id: "promote_to_task",
     label: "Promote branch → task…",

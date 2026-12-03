@@ -189,10 +189,10 @@ export function PromptRail({
     <nav
       aria-label="Prompt rail"
       data-prompt-rail
-      className="relative flex w-10 shrink-0 flex-col items-center gap-1.5 overflow-y-auto border-l border-zinc-800 py-2"
+      className="relative flex w-12 shrink-0 flex-col items-center gap-1.5 overflow-y-auto border-l border-zinc-800 py-2"
     >
       {markers.map((m) => (
-        <div key={m.id} className="group relative" data-prompt-anchor={m.id}>
+        <div key={m.id} className="group relative pl-4" data-prompt-anchor={m.id}>
           <button
             type="button"
             title={m.preview}
@@ -286,7 +286,7 @@ export function PromptRail({
               setForkOpen(null);
               setMenu(menu === m.id ? null : m.id);
             }}
-            className="absolute -left-4 top-0 hidden h-5 w-4 text-[10px] text-zinc-500 group-hover:block"
+            className="absolute left-0 top-0 h-6 w-4 rounded text-xs text-zinc-400 hover:bg-zinc-700 hover:text-white focus-visible:outline focus-visible:outline-sky-400"
           >
             ⋯
           </button>
@@ -301,7 +301,11 @@ export function PromptRail({
                 role="menuitem"
                 data-rail-fork
                 disabled={!onFork}
-                title="Fork new arms that re-ask from just before this prompt (f)"
+                title={
+                  onFork
+                    ? "Fork new arms that re-ask from just before this prompt (f)"
+                    : "Forking from a prompt requires a pi conversation"
+                }
                 onClick={() => {
                   setMenu(null);
                   onFork?.(m.id);

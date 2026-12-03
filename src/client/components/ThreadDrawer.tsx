@@ -414,6 +414,7 @@ export function ThreadDrawer({
 export function ThreadActionsMenu({
   context,
   onComment,
+  onFork,
   copyText,
   defaultOpen = false,
   post,
@@ -421,6 +422,7 @@ export function ThreadActionsMenu({
   context: ThreadActionContext;
   post?: (path: string, body: unknown) => Promise<ActionResult>;
   onComment?: (() => void) | undefined;
+  onFork?: (() => void) | undefined;
   /** Markdown for the "Copy turn" item. */
   copyText?: string | undefined;
   defaultOpen?: boolean;
@@ -472,16 +474,22 @@ export function ThreadActionsMenu({
           )}
           {THREAD_ACTIONS.map((a) => {
             const en = a.enabled(context);
+            const unavailable = en.ok
+              ? a.id === "fork_branch" && !onFork
+                ? "No transcript entry to fork from"
+                : undefined
+              : en.reason;
             return (
               <button
                 type="button"
                 role="menuitem"
                 key={a.id}
                 data-action-id={a.id}
-                disabled={!en.ok}
-                title={en.ok ? undefined : en.reason}
+                disabled={unavailable !== undefined}
+                title={unavailable}
                 onClick={() => {
-                  if (a.write) setWrite(a.write);
+                  if (a.id === "fork_branch") onFork?.();
+                  else if (a.write) setWrite(a.write);
                   else void a.run?.(context);
                   setOpen(false);
                 }}

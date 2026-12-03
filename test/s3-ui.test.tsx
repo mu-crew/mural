@@ -59,6 +59,15 @@ describe("Prompt Rail: fork from any prompt", () => {
     expect(q("[data-fork-position]")?.textContent).toMatch(/before user prompt e3/);
     expect(q("[data-source]")?.textContent).toContain("@ e3");
     expect(q("[data-fork-refused]")).toBeNull();
+    const submit = q("[data-fork-submit]") as HTMLButtonElement;
+    const requirement = () =>
+      document.getElementById(submit.getAttribute("aria-describedby") ?? "");
+    expect(submit.disabled).toBe(true);
+    expect(requirement()?.textContent).toContain("workstream");
+    await type("Workstream", "w");
+    await type("Arms", "1");
+    expect(submit.disabled).toBe(true);
+    expect(requirement()?.textContent).toContain("Arm 1");
     await submitFork();
     expect(spawned).toHaveLength(1);
     expect(navigated.map((n) => [n.entryId, n.prompt])).toEqual([["e3", "try A"]]);
@@ -85,6 +94,47 @@ describe("Prompt Rail: fork from any prompt", () => {
     await key("Escape");
     expect(q("[data-rail-fork]")).toBeNull();
     expect(q("[data-prompt-rail]")).not.toBeNull();
+  });
+});
+
+describe("Thread actions menu", () => {
+  it("forks from the prompt whose actions menu was opened", async () => {
+    forkStack({ linked: false, deep: true });
+    await openThread();
+    await click('[data-turn="e3"] [aria-label="Thread actions"]');
+    const item = q('[data-action-id="fork_branch"]') as HTMLButtonElement;
+    expect(item.disabled).toBe(false);
+    await click('[data-action-id="fork_branch"]');
+    await until(() => !!q("[data-fork-position]")?.textContent?.includes("before user prompt e3"));
+    expect(q('[data-action-id="fork_branch"]')).toBeNull();
+  });
+
+  it("forks from the last turn of a work run when using its menu", async () => {
+    forkStack({ linked: false, deep: true, workRun: true });
+    await openThread();
+    await click('[data-work-run="wr:r1"] [aria-label="Thread actions"]');
+    await click('[data-action-id="fork_branch"]');
+    expect(q("[data-source]")?.textContent).toContain("@ r2");
+  });
+
+  it("forks from the turn in a tool anchor when using the header menu", async () => {
+    forkStack({ linked: false, deep: true, workRun: true });
+    window.location.hash = `#/thread/${encodeURIComponent(`pi:${SRC}`)}?turn=r1:r1-read`;
+    await mount(<App />);
+    await until(() => !!q("[data-prompt-rail]"));
+    await click('[aria-label="Thread actions"]');
+    await click('[data-action-id="fork_branch"]');
+    expect(q("[data-source]")?.textContent).toContain("@ r1");
+  });
+
+  it("forks from the linked prompt when using the header menu", async () => {
+    forkStack({ linked: false, deep: true });
+    window.location.hash = `#/thread/${encodeURIComponent(`pi:${SRC}`)}?turn=e1`;
+    await mount(<App />);
+    await until(() => !!q("[data-prompt-rail]"));
+    await click('[aria-label="Thread actions"]');
+    await click('[data-action-id="fork_branch"]');
+    await until(() => !!q("[data-fork-position]")?.textContent?.includes("before user prompt e1"));
   });
 });
 

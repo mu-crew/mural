@@ -44,6 +44,8 @@ export function forkStack(o: {
   answered?: boolean;
   /** The source goes on past e2: e3 (user) -> e4 (assistant, the active leaf). */
   deep?: boolean;
+  /** Insert two tool-call turns in a work run before e4. */
+  workRun?: boolean;
   /** A historical /tree branch off e2 (b3 user -> b4 assistant), written before e3. */
   branch?: boolean;
   /** A historical /tree branch off e2 ending on an unanswered prompt (b3 user), before e3. */
@@ -67,6 +69,13 @@ export function forkStack(o: {
     parentId: "e2",
     timestamp: T,
   };
+  const toolTurn = (id: string, parentId: string) => ({
+    ...msg(id, parentId, "assistant", "Checking the plan"),
+    message: {
+      role: "assistant",
+      content: [{ type: "toolCall", id: `${id}-read`, name: "read", arguments: { path: "plan" } }],
+    },
+  });
   const srcEntries: {
     id: string;
     parentId: string | null;
@@ -81,7 +90,11 @@ export function forkStack(o: {
     ...(o.branchUser ? [msg("b3", "e2", "user", "unanswered idea")] : []),
     ...(o.custom ? [relayEntry] : []),
     ...(o.deep
-      ? [msg("e3", "e2", "user", "refine it"), msg("e4", "e3", "assistant", "refined plan")]
+      ? [
+          msg("e3", "e2", "user", "refine it"),
+          ...(o.workRun ? [toolTurn("r1", "e3"), toolTurn("r2", "r1")] : []),
+          msg("e4", o.workRun ? "r2" : "e3", "assistant", "refined plan"),
+        ]
       : []),
     ...(o.tail ? tailEntries(o.deep ? "e4" : "e2") : []),
   ];

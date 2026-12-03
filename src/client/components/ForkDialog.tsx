@@ -4,7 +4,7 @@
 // what they copy and which mux the panes land on, and reports each arm. A pinned fork's slots
 // stay "launch requested" (dashed) on the Goal until observed; an unpinned fork writes nothing
 // to mu and shows on this thread's Context shelf.
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import {
   DEFAULT_ARMS,
   type ForkContext,
@@ -220,6 +220,16 @@ export function ForkDialog({
   const max = ctx?.maxArms ?? 4;
   const wtMax = ctx?.maxWorktreeArms ?? 2;
   const arms = Array.from({ length: count }, (_, i) => prompts[i] ?? "");
+  const missingPrompt = arms.findIndex((p) => !p.trim());
+  const requirementId = useId();
+  const requirement =
+    !ctx || !entry || ctx.unforkable || ctx.entryUnknown || busy || result
+      ? null
+      : !workstream.trim()
+        ? "Enter a workstream to fork into."
+        : missingPrompt >= 0
+          ? `Enter a prompt for Arm ${missingPrompt + 1}.`
+          : null;
   const ready =
     !!ctx &&
     !!entry &&
@@ -227,8 +237,7 @@ export function ForkDialog({
     !ctx.entryUnknown &&
     !busy &&
     !result &&
-    workstream.trim() !== "" &&
-    arms.every((p) => p.trim() !== "") &&
+    requirement === null &&
     (!worktree || count <= wtMax);
 
   const send = async (body: ForkRequest & { requestId: string }) => {
@@ -453,6 +462,11 @@ export function ForkDialog({
             ))}
           </div>
         )}
+        {requirement && (
+          <p id={requirementId} role="status" className="text-zinc-300">
+            {requirement}
+          </p>
+        )}
         <div className="flex justify-end gap-2 pt-1">
           <button
             type="button"
@@ -475,6 +489,7 @@ export function ForkDialog({
           <button
             type="button"
             data-fork-submit
+            aria-describedby={requirement ? requirementId : undefined}
             disabled={!ready}
             onClick={submit}
             className="rounded border border-sky-600 px-2 py-0.5 text-sky-200 hover:bg-sky-900/40 disabled:opacity-40"
