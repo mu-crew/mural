@@ -18,7 +18,7 @@ From a Goal, split a question into a **wave** of independent delegate calls, or 
 
 ## Run it
 
-Use Node 22.14–26. Install the three CLIs from npm, then start mural from a regular terminal:
+Use Node 22.14–26. Install the three CLIs from npm (or Nix via `nix profile add github:mu-crew/mu github:mu-crew/murmur github:mu-crew/mural`; each also exposes `overlays.default`), then start mural from a regular terminal:
 
 ```sh
 npm install -g @mu-crew/mu @mu-crew/murmur @mu-crew/mural
