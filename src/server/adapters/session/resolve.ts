@@ -236,7 +236,7 @@ export function shellSplit(cmd: string): string[] | undefined {
 const EXECUTABLES: Record<string, string[]> = {
   pi: ["pi"],
   claude: ["claude"],
-  cursor: ["cursor-agent", "cursor"],
+  grok: ["grok", "agent-host"],
   codex: ["codex"],
 };
 
@@ -269,7 +269,7 @@ export function parseResumeCommand(
   };
   let v: string | undefined;
   if (harness === "pi") v = flag(["--session"]);
-  else if (harness === "claude" || harness === "cursor") v = flag(["--resume", "-r"]);
+  else if (harness === "claude" || harness === "grok") v = flag(["--resume", "-r"]);
   else if (harness === "codex") {
     // `resume` must be the subcommand: the first non-option token after `codex`.
     // Known value-taking options (space form) also consume their value.

@@ -580,7 +580,7 @@ describe("projector identity", () => {
   });
 
   it("uses pane: keys only when there is no uuid (pane_only / remote)", async () => {
-    const f = fakes({ panes: [pane({ pane: "%3", harness: "cursor" })] });
+    const f = fakes({ panes: [pane({ pane: "%3", harness: "grok" })] });
     const snap = await mkP(f).snapshot();
     expect(snap.agents[0]?.sessionKey).toBe("pane:h1:default:%3");
     expect(await mkP(f).session("pane:h1:default:%3")).toMatchObject({ ok: true });
@@ -588,11 +588,11 @@ describe("projector identity", () => {
 
   it("names the tmux server in pane: keys (rex, label)", async () => {
     const rex = fakes({
-      panes: [pane({ pane: "%3", server: { kind: "rex" }, harness: "cursor" })],
+      panes: [pane({ pane: "%3", server: { kind: "rex" }, harness: "grok" })],
     });
     expect((await mkP(rex).snapshot()).agents[0]?.sessionKey).toBe("pane:h1:rex:%3");
     const lab = fakes({
-      panes: [pane({ pane: "%3", server: { kind: "label", value: "x" }, harness: "cursor" })],
+      panes: [pane({ pane: "%3", server: { kind: "label", value: "x" }, harness: "grok" })],
     });
     expect((await mkP(lab).snapshot()).agents[0]?.sessionKey).toBe("pane:h1:label:x:%3");
   });

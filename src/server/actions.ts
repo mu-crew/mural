@@ -100,7 +100,7 @@ export const defaultExec: Exec = (file, args, opts) =>
 const NAME_RE = /^[a-z0-9_][a-z0-9_-]*$/; // never starts with "-" (would parse as a flag)
 const JUMP_RE = /^j1:[A-Za-z0-9_-]+$/;
 const CLIENT_RE = /^[A-Za-z0-9_./:@%+=,-]+$/;
-const HOOK_HARNESSES = new Set(["claude", "codex", "cursor", "cursor-agent", "muse"]);
+const HOOK_HARNESSES = new Set(["claude", "codex", "grok", "muse"]);
 const MAX_BUFFER = 1024 * 1024;
 const T_SEND = 20_000;
 const T_JUMP = 15_000;

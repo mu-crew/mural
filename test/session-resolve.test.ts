@@ -33,11 +33,11 @@ describe("parseResumeCommand", () => {
     });
     expect(parseResumeCommand("pi", "pi --session abc-123")).toEqual({ sessionId: "abc-123" });
   });
-  it("claude and cursor --resume uuid", () => {
+  it("claude and grok --resume uuid", () => {
     expect(parseResumeCommand("claude", "claude --resume 1b2c-3d")).toEqual({
       sessionId: "1b2c-3d",
     });
-    expect(parseResumeCommand("cursor", "cursor-agent --resume=1b2c")).toEqual({
+    expect(parseResumeCommand("grok", "grok --resume=1b2c")).toEqual({
       sessionId: "1b2c",
     });
   });
