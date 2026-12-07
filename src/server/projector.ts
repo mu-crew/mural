@@ -117,7 +117,7 @@ export interface ProjectorOptions {
   assetRoots?: string[];
   /** Locate a pi session file by session id; default scans the pi sessions dir. */
   resolveSessionFile?: (sessionId: string) => string | undefined;
-  /** Root of mu delegate session files; default `~/.local/state/mu5/delegate-sessions`. */
+  /** Root of mu delegate session files; default `~/.local/state/mu/delegate-sessions`. */
   delegateSessionsDir?: string;
   /** Attached tmux clients (name + activity) for jump; default `tmux list-clients`. */
   listClients?: () => Promise<{ name: string; activity: number }[]>;

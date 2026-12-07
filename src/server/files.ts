@@ -133,7 +133,7 @@ export function isTooBroadRoot(r: string, home: string = homedir()): boolean {
 export interface FilesOptions {
   /** Defaults to `~/.pi/agent`. */
   piAgentDir?: string;
-  /** Defaults to mu's state dir (`MU_DB_PATH` dir, `MU_STATE_DIR`, else `$XDG_STATE_HOME/mu5`). */
+  /** Defaults to mu's state dir (`MU_DB_PATH` dir, `MU_STATE_DIR`, else `$XDG_STATE_HOME/mu`). */
   stateDir?: string;
   env?: NodeJS.ProcessEnv;
   /** Defaults to `os.homedir()`. */
@@ -155,7 +155,7 @@ export function createFiles(opts: FilesOptions = {}): Files {
     opts.stateDir ??
     (env.MU_DB_PATH
       ? dirname(env.MU_DB_PATH)
-      : (env.MU_STATE_DIR ?? join(env.XDG_STATE_HOME || join(home, ".local", "state"), "mu5")));
+      : (env.MU_STATE_DIR ?? join(env.XDG_STATE_HOME || join(home, ".local", "state"), "mu")));
   const piDir = opts.piAgentDir ?? join(home, ".pi", "agent");
   const fixed = [
     ...["sessions", "skills", "prompts"].map((d) => join(piDir, d)),

@@ -70,7 +70,7 @@ export function uuidFromSessionFile(file: string | null | undefined): string | u
 }
 
 export const DELEGATE_SESSIONS_DEFAULT = (): string =>
-  join(homedir(), ".local", "state", "mu5", "delegate-sessions");
+  join(homedir(), ".local", "state", "mu", "delegate-sessions");
 
 const ls = (p: string): string[] => {
   try {
