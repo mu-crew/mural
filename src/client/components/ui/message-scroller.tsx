@@ -4,31 +4,56 @@ import {
   useMessageScrollerScrollable,
 } from "@shadcn/react/message-scroller";
 import { ArrowDown } from "lucide-react";
-import type { ComponentProps, ReactNode } from "react";
+import type { ComponentProps, ReactNode, Ref } from "react";
 import { cn } from "@/lib/utils";
 
 export { useMessageScroller, useMessageScrollerScrollable };
+
+type DataAttrs = { [K in `data-${string}`]?: string | undefined };
 
 export function MessageScroller({
   children,
   className,
   viewportClassName,
+  contentClassName,
+  viewportRef,
+  viewportProps,
   autoScroll = true,
   defaultScrollPosition = "end",
+  jump = true,
   ...props
 }: Omit<ComponentProps<typeof Scroller.Root>, "children"> & {
   children?: ReactNode;
   viewportClassName?: string;
+  contentClassName?: string;
+  /** Ref to the element that actually scrolls (the Viewport, not the Root). */
+  viewportRef?: Ref<HTMLDivElement>;
+  /** Extra props for the scrolling Viewport: `onScroll`, `data-*`, … */
+  viewportProps?: Omit<ComponentProps<typeof Scroller.Viewport>, "children" | "className" | "ref"> &
+    DataAttrs;
   autoScroll?: boolean;
-  defaultScrollPosition?: "start" | "end" | "last-anchor";
+  /** `false`: the host owns the initial scroll position (no landing on mount). */
+  defaultScrollPosition?: "start" | "end" | "last-anchor" | false;
+  /** Render the built-in jump-to-latest pill. */
+  jump?: boolean;
 }) {
   return (
-    <Scroller.Provider autoScroll={autoScroll} defaultScrollPosition={defaultScrollPosition}>
+    <Scroller.Provider
+      autoScroll={autoScroll}
+      // The library skips its landing scroll for a falsy value (null; its type omits it).
+      defaultScrollPosition={defaultScrollPosition || (null as never)}
+    >
       <Scroller.Root className={cn("relative flex min-h-0 flex-1 flex-col", className)} {...props}>
-        <Scroller.Viewport className={cn("min-h-0 flex-1 overflow-y-auto", viewportClassName)}>
-          <Scroller.Content className="flex flex-col gap-3">{children}</Scroller.Content>
+        <Scroller.Viewport
+          {...viewportProps}
+          ref={viewportRef}
+          className={cn("min-h-0 flex-1 overflow-y-auto", viewportClassName)}
+        >
+          <Scroller.Content className={cn("flex flex-col gap-3", contentClassName)}>
+            {children}
+          </Scroller.Content>
         </Scroller.Viewport>
-        <MessageScrollerJump />
+        {jump && <MessageScrollerJump />}
       </Scroller.Root>
     </Scroller.Provider>
   );

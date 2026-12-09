@@ -1,47 +1,28 @@
-import {
-  Component,
-  type ReactNode,
-  useCallback,
-  useContext,
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { navigateEntry } from "../../shared/fork";
 import type {
   ActionTarget,
   AgentRoleInfo,
   AgentTelemetry,
-  CommentAnchor,
   ConversationTree,
   RunningTool,
   SessionBinding,
-  ToolCall,
-  ToolCallDiff,
-  TurnNode,
   WorkGraph,
 } from "../../shared/types";
-import { AnsiText } from "../components/AnsiText";
 import { ArtifactPreview } from "../components/ArtifactPreview";
+import { AgentThread, type PendingComment } from "../components/ai-elements/agent-thread";
 import { BranchSwitcher } from "../components/BranchSwitcher";
 import { BreadcrumbBar, type Crumbs, DagContextStrip } from "../components/Breadcrumb";
 import { CommentBox, Composer } from "../components/Composer";
-import { DiffViewer } from "../components/DiffViewer";
 import { ForkDialog, ForkShelf } from "../components/ForkDialog";
-import { HtmlArtifactFrame } from "../components/HtmlArtifactFrame";
 import {
-  CodeBlock,
-  FileLinkButton,
   type FileLinks,
   FileLinksContext,
-  MarkdownBody,
   type TaskLinks,
   TaskLinksContext,
 } from "../components/Markdown";
 import { PromptRail } from "../components/PromptRail";
-import { RelayMark, ThreadReviewBar } from "../components/ReviewGestures";
+import { ThreadReviewBar } from "../components/ReviewGestures";
 import { TelemetryStrip } from "../components/TelemetryStrip";
 import {
   type ActiveTab,
@@ -52,7 +33,7 @@ import {
   ThreadDrawer,
 } from "../components/ThreadDrawer";
 import { RoleBadge } from "../components/Vocab";
-import { RunningToolPill, WorkRunCard } from "../components/WorkRunCard";
+import { RunningToolPill } from "../components/WorkRunCard";
 import { useWorktreeSummary, WorktreeDiffPanel } from "../components/WorktreeDiffPanel";
 import { useLiveSession } from "../hooks/useLiveSession";
 import {
@@ -60,7 +41,6 @@ import {
   collectArtifacts,
   type PreviewTarget,
   resolveHtmlBlock,
-  toolPath,
 } from "../lib/artifacts";
 import { formatTurnForCopy } from "../lib/clipboard";
 import { useComments } from "../lib/comments";
@@ -73,7 +53,6 @@ import {
   entryIdOf,
   escapeOverlay,
   focusSearchOnSlash,
-  imageSrc,
   leafForTurn,
   pathTo,
   turnMatches,
@@ -84,25 +63,12 @@ import { useJson } from "../lib/useJson";
 import { loadViewState, saveViewState } from "../lib/view-state";
 import {
   buildOutline,
-  diffStats,
   forkPointOf,
   groupTurns,
-  hoistedDiffs,
   type OutlineEntry,
-  type Prominence,
-  rowDuration,
   type ThreadAnchor,
-  type ThreadItem,
-  toolTarget,
-  toolVerb,
   type WorkRun,
 } from "../lib/work-runs";
-
-interface PendingComment {
-  anchor: CommentAnchor;
-  quote: string;
-  label: string;
-}
 
 export interface ThreadViewProps {
   sessionKey: string;
@@ -136,399 +102,6 @@ export interface ThreadViewProps {
   goal?: { workstream: string; id: string } | undefined;
   /** The app's refresh key (mu moved anywhere): the Context shelf re-reads on it. */
   refreshKey?: string | number | undefined;
-}
-
-type StartComment = (p: PendingComment) => void;
-
-function TurnImages({ node, tree }: { node: TurnNode; tree: ConversationTree }) {
-  return (
-    <>
-      {node.images?.map((img, i) => {
-        const src = imageSrc(img, tree.sessionKey, node.id, i);
-        return src ? (
-          <img
-            // biome-ignore lint/suspicious/noArrayIndexKey: stable positional index
-            key={i}
-            data-turn-image
-            src={src}
-            alt={img.alt ?? ""}
-            loading="lazy"
-            className="my-3 max-h-96 rounded-md ring-1 ring-zinc-800"
-          />
-        ) : null;
-      })}
-    </>
-  );
-}
-
-function TurnHtml({ node, startComment }: { node: TurnNode; startComment: StartComment }) {
-  const files = useContext(FileLinksContext);
-  return (
-    <>
-      {node.htmlArtifacts?.map((a, i) => (
-        // biome-ignore lint/suspicious/noArrayIndexKey: stable positional index
-        <div className="my-3" key={`${a.title ?? ""}-${i}`}>
-          <HtmlArtifactFrame
-            html={a.html}
-            title={a.title}
-            onOpenFull={files ? () => files.openHtml(a.html, a.title) : undefined}
-            onComment={() =>
-              startComment({
-                anchor: {
-                  type: "artifact",
-                  turnId: node.id,
-                  kind: "html",
-                  index: i,
-                  ...(a.title ? { title: a.title } : {}),
-                },
-                quote: `${a.title ?? "HTML artifact"}\n${a.html.split("\n").slice(0, 20).join("\n")}`,
-                label: "Comment on HTML artifact",
-              })
-            }
-          />
-        </div>
-      ))}
-    </>
-  );
-}
-
-/** One tool-call diff; comment anchors always use the in-situ `{turnId, toolCallIndex}`. */
-function changedDiffLines(hunks: string): number {
-  let n = 0;
-  for (const l of hunks.split("\n")) {
-    if ((l.startsWith("+") && !l.startsWith("+++")) || (l.startsWith("-") && !l.startsWith("---")))
-      n++;
-  }
-  return n;
-}
-
-function ToolDiff({
-  turnId,
-  toolCallIndex,
-  diff,
-  defaultCollapsed = false,
-  badge,
-  startComment,
-}: {
-  turnId: string;
-  toolCallIndex: number;
-  diff: ToolCallDiff;
-  defaultCollapsed?: boolean;
-  badge?: string | undefined;
-  startComment: StartComment;
-}) {
-  return (
-    <DiffViewer
-      path={diff.path}
-      hunks={diff.hunks}
-      language={diff.language}
-      defaultCollapsed={defaultCollapsed}
-      badge={badge}
-      onComment={(r) =>
-        startComment({
-          anchor: {
-            type: "diff",
-            turnId,
-            toolCallIndex,
-            path: r.path,
-            side: r.side,
-            lines: r.lines,
-            ...(r.hunk ? { hunk: r.hunk } : {}),
-          },
-          quote: r.quote,
-          label: `Comment on ${r.path}:${r.lines.start}`,
-        })
-      }
-    />
-  );
-}
-
-/** One bad block must never blank the thread: falls back to the raw text. */
-class TurnBoundary extends Component<{ text: string; children: ReactNode }, { failed: boolean }> {
-  override state = { failed: false };
-  static getDerivedStateFromError() {
-    return { failed: true };
-  }
-  override render() {
-    return this.state.failed ? (
-      <pre data-turn-fallback className="whitespace-pre-wrap text-sm text-zinc-300">
-        {this.props.text}
-      </pre>
-    ) : (
-      this.props.children
-    );
-  }
-}
-
-const CLUSTER =
-  "mb-1 flex items-center justify-end gap-2 text-[11px] text-zinc-500 opacity-60 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100";
-
-function shortTime(ts: string): string {
-  const m = /T(\d{2}:\d{2}:\d{2})/.exec(ts);
-  return m?.[1] ?? ts;
-}
-
-function ToolRow({
-  tc,
-  ti,
-  node,
-  last,
-  solo,
-  startComment,
-}: {
-  tc: ToolCall;
-  ti: number;
-  node: TurnNode;
-  last: boolean;
-  solo: boolean;
-  startComment: StartComment;
-}) {
-  const files = useContext(FileLinksContext);
-  const tp = files ? toolPath(tc) : null;
-  const stats = diffStats(tc.diffs);
-  const hasDiff = !!tc.diffs?.length;
-  const open = hasDiff || (!!tc.isError && (last || solo));
-  const tone = tc.isError ? "text-red-400" : "text-zinc-300";
-  return (
-    <details data-tool-call={tc.name} open={open}>
-      <summary className="-mx-1 flex h-6 cursor-pointer list-none items-center gap-2 rounded px-1 font-mono text-[12px] text-zinc-400 hover:bg-zinc-900 [&::-webkit-details-marker]:hidden">
-        <span aria-hidden className={tc.isError ? "text-red-400" : "text-zinc-500"}>
-          ›
-        </span>
-        <span className={`shrink-0 ${tone}`}>{toolVerb(tc.name)}</span>
-        <span className="min-w-0 flex-1 truncate">{toolTarget(tc)}</span>
-        {tc.isError && (
-          <span className="shrink-0 rounded bg-red-500/15 px-1 text-red-300">failed</span>
-        )}
-        {(stats.add > 0 || stats.del > 0) && (
-          <span data-diff-chip className="shrink-0 text-[11px] tabular-nums">
-            <span className="text-emerald-400">+{stats.add}</span>{" "}
-            <span className="text-red-400">−{stats.del}</span>
-          </span>
-        )}
-        {tc.durationMs !== undefined && (
-          <span className="shrink-0 tabular-nums text-zinc-500">{rowDuration(tc.durationMs)}</span>
-        )}
-      </summary>
-      <div className="mt-1 mb-2 ml-5 space-y-2 border-l border-zinc-800 pl-3">
-        {tp && files && (
-          <div className="text-xs">
-            <FileLinkButton fileRef={{ path: tp.path }} files={files} />
-          </div>
-        )}
-        {tc.diffs?.map((d, di) => (
-          <ToolDiff
-            // biome-ignore lint/suspicious/noArrayIndexKey: stable positional index
-            key={`${d.path}-${di}`}
-            turnId={node.id}
-            toolCallIndex={ti}
-            diff={d}
-            startComment={startComment}
-          />
-        ))}
-        {tc.input && !hasDiff && (
-          <div>
-            <span className="text-[11px] text-zinc-500">input</span>
-            <CodeBlock code={tc.input} lang="json" />
-          </div>
-        )}
-        {tc.output && (
-          <div>
-            <span className="text-[11px] text-zinc-500">output</span>
-            <div className="max-h-80 overflow-auto">
-              <CodeBlock code={tc.output} />
-            </div>
-          </div>
-        )}
-        {tc.truncated && <p className="text-xs text-zinc-500">output truncated</p>}
-      </div>
-    </details>
-  );
-}
-
-function TurnCard({
-  node,
-  tree,
-  pending,
-  startComment,
-  saveComment,
-  sendComment,
-  sendBusy = false,
-  cancelComment,
-  prominence,
-  actions,
-  narration = false,
-}: {
-  node: TurnNode;
-  prominence?: Prominence;
-  actions?: React.ReactNode;
-  /** Inside an expanded work run: dim narration text, no header chrome. */
-  narration?: boolean;
-  tree: ConversationTree;
-  pending: PendingComment | null;
-  startComment: (p: PendingComment) => void;
-  saveComment: (body: string, kind: Parameters<ReturnType<typeof useComments>["add"]>[3]) => void;
-  sendComment?:
-    | ((body: string, kind: Parameters<ReturnType<typeof useComments>["add"]>[3]) => void)
-    | undefined;
-  sendBusy?: boolean;
-  cancelComment: () => void;
-}) {
-  const mine =
-    pending && "turnId" in pending.anchor && pending.anchor.turnId === node.id ? pending : null;
-  const divider = node.kind === "compaction" || node.kind === "branch_summary";
-  const dividerTitle =
-    node.kind === "compaction"
-      ? "Compaction summary"
-      : node.kind === "branch_summary"
-        ? "Branch summary"
-        : node.role === "summary"
-          ? "Summary"
-          : "System";
-  const cluster = narration ? null : (
-    <div className={CLUSTER}>
-      {node.retracted && <span className="rounded bg-zinc-800 px-1 opacity-100">retracted</span>}
-      <time title={node.timestamp} className="font-mono tabular-nums">
-        {shortTime(node.timestamp)}
-      </time>
-      {actions}
-    </div>
-  );
-  const common = {
-    "data-turn": node.id,
-    "data-role": node.role,
-    "data-retracted": node.retracted ? "true" : undefined,
-  } as const;
-  const retracted = node.retracted ? "opacity-40" : "";
-
-  if (divider || node.role === "system" || node.role === "summary") {
-    return (
-      <article {...common} className={`group relative mt-4 ${retracted}`}>
-        <details>
-          <summary
-            className={`flex cursor-pointer list-none items-center gap-3 text-xs [&::-webkit-details-marker]:hidden ${node.role === "summary" ? "text-purple-300" : "text-zinc-500"}`}
-          >
-            <span className="h-px flex-1 bg-zinc-800" />
-            <span>{dividerTitle}</span>
-            <span className="h-px flex-1 bg-zinc-800" />
-            <span aria-hidden>▸</span>
-          </summary>
-          <div className="mt-2 border-l border-purple-400/40 pl-3 text-sm text-zinc-400">
-            {node.text && (
-              <TurnBoundary text={node.text}>
-                <MarkdownBody text={node.text} />
-              </TurnBoundary>
-            )}
-          </div>
-        </details>
-        {cluster}
-        {mine && (
-          <CommentBox
-            label={mine.label}
-            onSave={saveComment}
-            onSendNow={sendComment}
-            busy={sendBusy}
-            onCancel={cancelComment}
-          />
-        )}
-      </article>
-    );
-  }
-
-  const tools = node.toolCalls.map((tc, ti) => (
-    <ToolRow
-      key={tc.id ?? ti}
-      tc={tc}
-      ti={ti}
-      node={node}
-      last={ti === node.toolCalls.length - 1}
-      solo={node.toolCalls.length === 1}
-      startComment={startComment}
-    />
-  ));
-  const delegate = node.settledDelegate && (
-    <p data-settled-delegate className="mt-2 border-l border-zinc-700 pl-3 text-xs text-zinc-400">
-      ⑂ delegate {node.settledDelegate.verdict ?? "settled"} · {node.settledDelegate.summary}
-    </p>
-  );
-  const comment = mine && (
-    <CommentBox
-      label={mine.label}
-      onSave={saveComment}
-      onSendNow={sendComment}
-      busy={sendBusy}
-      onCancel={cancelComment}
-    />
-  );
-
-  if (node.role === "user") {
-    return (
-      <article {...common} className={`group relative mt-6 mb-3 first:mt-0 ${retracted}`}>
-        {cluster}
-        <div className="whitespace-pre-wrap border-l-2 border-blue-400/60 py-0.5 pl-4 text-[15px] font-medium leading-7 text-zinc-50">
-          {node.text && (
-            <TurnBoundary text={node.text}>
-              <MarkdownBody text={node.text} />
-            </TurnBoundary>
-          )}
-        </div>
-        <RelayMark text={node.text} />
-        <div className="ml-4 flex flex-wrap gap-2">
-          <TurnImages node={node} tree={tree} />
-        </div>
-        {comment}
-      </article>
-    );
-  }
-
-  const isError = prominence === "error";
-  const aborted = node.stopReason === "aborted";
-  const frame = isError
-    ? aborted
-      ? "rounded-md border border-amber-500/40 border-l-4 border-l-amber-500 bg-amber-500/[0.06] px-4 py-3"
-      : "rounded-md border border-red-500/40 border-l-4 border-l-red-500 bg-red-500/[0.06] px-4 py-3"
-    : "";
-  const proseTone = isError
-    ? aborted
-      ? "text-[14px] leading-6 text-amber-200"
-      : "text-[14px] leading-6 text-red-100"
-    : narration
-      ? "text-[14px] leading-6 text-zinc-400"
-      : "text-[15px] leading-7 text-zinc-100";
-  return (
-    <article
-      {...common}
-      {...(isError ? { role: "alert" } : {})}
-      className={`group relative ${narration ? "mt-1" : "mt-4"} ${frame} ${retracted}`}
-    >
-      {cluster}
-      {isError && (
-        <div
-          className={`mb-1 text-xs font-semibold uppercase tracking-wide ${aborted ? "text-amber-300" : "text-red-300"}`}
-        >
-          {aborted ? "Aborted" : "Error"}
-        </div>
-      )}
-      {node.text && (
-        <div className={proseTone}>
-          <TurnBoundary text={node.text}>
-            <MarkdownBody text={node.text} />
-          </TurnBoundary>
-        </div>
-      )}
-
-      <div className="flex flex-wrap gap-2">
-        <TurnImages node={node} tree={tree} />
-      </div>
-
-      <TurnHtml node={node} startComment={startComment} />
-
-      {tools.length > 0 && <div className="mt-1">{tools}</div>}
-
-      {delegate}
-      {comment}
-    </article>
-  );
 }
 
 /** Live-aware wrapper: preloaded/fetched tree, replaced by `GET /api/sessions/:key/events` updates. */
@@ -566,7 +139,6 @@ const SIDE_HISTORY = 20;
 const DEFAULT_VISIBLE_ITEMS = 12;
 const LOAD_MORE_STEP = 20;
 const STICK_PX = 64;
-const LIVE_TAIL_TURNS = 3;
 
 function useNow(active: boolean): number {
   const [now, setNow] = useState(() => Date.now());
@@ -1094,132 +666,16 @@ function ThreadBody({
             });
         }
       : undefined;
-  const turnCard = (
-    n: TurnNode,
-    anchor: ThreadAnchor,
-    prominence?: Prominence,
-    narration = false,
-  ) => (
-    <TurnCard
-      key={n.id}
-      node={n}
-      tree={tree}
-      pending={pending}
-      startComment={setPending}
-      cancelComment={() => setPending(null)}
-      saveComment={saveComment}
-      sendComment={sendComment}
-      sendBusy={sendingNow}
-      {...(prominence ? { prominence } : {})}
-      narration={narration}
-      actions={actionContext(
-        { ...anchor, turnId: n.id },
-        { kind: "turn", id: n.id },
-        {
-          onComment: () =>
-            setPending({
-              anchor: { type: "turn", turnId: n.id },
-              quote: n.text.slice(0, 200) || n.role,
-              label: `Comment on ${n.role} turn`,
-            }),
-          copyText: formatTurnForCopy(n),
-        },
-      )}
-    />
-  );
-
-  const renderRun = (run: WorkRun, isLatest: boolean) => {
-    const expanded = isExpanded(run);
-    const tail = run.live && toggled[run.id] === undefined && allRuns === null && !searching;
-    const shown = tail ? run.turns.slice(-LIVE_TAIL_TURNS) : run.turns;
-    const runTurnIds = new Set(run.turns.map((t) => t.id));
-    const runPending =
-      !expanded && pending && "turnId" in pending.anchor && runTurnIds.has(pending.anchor.turnId)
-        ? pending
-        : null;
-    // Deduplicate same-file edits inside one WorkRun: hoist only the latest diff per file.
-    const rawHoisted = hoistedDiffs(run);
-    const countsByPath = new Map<string, number>();
-    const latestByPath = new Map<string, (typeof rawHoisted)[number]>();
-    for (const h of rawHoisted) {
-      countsByPath.set(h.diff.path, (countsByPath.get(h.diff.path) ?? 0) + 1);
-      latestByPath.set(h.diff.path, h);
-    }
-    const dedupedHoisted = [...latestByPath.values()];
-    const prominent = (
-      <>
-        {run.turns.map((t) => (
-          <div key={t.id}>
-            <TurnImages node={t} tree={tree} />
-            <TurnHtml node={t} startComment={setPending} />
-          </div>
-        ))}
-        {dedupedHoisted.map((h) => {
-          const count = countsByPath.get(h.diff.path) ?? 1;
-          const lines = changedDiffLines(h.diff.hunks);
-          return (
-            <ToolDiff
-              key={`${h.turnId}-${h.diff.path}`}
-              turnId={h.turnId}
-              toolCallIndex={h.toolCallIndex}
-              diff={h.diff}
-              defaultCollapsed={!isLatest || lines > 15}
-              badge={count > 1 ? `${count - 1} earlier edit${count === 2 ? "" : "s"}` : undefined}
-              startComment={setPending}
-            />
-          );
-        })}
-        {runPending && (
-          <CommentBox
-            label={runPending.label}
-            onSave={saveComment}
-            onSendNow={sendComment}
-            busy={sendingNow}
-            onCancel={() => setPending(null)}
-          />
-        )}
-        {run.turns.flatMap((t) =>
-          t.settledDelegate
-            ? [
-                <p
-                  key={`${t.id}-delegate`}
-                  data-settled-delegate
-                  className="border-l border-zinc-700 pl-3 text-xs text-zinc-400"
-                >
-                  ⑂ delegate {t.settledDelegate.verdict ?? "settled"} · {t.settledDelegate.summary}
-                </p>,
-              ]
-            : [],
-        )}
-      </>
-    );
-    return (
-      <WorkRunCard
-        run={run}
-        expanded={expanded}
-        runningTool={runningTool}
-        hidden={run.turns.length - shown.length}
-        onToggle={() => setToggled((m) => ({ ...m, [run.id]: !expanded }))}
-        actions={actionContext(
-          run.anchor,
-          { kind: "work_run", id: run.id },
-          {
-            entry: forkPointOf(run),
-          },
-        )}
-        prominent={prominent}
-      >
-        {shown.map((t) => turnCard(t, run.anchor, undefined, true))}
-      </WorkRunCard>
-    );
-  };
-
-  const renderItem = (it: ThreadItem, isLatest: boolean) => {
-    if (it.kind === "work_run") return renderRun(it, isLatest);
-    if (it.prominence === "meta" && !it.turn.text.trim() && it.turn.toolCalls.length === 0)
-      return null;
-    return turnCard(it.turn, it.anchor, it.prominence);
-  };
+  const renderTurnFooter = (turnIds: readonly string[]) =>
+    pending && "turnId" in pending.anchor && turnIds.includes(pending.anchor.turnId) ? (
+      <CommentBox
+        label={pending.label}
+        onSave={saveComment}
+        onSendNow={sendComment}
+        busy={sendingNow}
+        onCancel={() => setPending(null)}
+      />
+    ) : null;
 
   return (
     <TaskLinksContext.Provider value={taskLinks.refs.tokens.size ? taskLinks : null}>
@@ -1360,89 +816,68 @@ function ThreadBody({
           <div className="flex min-h-0 flex-1">
             <div className="flex min-h-0 min-w-0 flex-1 flex-col">
               <div className="relative min-h-0 flex-1">
-                <div
-                  ref={scroller}
-                  data-thread-scroller
-                  onScroll={(e) => {
+                <AgentThread
+                  tree={tree}
+                  items={rendered}
+                  totalItems={items.length}
+                  turnCount={visible.length}
+                  query={query}
+                  hiddenCount={hiddenCount}
+                  visibleCount={visibleCount}
+                  loadStep={LOAD_MORE_STEP}
+                  onLoadOlder={loadOlder}
+                  retractedCount={retractedCount}
+                  showRetracted={showRetracted}
+                  onToggleRetracted={() => setShowRetracted((s) => !s)}
+                  activeIndex={activeItemIdx}
+                  onActivate={setActiveItemIdx}
+                  runningTool={runningTool}
+                  isExpanded={isExpanded}
+                  onToggleRun={(run) => setToggled((m) => ({ ...m, [run.id]: !isExpanded(run) }))}
+                  tailRun={(run) =>
+                    run.live && toggled[run.id] === undefined && allRuns === null && !searching
+                  }
+                  onComment={setPending}
+                  onOpenTask={onOpenTask}
+                  {...(tree.harness === "pi"
+                    ? {
+                        onFork: (id: string) => setForkAt({ entry: id }),
+                        onRestore: (id: string) => setPicked(id === defaultLeaf(tree) ? null : id),
+                      }
+                    : {})}
+                  renderTurnFooter={renderTurnFooter}
+                  renderTurnActions={(n, anchor) =>
+                    actionContext(
+                      anchor,
+                      { kind: "turn", id: n.id },
+                      {
+                        onComment: () =>
+                          setPending({
+                            anchor: { type: "turn", turnId: n.id },
+                            quote: n.text.slice(0, 200) || n.role,
+                            label: `Comment on ${n.role} turn`,
+                          }),
+                        copyText: formatTurnForCopy(n),
+                      },
+                    )
+                  }
+                  renderRunActions={(run) =>
+                    actionContext(
+                      run.anchor,
+                      { kind: "work_run", id: run.id },
+                      { entry: forkPointOf(run) },
+                    )
+                  }
+                  viewportRef={scroller}
+                  onViewportScroll={(e) => {
                     const el = e.currentTarget;
                     const near = el.scrollHeight - el.scrollTop - el.clientHeight < STICK_PX;
                     stuck.current = near;
                     setAtBottom(near);
                     if (near) setUnseen(0);
                   }}
-                  className="h-full overflow-y-auto overflow-x-hidden"
-                >
-                  {tree.capability === "pane_only" ? (
-                    <div className="p-3">
-                      <AnsiText text={tree.fallbackGlance ?? "No transcript available."} />
-                    </div>
-                  ) : (
-                    <div className="mx-auto w-full max-w-[46rem] px-4 pt-6 pb-24">
-                      {hiddenCount > 0 && (
-                        <div
-                          data-load-earlier
-                          className="flex flex-wrap items-center justify-center gap-2 text-xs text-zinc-500"
-                        >
-                          <span>
-                            Showing latest {rendered.length} of {items.length} items ({hiddenCount}{" "}
-                            older hidden)
-                          </span>
-                          <div className="flex items-center gap-2">
-                            <button
-                              type="button"
-                              onClick={() => loadOlder(visibleCount + LOAD_MORE_STEP)}
-                              className="rounded px-1 text-zinc-300 underline hover:text-zinc-100"
-                            >
-                              Load +{Math.min(LOAD_MORE_STEP, hiddenCount)}
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => loadOlder(items.length)}
-                              className="rounded px-1 text-zinc-300 underline hover:text-zinc-100"
-                            >
-                              Show all
-                            </button>
-                          </div>
-                        </div>
-                      )}
-                      {retractedCount > 0 && (
-                        <button
-                          type="button"
-                          className="mt-2 text-xs text-zinc-500 underline"
-                          onClick={() => setShowRetracted((s) => !s)}
-                        >
-                          {showRetracted ? "Hide" : "Show"} {retractedCount} retracted turn
-                          {retractedCount === 1 ? "" : "s"}
-                        </button>
-                      )}
-                      {rendered.map((it, idx) => {
-                        const active = idx === activeItemIdx;
-                        return (
-                          // biome-ignore lint/a11y/noStaticElementInteractions: click selects item for j/k/r keyboard flow
-                          // biome-ignore lint/a11y/useKeyWithClickEvents: j/k/r handled at window level
-                          <div
-                            key={it.id}
-                            data-item-id={it.id}
-                            data-active={active ? "true" : undefined}
-                            onClick={() => setActiveItemIdx(idx)}
-                            className={
-                              active
-                                ? "rounded-md px-1 -mx-1 ring-1 ring-blue-400/50 bg-blue-500/[0.04]"
-                                : undefined
-                            }
-                          >
-                            {renderItem(it, idx === rendered.length - 1)}
-                          </div>
-                        );
-                      })}
-                      {visible.length === 0 && (
-                        <p data-empty className="mt-4 text-sm text-zinc-500">
-                          {query ? "No turns match." : "No turns yet."}
-                        </p>
-                      )}
-                    </div>
-                  )}
-                </div>
+                  scrolling="host"
+                />
                 {!atBottom && (
                   <button
                     type="button"
