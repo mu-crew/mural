@@ -1,6 +1,6 @@
 import { PreviewCard } from "@base-ui/react/preview-card";
 import type { ComponentProps } from "react";
-import { cn } from "@/lib/utils";
+import { cnState } from "@/lib/utils";
 
 export function HoverCard(props: ComponentProps<typeof PreviewCard.Root>) {
   return <PreviewCard.Root {...props} />;
@@ -21,7 +21,7 @@ export function HoverCardContent({
       <PreviewCard.Positioner side={side} sideOffset={6} className="z-50">
         <PreviewCard.Popup
           data-slot="hover-card-content"
-          className={cn(
+          className={cnState(
             "w-64 rounded-md border border-zinc-800 bg-[#14151a] p-3 text-xs text-zinc-200 shadow-lg outline-none",
             className,
           )}

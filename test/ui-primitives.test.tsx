@@ -5,7 +5,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { Attachment } from "@/components/ui/attachment";
 import { Button } from "@/components/ui/button";
 import { CodeBlock } from "@/components/ui/code-block";
-import { HoverCard, HoverCardTrigger } from "@/components/ui/hover-card";
+import { Collapsible, CollapsibleTrigger } from "@/components/ui/collapsible";
+import { HoverCard, HoverCardContent, HoverCardTrigger } from "@/components/ui/hover-card";
 import { Item, ItemContent, ItemTitle } from "@/components/ui/item";
 import { Marker } from "@/components/ui/marker";
 import { Bubble, Message } from "@/components/ui/message";
@@ -139,13 +140,61 @@ describe("ui primitives", () => {
     expect(el.querySelector("[data-slot=item-title]")?.textContent).toBe("title");
   });
 
-  it("HoverCard renders its trigger closed by default", async () => {
-    const el = await mount(
-      <HoverCard>
+  it("HoverCard mounts its content when open", async () => {
+    await mount(
+      <HoverCard defaultOpen>
         <HoverCardTrigger render={<button type="button" />}>ctx</HoverCardTrigger>
+        <HoverCardContent>card-body</HoverCardContent>
       </HoverCard>,
     );
-    expect(el.querySelector("[data-slot=hover-card-trigger]")?.textContent).toBe("ctx");
+    expect(document.querySelector("[data-slot=hover-card-trigger]")?.textContent).toBe("ctx");
+    expect(document.querySelector("[data-slot=hover-card-content]")?.textContent).toBe("card-body");
+  });
+
+  it("HoverCard content is absent while closed", async () => {
+    await mount(
+      <HoverCard>
+        <HoverCardTrigger render={<button type="button" />}>ctx</HoverCardTrigger>
+        <HoverCardContent>card-body</HoverCardContent>
+      </HoverCard>,
+    );
     expect(document.querySelector("[data-slot=hover-card-content]")).toBeNull();
+  });
+
+  it("CodeBlock ansi preserves whitespace without nesting <pre>", async () => {
+    const code = "\u001b[31ma\u001b[0m\n\n\n    indented   \n";
+    const el = await mount(<CodeBlock code={code} ansi />);
+    expect(el.querySelectorAll("pre").length).toBe(1);
+    expect(el.querySelector("code")?.textContent).toBe("a\n\n\n    indented   \n");
+  });
+
+  it("MessageScroller jump button is hidden when inactive", async () => {
+    const el = await mount(
+      <MessageScroller aria-label="chat">
+        <MessageScrollerItem messageId="m1">x</MessageScrollerItem>
+      </MessageScroller>,
+    );
+    const btn = el.querySelector<HTMLElement>("[aria-label='Scroll to latest']");
+    expect(btn?.getAttribute("data-active")).toBe("false");
+    expect(btn?.hasAttribute("inert")).toBe(true);
+    expect(btn?.className).toContain("data-[active=false]:hidden");
+    expect(btn?.className).not.toContain("data-[hidden]");
+  });
+
+  it("Base UI functional className callbacks are honoured", async () => {
+    const el = await mount(
+      <>
+        <Button className={() => "from-callback"}>b</Button>
+        <Collapsible>
+          <CollapsibleTrigger className={() => "trigger-callback"}>t</CollapsibleTrigger>
+        </Collapsible>
+      </>,
+    );
+    const btn = el.querySelector("[data-slot=button]");
+    expect(btn?.className).toContain("from-callback");
+    expect(btn?.className).toContain("inline-flex");
+    const trig = el.querySelector("[data-slot=collapsible-trigger]");
+    expect(trig?.className).toContain("trigger-callback");
+    expect(trig?.className).toContain("focus-visible:ring-2");
   });
 });

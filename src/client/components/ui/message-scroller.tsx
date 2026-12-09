@@ -44,7 +44,7 @@ export function MessageScrollerJump({ className }: { className?: string }) {
       direction="end"
       aria-label="Scroll to latest"
       className={cn(
-        "absolute right-3 bottom-3 rounded-full border border-zinc-700 bg-zinc-900 p-1.5 text-zinc-300 shadow hover:bg-zinc-800 data-[hidden]:hidden",
+        "absolute right-3 bottom-3 rounded-full border border-zinc-700 bg-zinc-900 p-1.5 text-zinc-300 shadow hover:bg-zinc-800 data-[active=false]:pointer-events-none data-[active=false]:hidden",
         className,
       )}
     >

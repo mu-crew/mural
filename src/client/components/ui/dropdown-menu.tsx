@@ -1,6 +1,6 @@
 import { Menu } from "@base-ui/react/menu";
 import type { ComponentProps } from "react";
-import { cn } from "@/lib/utils";
+import { cnState } from "@/lib/utils";
 
 export function DropdownMenu(props: ComponentProps<typeof Menu.Root>) {
   return <Menu.Root {...props} />;
@@ -21,7 +21,7 @@ export function DropdownMenuContent({
       <Menu.Positioner align={align} sideOffset={4} className="z-50">
         <Menu.Popup
           data-slot="dropdown-menu-content"
-          className={cn(
+          className={cnState(
             "min-w-36 rounded-md border border-zinc-800 bg-[#14151a] p-1 text-xs text-zinc-200 shadow-lg outline-none",
             className,
           )}
@@ -38,7 +38,7 @@ export function DropdownMenuItem({ className, ...props }: ComponentProps<typeof 
   return (
     <Menu.Item
       data-slot="dropdown-menu-item"
-      className={cn(
+      className={cnState(
         "flex cursor-default items-center gap-2 rounded px-2 py-1 outline-none data-[highlighted]:bg-zinc-800 data-[disabled]:opacity-50",
         className,
       )}
@@ -51,5 +51,5 @@ export function DropdownMenuSeparator({
   className,
   ...props
 }: ComponentProps<typeof Menu.Separator>) {
-  return <Menu.Separator className={cn("my-1 h-px bg-zinc-800", className)} {...props} />;
+  return <Menu.Separator className={cnState("my-1 h-px bg-zinc-800", className)} {...props} />;
 }

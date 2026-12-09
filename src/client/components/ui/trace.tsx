@@ -28,7 +28,7 @@ export function Trace({
       data-status={status}
       className={cn("rounded-md border border-zinc-800 bg-zinc-900/30 text-xs", className)}
     >
-      <CollapsibleTrigger className="group flex w-full items-center gap-2 px-2 py-1.5">
+      <CollapsibleTrigger className="group flex w-full items-center gap-2 rounded-md px-2 py-1.5">
         <ChevronRight
           className="size-3 text-zinc-500 transition-transform group-data-[panel-open]:rotate-90"
           aria-hidden="true"

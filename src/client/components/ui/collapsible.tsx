@@ -1,6 +1,6 @@
 import { Collapsible as BaseCollapsible } from "@base-ui/react/collapsible";
 import type { ComponentProps } from "react";
-import { cn } from "@/lib/utils";
+import { cnState } from "@/lib/utils";
 
 export function Collapsible(props: ComponentProps<typeof BaseCollapsible.Root>) {
   return <BaseCollapsible.Root data-slot="collapsible" {...props} />;
@@ -13,7 +13,10 @@ export function CollapsibleTrigger({
   return (
     <BaseCollapsible.Trigger
       data-slot="collapsible-trigger"
-      className={cn("cursor-pointer text-left outline-none", className)}
+      className={cnState(
+        "cursor-pointer text-left outline-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400/60 focus-visible:ring-offset-1 focus-visible:ring-offset-[#0e0f12]",
+        className,
+      )}
       {...props}
     />
   );
@@ -26,7 +29,7 @@ export function CollapsiblePanel({
   return (
     <BaseCollapsible.Panel
       data-slot="collapsible-panel"
-      className={cn("overflow-hidden", className)}
+      className={cnState("overflow-hidden", className)}
       {...props}
     />
   );

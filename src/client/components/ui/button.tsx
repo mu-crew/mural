@@ -1,6 +1,6 @@
 import { Button as BaseButton } from "@base-ui/react/button";
 import type { ComponentProps } from "react";
-import { cn } from "@/lib/utils";
+import { cnState } from "@/lib/utils";
 
 export type ButtonVariant = "default" | "outline" | "ghost" | "destructive";
 export type ButtonSize = "sm" | "md" | "icon";
@@ -26,10 +26,8 @@ export function Button({
   return (
     <BaseButton
       data-slot="button"
-      className={cn(
-        "inline-flex shrink-0 items-center justify-center gap-1.5 rounded-md font-medium whitespace-nowrap outline-none focus-visible:ring-1 focus-visible:ring-zinc-500 disabled:pointer-events-none disabled:opacity-50",
-        VARIANTS[variant],
-        SIZES[size],
+      className={cnState(
+        `inline-flex shrink-0 items-center justify-center gap-1.5 rounded-md font-medium whitespace-nowrap outline-none focus-visible:ring-1 focus-visible:ring-zinc-500 disabled:pointer-events-none disabled:opacity-50 ${VARIANTS[variant]} ${SIZES[size]}`,
         className,
       )}
       {...props}

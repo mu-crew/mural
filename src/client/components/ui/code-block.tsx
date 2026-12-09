@@ -1,6 +1,6 @@
 import type { ComponentProps } from "react";
 import { cn } from "@/lib/utils";
-import { AnsiText } from "../AnsiText";
+import { parseAnsi } from "../AnsiText";
 import { CopyButton } from "../CopyButton";
 
 export function CodeBlock({
@@ -27,7 +27,16 @@ export function CodeBlock({
         <CopyButton text={code} />
       </div>
       <pre className="overflow-x-auto px-2 pb-2 font-mono text-xs whitespace-pre-wrap text-zinc-300">
-        <code>{ansi ? <AnsiText text={code} /> : code}</code>
+        <code>
+          {ansi
+            ? parseAnsi(code).map((s, i) => (
+                // biome-ignore lint/suspicious/noArrayIndexKey: static parsed ANSI span list
+                <span key={i} style={s.style}>
+                  {s.text}
+                </span>
+              ))
+            : code}
+        </code>
       </pre>
     </div>
   );
