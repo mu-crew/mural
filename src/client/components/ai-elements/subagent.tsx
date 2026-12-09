@@ -11,6 +11,7 @@ export function Subagent({
   model,
   calls = [],
   result,
+  markToolCall = true,
 }: {
   call: ToolCall;
   /** Task brief handed to the delegate; falls back to the call input. */
@@ -19,12 +20,18 @@ export function Subagent({
   /** Inner tool calls the delegate made. */
   calls?: ToolCall[];
   result?: string | undefined;
+  /** Set false when wrapped in another container that already carries data-tool-call. */
+  markToolCall?: boolean | undefined;
 }) {
   const status = toolStatus(call);
   const task = brief ?? call.input;
   const out = result ?? call.output;
   return (
-    <div data-subagent={call.name} data-tool-call={call.name} data-status={status}>
+    <div
+      data-subagent={call.name}
+      data-tool-call={markToolCall ? call.name : undefined}
+      data-status={status}
+    >
       <Trace
         status={status}
         defaultOpen={status === "error"}

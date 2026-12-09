@@ -281,7 +281,7 @@ function ToolCallView({
     return (
       <DiffToolRow tc={tc} ti={ti} node={node} onComment={onComment}>
         {delegate ? (
-          <Subagent call={tc} />
+          <Subagent call={tc} markToolCall={false} />
         ) : (
           <>
             {terminal}
@@ -686,7 +686,12 @@ export function AgentThread({
 
   const renderItem = (it: ThreadItem, isLatest: boolean) => {
     if (it.kind === "work_run") return renderRun(it, isLatest);
-    if (it.prominence === "meta" && !it.turn.text.trim() && it.turn.toolCalls.length === 0)
+    if (
+      it.prominence === "meta" &&
+      !it.turn.text.trim() &&
+      !it.turn.thinking?.trim() &&
+      it.turn.toolCalls.length === 0
+    )
       return null;
     return (
       <>
