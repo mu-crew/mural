@@ -103,3 +103,30 @@ body {
   color: #a1a1aa;
   font-weight: 600;
 }
+
+/* Shimmer for running/streaming labels. */
+.shimmer {
+  background-image: linear-gradient(90deg, #71717a 0%, #e4e4e7 50%, #71717a 100%);
+  background-size: 200% 100%;
+  background-clip: text;
+  -webkit-background-clip: text;
+  color: transparent;
+  animation: shimmer 1.6s linear infinite;
+}
+
+@keyframes shimmer {
+  from {
+    background-position: 200% 0;
+  }
+  to {
+    background-position: -200% 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .shimmer {
+    animation: none;
+    background-image: none;
+    color: #a1a1aa;
+  }
+}
