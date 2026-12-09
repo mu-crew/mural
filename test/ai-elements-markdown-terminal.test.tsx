@@ -51,6 +51,41 @@ describe("MarkdownBody (streamdown)", () => {
     expect(h).toContain('data-file-link="docs/x.md"');
   });
 
+  it("fires task and file link callbacks on click", async () => {
+    const openFile = vi.fn();
+    const onOpen = vi.fn();
+    const refs = { tokens: new Map([["up", "w/up"]]), titles: new Map([["w/up", "Up"]]) };
+    const el = await mount(
+      <TaskLinksContext.Provider value={{ refs: refs as never, onOpen }}>
+        <FileLinksContext.Provider value={{ openFile, openHtml: () => {} }}>
+          <MarkdownBody text={"Blocked on `up`, see `src/a.ts:3` and [doc](docs/x.md)."} />
+        </FileLinksContext.Provider>
+      </TaskLinksContext.Provider>,
+    );
+    await act(async () => (el.querySelector("[data-task-ref]") as HTMLElement).click());
+    expect(onOpen).toHaveBeenCalledWith("w/up", false);
+    await act(async () => (el.querySelector('[data-file-link="src/a.ts"]') as HTMLElement).click());
+    expect(openFile).toHaveBeenCalledWith(expect.objectContaining({ path: "src/a.ts", line: 3 }));
+    await act(async () =>
+      (el.querySelector('[data-file-link="docs/x.md"]') as HTMLElement).click(),
+    );
+    expect(openFile).toHaveBeenLastCalledWith(expect.objectContaining({ path: "docs/x.md" }));
+  });
+
+  it("re-renders cleanly as streamed text grows through incomplete markdown", async () => {
+    const el = document.createElement("div");
+    const root = createRoot(el);
+    await act(async () => root.render(<MarkdownBody text={"| a | b |\n|---|---|\n| 1"} />));
+    expect(el.querySelector("table")).toBeTruthy();
+    await act(async () => root.render(<MarkdownBody text={"**bold `co"} />));
+    expect(el.textContent).not.toContain("**");
+    await act(async () =>
+      root.render(<MarkdownBody text={"```ts\nlet x = 1;\n```\n\nafter [l](https://a.io)"} />),
+    );
+    expect(el.querySelector("[data-code-block]")?.textContent).toContain("let x = 1;");
+    expect(el.querySelector('a[href="https://a.io"]')).toBeTruthy();
+  });
+
   it("resolves relative images against baseDir and renders fenced diffs", () => {
     const files: FileLinks = { openFile: () => {}, openHtml: () => {}, baseDir: "/r/docs" };
     const h = renderToStaticMarkup(
@@ -107,6 +142,24 @@ describe("StackTrace", () => {
     expect(p.title).toBe("TypeError: boom");
     expect(p.frames.map((f) => f.internal)).toEqual([false, true, true, false]);
     expect(p.frames[0]?.ref).toEqual({ path: "/app/src/a.ts", line: 10, col: 5 });
+  });
+
+  it("parses async ESM file:// frames and Vitest ❯ frames", () => {
+    const p = parseStackTrace(
+      [
+        "Error: x",
+        "    at async file:///app/src/c.ts:10:2",
+        "    at async run (file:///app/src/d.ts:4:7)",
+        " ❯ src/e.test.ts:12:3",
+      ].join("\n"),
+    );
+    expect(p.title).toBe("Error: x");
+    expect(p.frames.map((f) => f.ref)).toEqual([
+      { path: "/app/src/c.ts", line: 10, col: 2 },
+      { path: "/app/src/d.ts", line: 4, col: 7 },
+      { path: "src/e.test.ts", line: 12, col: 3 },
+    ]);
+    expect(p.frames.every((f) => !f.internal)).toBe(true);
   });
 
   it("collapses internal frames and calls onOpenFile for app frames", async () => {

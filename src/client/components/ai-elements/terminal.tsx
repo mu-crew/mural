@@ -16,12 +16,14 @@ export function AnsiOutput({ text, className }: { text: string; className?: stri
         className,
       )}
     >
-      {parseAnsi(text).map((s, i) => (
-        // biome-ignore lint/suspicious/noArrayIndexKey: static parsed ANSI span list
-        <span key={i} style={s.style}>
-          {s.text}
-        </span>
-      ))}
+      {parseAnsi(text).map((s, i, all) => {
+        const offset = all.slice(0, i).reduce((n, p) => n + p.text.length, 0);
+        return (
+          <span key={`s-${offset}`} style={s.style}>
+            {s.text}
+          </span>
+        );
+      })}
     </pre>
   );
 }

@@ -17,19 +17,21 @@ export interface ParsedStack {
   frames: StackFrame[];
 }
 
-const FRAME_RE = /^\s*at\s+(?:(.*?)\s+\()?(.+?):(\d+)(?::(\d+))?\)?\s*$/;
-const NATIVE_RE = /^\s*at\s+(.+?)\s+\(native\)\s*$/;
+const FRAME_RE = /^\s*(?:at|❯)\s+(?:(.*?)\s+\()?(.+?):(\d+)(?::(\d+))?\)?\s*$/;
+const NATIVE_RE = /^\s*(?:at|❯)\s+(.+?)\s+\(native\)\s*$/;
 const INTERNAL_RE = /node_modules[\\/]|^node:|^internal\/|^<anonymous>|\(native\)/;
+
+const IS_FRAME_RE = /^\s*(?:at|❯)\s/;
 
 /** Parse a V8/Node style stack: leading non-`at` lines are the title, `at ...` lines are frames. */
 export function parseStackTrace(text: string): ParsedStack {
   const title: string[] = [];
   const frames: StackFrame[] = [];
   for (const line of text.split("\n")) {
-    if (/^\s*at\s/.test(line)) {
+    if (IS_FRAME_RE.test(line)) {
       const m = FRAME_RE.exec(line);
       if (m) {
-        const path = (m[2] ?? "").replace(/^file:\/\//, "");
+        const path = (m[2] ?? "").replace(/^async\s+/, "").replace(/^file:\/\//, "");
         const ref: FileRef = { path, line: Number(m[3]) };
         if (m[4]) ref.col = Number(m[4]);
         frames.push({ raw: line.trim(), fn: m[1], ref, internal: INTERNAL_RE.test(path) });
@@ -39,7 +41,7 @@ export function parseStackTrace(text: string): ParsedStack {
   return { title: title.join("\n").trim(), frames };
 }
 
-export const looksLikeStackTrace = (text: string) => /^\s*at\s.+:\d+/m.test(text);
+export const looksLikeStackTrace = (text: string) => /^\s*(?:at|❯)\s.+:\d+/m.test(text);
 
 /** Error title, clickable app frames, collapsed node_modules/framework frames. */
 export function StackTrace({

@@ -2,8 +2,7 @@
 
 import { Children, createContext, type ReactNode, useContext } from "react";
 import { defaultUrlTransform } from "react-markdown";
-import remend from "remend";
-import { Block, defaultRemarkPlugins, parseMarkdownIntoBlocks } from "streamdown";
+import { Streamdown } from "streamdown";
 import type { TaskRefMap } from "../lib/dag-context";
 import { useHighlight } from "../lib/highlight";
 import { type FileRef, isRelPath, joinRel, parseFileRef, splitLinksAndTasks } from "../lib/links";
@@ -183,103 +182,98 @@ export function MarkdownBody({ text }: { text: string }) {
   const files = useContext(FileLinksContext);
   return (
     <div data-markdown className="prose-sm max-w-none space-y-2 text-sm leading-6 text-zinc-200">
-      {parseMarkdownIntoBlocks(remend(text)).map((block, index) => (
-        <Block
-          key={index}
-          index={index}
-          isIncomplete={false}
-          content={block}
-          shouldParseIncompleteMarkdown={false}
-          shouldNormalizeHtmlIndentation={false}
-          rehypePlugins={[]}
-          remarkPlugins={Object.values(defaultRemarkPlugins)}
-          urlTransform={urlTransform}
-          components={{
-            code({ className, children }) {
-              const code = String(children);
-              const lang = /language-([\w+-]+)/.exec(className ?? "")?.[1];
-              if (!lang && !code.includes("\n")) {
-                const taskKey = links?.refs.tokens.get(code);
-                if (links && taskKey)
-                  return <TaskRefButton text={code} taskKey={taskKey} links={links} code />;
-              }
-              if (files && !lang && !code.includes("\n")) {
-                const f = parseFileRef(code);
-                if (f) return <FileLinkButton fileRef={f} text={code} files={files} code />;
-              }
-              if (!lang && !code.includes("\n")) {
-                if (/^https?:\/\/\S+$/i.test(code.trim())) {
-                  const href = code.trim();
-                  return (
-                    <ExternalLink href={href}>
-                      <code className="rounded bg-zinc-800 px-1 text-[0.9em]">{href}</code>
-                    </ExternalLink>
-                  );
-                }
-                return <code className="rounded bg-zinc-800 px-1 text-[0.9em]">{children}</code>;
-              }
-              if (lang === "diff" && /^@@ /m.test(code))
-                return <DiffViewer path="diff" hunks={code} />;
-              if (lang === "html" && files)
+      <Streamdown
+        normalizeHtmlIndentation={false}
+        controls={false}
+        rehypePlugins={[]}
+        urlTransform={urlTransform}
+        components={{
+          code({ className, children }) {
+            const code = String(children);
+            const lang = /language-([\w+-]+)/.exec(className ?? "")?.[1];
+            if (!lang && !code.includes("\n")) {
+              const taskKey = links?.refs.tokens.get(code);
+              if (links && taskKey)
+                return <TaskRefButton text={code} taskKey={taskKey} links={links} code />;
+            }
+            if (files && !lang && !code.includes("\n")) {
+              const f = parseFileRef(code);
+              if (f) return <FileLinkButton fileRef={f} text={code} files={files} code />;
+            }
+            if (!lang && !code.includes("\n")) {
+              if (/^https?:\/\/\S+$/i.test(code.trim())) {
+                const href = code.trim();
                 return (
-                  <>
-                    <CodeBlock code={code} lang={lang} />
-                    <button
-                      type="button"
-                      data-open-full-html
-                      onClick={() => files.openHtml(code)}
-                      className="-mt-1 mb-2 rounded border border-zinc-700 px-2 py-0.5 text-xs text-blue-300 hover:bg-zinc-800"
-                    >
-                      Open full
-                    </button>
-                  </>
+                  <ExternalLink href={href}>
+                    <code className="rounded bg-zinc-800 px-1 text-[0.9em]">{href}</code>
+                  </ExternalLink>
                 );
-              return <CodeBlock code={code} lang={lang} />;
-            },
-            pre: ({ children }) => <>{children}</>,
-            p: ({ children }) => <p>{linkify(children, links, files)}</p>,
-            li: ({ children }) => <li>{linkify(children, links, files)}</li>,
-            td: ({ children }) => <td>{linkify(children, links, files)}</td>,
-            strong: ({ children }) => <strong>{linkify(children, links, files)}</strong>,
-            em: ({ children }) => <em>{linkify(children, links, files)}</em>,
-            img: ({ src, alt }) => {
-              const raw = typeof src === "string" ? src : undefined;
-              const s = assetSrc(
-                raw && files?.baseDir && isRelPath(raw) ? joinRel(files.baseDir, raw) : raw,
-              );
-              return s ? (
-                <img
-                  src={s}
-                  alt={alt ?? ""}
-                  loading="lazy"
-                  className="max-h-96 rounded border border-zinc-700"
-                />
-              ) : (
-                <span>[{alt ?? "image"}]</span>
-              );
-            },
-            a: ({ href, children }) => {
-              if (href && /^https?:\/\//i.test(href))
-                return <ExternalLink href={href}>{children}</ExternalLink>;
-              let f: FileRef | null = null;
-              try {
-                f = href ? parseFileRef(decodeURI(href)) : null;
-              } catch {
-                // malformed escape: plain text
               }
-              if (f && files) return <FileLinkButton fileRef={f} text={children} files={files} />;
-              return <span>{children}</span>; // unresolvable / unsafe href: plain text, no dead link
-            },
-            table: ({ children }) => (
-              <div className="overflow-x-auto">
-                <table className="border-collapse text-xs [&_td]:border [&_td]:border-zinc-700 [&_td]:px-2 [&_th]:border [&_th]:border-zinc-700 [&_th]:px-2">
-                  {children}
-                </table>
-              </div>
-            ),
-          }}
-        />
-      ))}
+              return <code className="rounded bg-zinc-800 px-1 text-[0.9em]">{children}</code>;
+            }
+            if (lang === "diff" && /^@@ /m.test(code))
+              return <DiffViewer path="diff" hunks={code} />;
+            if (lang === "html" && files)
+              return (
+                <>
+                  <CodeBlock code={code} lang={lang} />
+                  <button
+                    type="button"
+                    data-open-full-html
+                    onClick={() => files.openHtml(code)}
+                    className="-mt-1 mb-2 rounded border border-zinc-700 px-2 py-0.5 text-xs text-blue-300 hover:bg-zinc-800"
+                  >
+                    Open full
+                  </button>
+                </>
+              );
+            return <CodeBlock code={code} lang={lang} />;
+          },
+          pre: ({ children }) => <>{children}</>,
+          p: ({ children }) => <p>{linkify(children, links, files)}</p>,
+          li: ({ children }) => <li>{linkify(children, links, files)}</li>,
+          td: ({ children }) => <td>{linkify(children, links, files)}</td>,
+          strong: ({ children }) => <strong>{linkify(children, links, files)}</strong>,
+          em: ({ children }) => <em>{linkify(children, links, files)}</em>,
+          img: ({ src, alt }) => {
+            const raw = typeof src === "string" ? src : undefined;
+            const s = assetSrc(
+              raw && files?.baseDir && isRelPath(raw) ? joinRel(files.baseDir, raw) : raw,
+            );
+            return s ? (
+              <img
+                src={s}
+                alt={alt ?? ""}
+                loading="lazy"
+                className="max-h-96 rounded border border-zinc-700"
+              />
+            ) : (
+              <span>[{alt ?? "image"}]</span>
+            );
+          },
+          a: ({ href, children }) => {
+            if (href && /^https?:\/\//i.test(href))
+              return <ExternalLink href={href}>{children}</ExternalLink>;
+            let f: FileRef | null = null;
+            try {
+              f = href ? parseFileRef(decodeURI(href)) : null;
+            } catch {
+              // malformed escape: plain text
+            }
+            if (f && files) return <FileLinkButton fileRef={f} text={children} files={files} />;
+            return <span>{children}</span>; // unresolvable / unsafe href: plain text, no dead link
+          },
+          table: ({ children }) => (
+            <div className="overflow-x-auto">
+              <table className="border-collapse text-xs [&_td]:border [&_td]:border-zinc-700 [&_td]:px-2 [&_th]:border [&_th]:border-zinc-700 [&_th]:px-2">
+                {children}
+              </table>
+            </div>
+          ),
+        }}
+      >
+        {text}
+      </Streamdown>
     </div>
   );
 }
