@@ -1,4 +1,5 @@
 import type { AgentTelemetry } from "../../shared/types";
+import { Context } from "./ai-elements/context";
 
 export function shortCwd(cwd: string, home?: string): string {
   const h = home ?? cwd.match(/^\/(?:Users|home)\/[^/]+/)?.[0];
@@ -10,9 +11,6 @@ export function fmtTokens(n: number): string {
   if (n < 1e6) return `${+(n / 1e3).toFixed(n < 1e4 ? 1 : 0)}k`;
   return `${+(n / 1e6).toFixed(1)}M`;
 }
-
-const pctTone = (p: number) =>
-  p >= 85 ? "bg-rose-400" : p >= 60 ? "bg-amber-300" : "bg-emerald-400";
 
 /** One-line agent telemetry: cwd, provider/model · effort, context pill, cache R/W, cost. */
 export function TelemetryStrip({
@@ -43,23 +41,16 @@ export function TelemetryStrip({
         </span>
       )}
       {pct !== undefined && (
-        <span
-          data-t="context"
-          title={
-            t.contextTokens !== undefined && t.contextWindow !== undefined
-              ? `${t.contextTokens} / ${t.contextWindow} tokens`
-              : undefined
-          }
-          className="inline-flex items-center gap-1.5 rounded-full bg-zinc-800/80 px-2 py-0.5"
-        >
-          <span className="h-1.5 w-12 overflow-hidden rounded-full bg-zinc-700">
-            <span className={`block h-full ${pctTone(pct)}`} style={{ width: `${pct}%` }} />
-          </span>
-          <span className="tabular-nums text-zinc-200">{Math.round(pct)}%</span>
-          {t.contextWindow !== undefined && (
-            <span className="text-zinc-500">/{fmtTokens(t.contextWindow)}</span>
-          )}
-        </span>
+        <Context
+          usage={{
+            pct,
+            tokens: t.contextTokens,
+            window: t.contextWindow,
+            cacheRead: t.cacheRead,
+            cacheWrite: t.cacheWrite,
+            cost: t.costTotal,
+          }}
+        />
       )}
       {hasCache && (
         <span data-t="cache" className="tabular-nums">

@@ -6,6 +6,7 @@ import type {
   WorktreeFileDiff,
 } from "../../shared/types";
 import { useJson } from "../lib/useJson";
+import { FileTree } from "./ai-elements/file-tree";
 import { CommentBox } from "./Composer";
 import { DiffViewer } from "./DiffViewer";
 
@@ -100,25 +101,24 @@ export function WorktreeDiffBody({
           {diff.truncated.total}
         </p>
       )}
-      <ul data-file-list className="max-h-40 shrink-0 space-y-0.5 overflow-y-auto">
-        {diff.files.map((f) => (
-          <li key={f.path}>
-            <button
-              type="button"
-              data-file={f.path}
-              aria-current={f.path === file?.path}
-              onClick={() => setSelected(f.path)}
-              className={`flex w-full gap-2 rounded px-1 py-0.5 text-left hover:bg-zinc-800 ${f.path === file?.path ? "bg-zinc-800" : ""}`}
-            >
-              <span className="text-zinc-500">{GLYPH[f.status]}</span>
-              <span className="min-w-0 flex-1 truncate">{f.path}</span>
+      <FileTree
+        data-file-list
+        className="max-h-40 shrink-0 overflow-y-auto"
+        selected={file?.path}
+        onSelect={setSelected}
+        items={diff.files.map((f) => ({
+          path: f.path,
+          attrs: { "data-file": f.path },
+          icon: <span className="text-zinc-500">{GLYPH[f.status]}</span>,
+          trailing: (
+            <>
               <span className="text-green-400">+{f.additions}</span>
               <span className="text-red-400">−{f.deletions}</span>
               {countFor(f.path) > 0 && <span className="text-blue-300">● {countFor(f.path)}</span>}
-            </button>
-          </li>
-        ))}
-      </ul>
+            </>
+          ),
+        }))}
+      />
       {diff.untracked.length > 0 && (
         <p data-untracked className="text-zinc-500">
           untracked (not in diff): {diff.untracked.join(", ")}

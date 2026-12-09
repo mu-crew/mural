@@ -6,6 +6,7 @@ import { THREAD_ACTIONS, type ThreadActionContext, writeContext } from "../lib/t
 import { useDismiss } from "../lib/useEscapeCapture";
 import { useJson } from "../lib/useJson";
 import type { OutlineEntry } from "../lib/work-runs";
+import { FileTree } from "./ai-elements/file-tree";
 import { CopyButton } from "./CopyButton";
 import { MarkdownBody } from "./Markdown";
 import { ResizablePanel } from "./ResizablePanel";
@@ -40,26 +41,20 @@ export function ArtifactsPanel({
   if (artifacts.length === 0)
     return <p className="text-xs text-zinc-500">No files written or linked yet.</p>;
   return (
-    <ul data-artifacts className="space-y-0.5 text-xs">
-      {artifacts.map((a) => (
-        <li key={a.path}>
-          <button
-            type="button"
-            data-artifact-ref={a.path}
-            data-artifact-kind={a.kind}
-            title={a.path}
-            onClick={() => onOpen?.(a)}
-            className="flex w-full gap-1 rounded px-1 py-0.5 text-left hover:bg-zinc-800"
-          >
-            <span aria-hidden>{KIND_ICON[a.kind]}</span>
-            <span className="min-w-0 flex-1 truncate text-zinc-200">
-              {a.source === "html_block" ? "HTML block" : a.path}
-            </span>
-            <span className="shrink-0 text-zinc-500">{a.source}</span>
-          </button>
-        </li>
-      ))}
-    </ul>
+    <FileTree
+      data-artifacts
+      onSelect={(path) => {
+        const a = artifacts.find((x) => x.path === path);
+        if (a) onOpen?.(a);
+      }}
+      items={artifacts.map((a) => ({
+        path: a.path,
+        title: a.path,
+        attrs: { "data-artifact-ref": a.path, "data-artifact-kind": a.kind },
+        icon: <span aria-hidden>{KIND_ICON[a.kind]}</span>,
+        trailing: <span className="shrink-0 text-zinc-500">{a.source}</span>,
+      }))}
+    />
   );
 }
 
