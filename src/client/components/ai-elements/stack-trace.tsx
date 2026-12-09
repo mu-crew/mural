@@ -31,10 +31,20 @@ export function parseStackTrace(text: string): ParsedStack {
     if (IS_FRAME_RE.test(line)) {
       const m = FRAME_RE.exec(line);
       if (m) {
-        const path = (m[2] ?? "").replace(/^async\s+/, "").replace(/^file:\/\//, "");
+        const cleaned = (m[2] ?? "").replace(/^async\s+/, "");
+        let fn = m[1];
+        let rawPath = cleaned;
+        if (!fn && /^\s*❯/.test(line)) {
+          const named = /^(.+?)\s+(\S+)$/.exec(cleaned);
+          if (named) {
+            fn = named[1];
+            rawPath = named[2] ?? cleaned;
+          }
+        }
+        const path = rawPath.replace(/^file:\/\//, "");
         const ref: FileRef = { path, line: Number(m[3]) };
         if (m[4]) ref.col = Number(m[4]);
-        frames.push({ raw: line.trim(), fn: m[1], ref, internal: INTERNAL_RE.test(path) });
+        frames.push({ raw: line.trim(), fn, ref, internal: INTERNAL_RE.test(path) });
       } else frames.push({ raw: line.trim(), fn: NATIVE_RE.exec(line)?.[1], internal: true });
     } else if (frames.length === 0) title.push(line);
   }

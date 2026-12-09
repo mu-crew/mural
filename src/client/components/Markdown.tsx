@@ -230,6 +230,9 @@ export function MarkdownBody({ text }: { text: string }) {
             return <CodeBlock code={code} lang={lang} />;
           },
           pre: ({ children }) => <>{children}</>,
+          h1: ({ children }) => <h1>{linkify(children, links, files)}</h1>,
+          h2: ({ children }) => <h2>{linkify(children, links, files)}</h2>,
+          h3: ({ children }) => <h3>{linkify(children, links, files)}</h3>,
           p: ({ children }) => <p>{linkify(children, links, files)}</p>,
           li: ({ children }) => <li>{linkify(children, links, files)}</li>,
           td: ({ children }) => <td>{linkify(children, links, files)}</td>,

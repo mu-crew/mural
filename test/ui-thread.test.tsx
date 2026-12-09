@@ -859,7 +859,7 @@ describe("ThreadDrawer", () => {
     };
     const html = renderToStaticMarkup(<TaskPanelBody detail={detail} />);
     expect(html).toContain("✗ refuter");
-    expect(html.indexOf("later")).toBeLessThan(html.indexOf("first"));
+    expect(html.indexOf(">later<")).toBeLessThan(html.indexOf(">first<"));
     expect(html).toContain("mu task close t1");
     expect(html).toContain("Copy");
     const lin = renderToStaticMarkup(<LineagePanel graph={graph} taskKey="w/t1" branchCount={2} />);

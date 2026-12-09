@@ -8,6 +8,12 @@ export type TerminalStatus = "running" | "done" | "error";
 
 /** Colored ANSI output; shared by Terminal and compact Trace bodies. */
 export function AnsiOutput({ text, className }: { text: string; className?: string }) {
+  let offset = 0;
+  const spans = parseAnsi(text).map((s) => {
+    const key = `s-${offset}`;
+    offset += s.text.length;
+    return { key, style: s.style, text: s.text };
+  });
   return (
     <pre
       data-terminal-output
@@ -16,14 +22,11 @@ export function AnsiOutput({ text, className }: { text: string; className?: stri
         className,
       )}
     >
-      {parseAnsi(text).map((s, i, all) => {
-        const offset = all.slice(0, i).reduce((n, p) => n + p.text.length, 0);
-        return (
-          <span key={`s-${offset}`} style={s.style}>
-            {s.text}
-          </span>
-        );
-      })}
+      {spans.map((s) => (
+        <span key={s.key} style={s.style}>
+          {s.text}
+        </span>
+      ))}
     </pre>
   );
 }
