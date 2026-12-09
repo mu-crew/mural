@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import type { RunningTool } from "../../shared/types";
 import { formatRunSummary, type WorkRun } from "../lib/work-runs";
+import { ChainOfThought } from "./ai-elements/chain-of-thought";
 
 /** Last non-empty narration line (≤120 chars), else the first failed call's summary. */
 export function runSubtitle(run: WorkRun): string {
@@ -64,42 +65,38 @@ export function WorkRunCard({
       data-live={run.live ? "true" : undefined}
       className="group relative mt-2"
     >
-      <div className="flex items-center">
-        <button
-          type="button"
-          aria-expanded={expanded}
-          aria-controls={bodyId}
-          onClick={onToggle}
-          className="flex min-w-0 flex-1 items-center gap-2 rounded px-1 py-1 text-left text-xs text-zinc-500 hover:bg-zinc-900 hover:text-zinc-300"
-        >
-          <span aria-hidden className={failed ? "text-red-400" : undefined}>
-            {expanded ? "▾" : "▸"}
-          </span>
-          <span className="shrink-0 font-medium text-zinc-400">
-            {formatRunSummary(run.stats, run.live)}
-          </span>
-          {failed && (
-            <span data-run-failed className="shrink-0 rounded bg-red-500/15 px-1.5 text-red-300">
-              {run.stats.errorCount} failed
+      <ChainOfThought
+        open={expanded}
+        onOpenChange={onToggle}
+        bodyId={bodyId}
+        failed={failed}
+        header={
+          <>
+            <span className="shrink-0 font-medium text-zinc-400">
+              {formatRunSummary(run.stats, run.live)}
             </span>
-          )}
-          {run.live && runningTool && <RunningToolPill tool={runningTool} />}
-          {subtitle && <span className="min-w-0 flex-1 truncate text-zinc-600">{subtitle}</span>}
-        </button>
-        <div className="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-within:opacity-100 [@media(hover:none)]:opacity-100">
-          {actions}
-        </div>
-      </div>
-      {expanded && (
-        <div id={bodyId} className="mt-1 ml-2 space-y-1 border-l border-zinc-800 pl-4">
-          {hidden > 0 && (
-            <p data-run-hidden className="text-xs text-zinc-500">
-              {hidden} earlier turn{hidden === 1 ? "" : "s"} hidden while live — expand to show all
-            </p>
-          )}
-          {children}
-        </div>
-      )}
+            {failed && (
+              <span data-run-failed className="shrink-0 rounded bg-red-500/15 px-1.5 text-red-300">
+                {run.stats.errorCount} failed
+              </span>
+            )}
+            {run.live && runningTool && <RunningToolPill tool={runningTool} />}
+            {subtitle && <span className="min-w-0 flex-1 truncate text-zinc-600">{subtitle}</span>}
+          </>
+        }
+        actions={
+          <div className="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-within:opacity-100 [@media(hover:none)]:opacity-100">
+            {actions}
+          </div>
+        }
+      >
+        {hidden > 0 && (
+          <p data-run-hidden className="text-xs text-zinc-500">
+            {hidden} earlier turn{hidden === 1 ? "" : "s"} hidden while live — expand to show all
+          </p>
+        )}
+        {children}
+      </ChainOfThought>
       {!expanded && prominent && <div className="mt-2 space-y-2">{prominent}</div>}
     </section>
   );
