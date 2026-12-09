@@ -15,6 +15,8 @@ export function CodeBlock({
   /** Render ANSI SGR escapes as colour instead of raw text. */
   ansi?: boolean;
 }) {
+  const ansiSpans = ansi ? parseAnsi(code) : null;
+  const copyText = ansiSpans ? ansiSpans.map((s) => s.text).join("") : code;
   return (
     <div
       data-slot="code-block"
@@ -24,12 +26,12 @@ export function CodeBlock({
     >
       <div className="flex items-center justify-between px-2 pt-1">
         <span className="text-[10px] text-zinc-500">{language ?? ""}</span>
-        <CopyButton text={code} />
+        <CopyButton text={copyText} />
       </div>
       <pre className="overflow-x-auto px-2 pb-2 font-mono text-xs whitespace-pre-wrap text-zinc-300">
         <code>
-          {ansi
-            ? parseAnsi(code).map((s, i) => (
+          {ansiSpans
+            ? ansiSpans.map((s, i) => (
                 // biome-ignore lint/suspicious/noArrayIndexKey: static parsed ANSI span list
                 <span key={i} style={s.style}>
                   {s.text}
