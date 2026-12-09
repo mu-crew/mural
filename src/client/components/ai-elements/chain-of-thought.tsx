@@ -1,10 +1,10 @@
-import { ChevronRight } from "lucide-react";
-import { type ReactNode, useState } from "react";
-import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
+import type { ReactNode } from "react";
+import { cn } from "@/lib/utils";
+import { TraceContent, TraceItem, TraceTrigger } from "../ui/trace";
 
 /**
- * Controlled collapsible list of steps. The body mounts on first open and then stays mounted
- * (hidden) so inner step state (expanded tools, scroll) survives a collapse.
+ * Controlled collapsible list of steps on the shared Trace primitive. The body is only
+ * mounted while open, so collapsed content is absent from the DOM.
  */
 export function ChainOfThought({
   open,
@@ -24,29 +24,27 @@ export function ChainOfThought({
   failed?: boolean;
   children?: ReactNode;
 }) {
-  const [everOpened, setEverOpened] = useState(open);
-  if (open && !everOpened) setEverOpened(true);
   return (
-    <Collapsible open={open} onOpenChange={() => onOpenChange()} data-slot="chain-of-thought">
+    <TraceItem
+      open={open}
+      onOpenChange={() => onOpenChange()}
+      data-chain-of-thought=""
+      className="rounded-none border-0 bg-transparent"
+    >
       <div className="flex items-center">
-        <CollapsibleTrigger className="group flex min-w-0 flex-1 items-center gap-2 rounded px-1 py-1 text-xs text-zinc-500 hover:bg-zinc-900 hover:text-zinc-300">
-          <ChevronRight
-            aria-hidden
-            className={`size-3 transition-transform group-data-[panel-open]:rotate-90 ${failed ? "text-red-400" : ""}`}
-          />
+        <TraceTrigger
+          className={cn(
+            "flex-1 rounded px-1 text-zinc-500 hover:bg-zinc-900 hover:text-zinc-300",
+            failed && "[&>svg]:text-red-400",
+          )}
+        >
           {header}
-        </CollapsibleTrigger>
+        </TraceTrigger>
         {actions}
       </div>
-      {everOpened && (
-        <CollapsiblePanel
-          keepMounted
-          id={bodyId}
-          className="mt-1 ml-2 space-y-1 border-l border-zinc-800 pl-4"
-        >
-          {children}
-        </CollapsiblePanel>
-      )}
-    </Collapsible>
+      <TraceContent id={bodyId} className="mt-1 ml-2 space-y-1 border-l border-zinc-800 pl-4">
+        {children}
+      </TraceContent>
+    </TraceItem>
   );
 }

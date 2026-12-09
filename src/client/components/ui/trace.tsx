@@ -5,44 +5,90 @@ import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "./collapsible
 
 export type TraceStatus = "running" | "done" | "error";
 
+export function TraceItem({
+  status,
+  className,
+  ...props
+}: ComponentProps<typeof Collapsible> & { status?: TraceStatus }) {
+  return (
+    <Collapsible
+      data-slot="trace-item"
+      data-status={status}
+      className={cn("rounded-md border border-zinc-800 bg-zinc-900/30 text-xs", className)}
+      {...props}
+    />
+  );
+}
+
+export function TraceTrigger({
+  status,
+  detail,
+  className,
+  children,
+  ...props
+}: Omit<ComponentProps<typeof CollapsibleTrigger>, "children"> & {
+  /** Shows the status icon and shimmers the title while running. */
+  status?: TraceStatus | undefined;
+  /** Short right-aligned note (duration, exit code). */
+  detail?: ReactNode;
+  children?: ReactNode;
+}) {
+  return (
+    <CollapsibleTrigger
+      className={cn("group flex w-full items-center gap-2 rounded-md px-2 py-1.5", className)}
+      {...props}
+    >
+      <ChevronRight
+        className="size-3 shrink-0 text-zinc-500 transition-transform group-data-[panel-open]:rotate-90"
+        aria-hidden="true"
+      />
+      {status && <TraceStatusIcon status={status} />}
+      <span className={cn("flex min-w-0 flex-1 items-center", status === "running" && "shimmer")}>
+        {children}
+      </span>
+      {detail ? <span className="shrink-0 text-zinc-500">{detail}</span> : null}
+    </CollapsibleTrigger>
+  );
+}
+
+export function TraceContent({ className, ...props }: ComponentProps<typeof CollapsiblePanel>) {
+  return <CollapsiblePanel className={className} {...props} />;
+}
+
 export function Trace({
   title,
   status,
   detail,
   defaultOpen = false,
+  open,
+  onOpenChange,
   className,
   children,
 }: {
   title: ReactNode;
   status: TraceStatus;
-  /** Short right-aligned note (duration, exit code). */
   detail?: ReactNode;
   defaultOpen?: boolean;
+  /** Controlled open state (omit for uncontrolled). */
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
   className?: string;
   children?: ReactNode;
 }) {
   return (
-    <Collapsible
-      defaultOpen={defaultOpen}
-      data-slot="trace"
-      data-status={status}
-      className={cn("rounded-md border border-zinc-800 bg-zinc-900/30 text-xs", className)}
+    <TraceItem
+      status={status}
+      className={className}
+      {...(open !== undefined ? { open } : { defaultOpen })}
+      {...(onOpenChange ? { onOpenChange } : {})}
     >
-      <CollapsibleTrigger className="group flex w-full items-center gap-2 rounded-md px-2 py-1.5">
-        <ChevronRight
-          className="size-3 text-zinc-500 transition-transform group-data-[panel-open]:rotate-90"
-          aria-hidden="true"
-        />
-        <TraceStatusIcon status={status} />
-        <span className={cn("min-w-0 flex-1 truncate", status === "running" && "shimmer")}>
-          {title}
-        </span>
-        {detail ? <span className="shrink-0 text-zinc-500">{detail}</span> : null}
-      </CollapsibleTrigger>
-      <CollapsiblePanel>
+      <TraceTrigger status={status} detail={detail}>
+        <span className="min-w-0 truncate">{title}</span>
+      </TraceTrigger>
+      <TraceContent>
         <div className="border-t border-zinc-800 p-2">{children}</div>
-      </CollapsiblePanel>
-    </Collapsible>
+      </TraceContent>
+    </TraceItem>
   );
 }
 

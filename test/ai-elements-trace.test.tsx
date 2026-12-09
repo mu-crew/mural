@@ -52,6 +52,19 @@ describe("Tool", () => {
     expect(h.textContent).toContain("boom");
     expect(h.textContent).not.toContain("ok");
   });
+  it("auto-opens when a running call fails, unless the user toggled it", async () => {
+    const h = await mount(<Tool call={{ name: "a", status: "running", output: "boom" }} />);
+    expect(h.textContent).not.toContain("boom");
+    await rerender(<Tool call={{ name: "a", isError: true, output: "boom" }} />);
+    expect(h.textContent).toContain("boom");
+    await act(async () => root?.unmount());
+    root = createRoot(host as HTMLElement);
+    await rerender(<Tool call={{ name: "b", status: "running", output: "boom" }} />);
+    await click(trigger(h));
+    await click(trigger(h)); // user opened then closed
+    await rerender(<Tool call={{ name: "b", isError: true, output: "boom" }} />);
+    expect(h.textContent).not.toContain("boom");
+  });
   it("expands inline on click", async () => {
     const h = await mount(<Tool call={{ name: "b", input: "in-text", output: "out-text" }} />);
     expect(h.textContent).not.toContain("out-text");
@@ -96,19 +109,32 @@ describe("Reasoning", () => {
 });
 
 describe("ChainOfThought / WorkRunCard", () => {
-  it("keeps inner step state across collapse", async () => {
-    const el = (open: boolean) => (
-      <ChainOfThought open={open} onOpenChange={() => {}} header="steps">
-        <input data-step defaultValue="" />
-      </ChainOfThought>
+  it("renders trace-item from the shared Trace primitive", async () => {
+    const h = await mount(
+      <>
+        <Reasoning text="t" />
+        <ChainOfThought open={false} onOpenChange={() => {}} header="steps" />
+      </>,
     );
-    const h = await mount(el(true));
-    const input = h.querySelector<HTMLInputElement>("[data-step]");
-    if (!input) throw new Error("no input");
-    input.value = "typed";
-    await rerender(el(false));
-    expect(h.querySelector<HTMLInputElement>("[data-step]")).toBe(input);
-    expect(input.value).toBe("typed");
+    expect(h.querySelectorAll("[data-slot=trace-item]").length).toBe(2);
+  });
+  it("unmounts collapsed WorkRunCard children", async () => {
+    const run = {
+      id: "wr:b",
+      kind: "work_run",
+      live: false,
+      turns: [],
+      stats: { errorCount: 0, counts: {}, diffs: 0, durationMs: 0 },
+    } as unknown as WorkRun;
+    const card = (expanded: boolean) => (
+      <WorkRunCard run={run} expanded={expanded} onToggle={() => {}}>
+        <b data-turn="inner" />
+      </WorkRunCard>
+    );
+    const h = await mount(card(true));
+    expect(h.querySelector("[data-turn]")).not.toBeNull();
+    await rerender(card(false));
+    expect(h.querySelector("[data-turn]")).toBeNull();
   });
   it("WorkRunCard toggles via onToggle and mounts body lazily", async () => {
     const run = {
@@ -149,7 +175,7 @@ describe("Subagent", () => {
     expect(h.textContent).toContain("1m 5s");
     await click(trigger(h));
     expect(h.textContent).toContain("write tests");
-    expect(h.querySelectorAll("[data-slot=trace]").length).toBe(2);
+    expect(h.querySelectorAll("[data-slot=trace-item]").length).toBe(2);
     expect(h.querySelector("[data-tool=read]")).not.toBeNull();
     expect(h.querySelector("[data-subagent-result]")?.textContent?.endsWith("…")).toBe(true);
   });

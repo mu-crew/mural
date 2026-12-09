@@ -64,7 +64,7 @@ describe("ui primitives", () => {
         </Trace>
       </>,
     );
-    const traces = [...el.querySelectorAll<HTMLElement>("[data-slot=trace]")];
+    const traces = [...el.querySelectorAll<HTMLElement>("[data-slot=trace-item]")];
     expect(traces.map((t) => t.dataset.status)).toEqual(["running", "error", "done"]);
     expect(el.querySelector(".shimmer")).not.toBeNull();
     expect(el.textContent).toContain("exit 1");

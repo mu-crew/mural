@@ -1,13 +1,11 @@
-import { ChevronRight } from "lucide-react";
 import { useState } from "react";
 import { cn } from "@/lib/utils";
-import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
+import { TraceContent, TraceItem, TraceTrigger } from "../ui/trace";
 import { formatDuration } from "./tool";
 
 /**
- * Thinking text in Trace styling. Open + shimmer while streaming, folds to "Thought for Xs"
- * when done; once the user toggles it by hand the automatic open/fold stops.
- * (Trace itself is uncontrolled, so this drives a controlled Collapsible with the same look.)
+ * Thinking text on the shared Trace primitive. Open + shimmer while streaming, folds to
+ * "Thought for Xs" when done; once the user toggles it by hand the automatic open/fold stops.
  */
 export function Reasoning({
   text,
@@ -26,24 +24,18 @@ export function Reasoning({
       ? `Thought for ${formatDuration(durationMs)}`
       : "Thought";
   return (
-    <Collapsible
+    <TraceItem
       open={open}
       onOpenChange={setManual}
+      status={streaming ? "running" : "done"}
       data-reasoning={streaming ? "streaming" : "done"}
-      data-slot="trace"
-      data-status={streaming ? "running" : "done"}
-      className="rounded-md border border-zinc-800 bg-zinc-900/30 text-xs"
     >
-      <CollapsibleTrigger className="group flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-zinc-500">
-        <ChevronRight
-          className="size-3 transition-transform group-data-[panel-open]:rotate-90"
-          aria-hidden="true"
-        />
-        <span className={cn("min-w-0 flex-1 truncate", streaming && "shimmer")}>{label}</span>
-      </CollapsibleTrigger>
-      <CollapsiblePanel>
+      <TraceTrigger className="text-zinc-500">
+        <span className={cn("truncate", streaming && "shimmer")}>{label}</span>
+      </TraceTrigger>
+      <TraceContent>
         <p className="border-t border-zinc-800 p-2 whitespace-pre-wrap text-zinc-400">{text}</p>
-      </CollapsiblePanel>
-    </Collapsible>
+      </TraceContent>
+    </TraceItem>
   );
 }

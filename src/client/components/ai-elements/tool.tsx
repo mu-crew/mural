@@ -1,4 +1,5 @@
 import { Maximize2 } from "lucide-react";
+import { useState } from "react";
 import type { ToolCall } from "../../../shared/types";
 import { Sheet, SheetContent, SheetDescription, SheetTitle, SheetTrigger } from "../ui/sheet";
 import { Trace, TraceSection, type TraceStatus } from "../ui/trace";
@@ -22,11 +23,14 @@ export function toolStatus(call: ToolCall): TraceStatus {
 const PRE =
   "max-h-64 overflow-auto rounded bg-black/30 p-2 font-mono text-[11px] whitespace-pre-wrap text-zinc-300";
 
-/** One tool call as a compact Trace line; failed calls start expanded. */
+/** One tool call as a compact Trace line; failed calls open automatically. */
 export function Tool({ call }: { call: ToolCall }) {
   const status = toolStatus(call);
   const output = call.output ?? "";
   const large = output.length > LARGE_OUTPUT_CHARS;
+  // Untouched calls follow status (failed => open); a manual toggle sticks.
+  const [manual, setManual] = useState<boolean | null>(null);
+  const open = manual ?? status === "error";
   return (
     <div data-tool={call.name} data-status={status}>
       <Trace
@@ -38,7 +42,8 @@ export function Tool({ call }: { call: ToolCall }) {
         }
         status={status}
         detail={call.durationMs !== undefined ? formatDuration(call.durationMs) : undefined}
-        defaultOpen={status === "error"}
+        open={open}
+        onOpenChange={setManual}
       >
         <div className="flex flex-col gap-2">
           {call.input ? (
