@@ -6,6 +6,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { Context } from "../src/client/components/ai-elements/context";
 import { FileTree } from "../src/client/components/ai-elements/file-tree";
 import { TelemetryStrip } from "../src/client/components/TelemetryStrip";
+import { ArtifactsPanel } from "../src/client/components/ThreadDrawer";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -96,4 +97,26 @@ it("FileTree renders a single file flat", () => {
   act(() => root.render(<FileTree items={[{ path: "src/only.ts" }]} />));
   expect(host.querySelector("[data-tree-folder]")).toBeNull();
   expect(host.querySelector("[data-tree-file]")?.textContent).toContain("src/only.ts");
+});
+
+it("ArtifactsPanel pins HTML above the file tree with a readable label", () => {
+  act(() =>
+    root.render(
+      <ArtifactsPanel
+        artifacts={[
+          { path: "src/a/b.ts", kind: "code", source: "write" },
+          { path: "docs/x.md", kind: "markdown", source: "edit" },
+          { path: "html-block:t4#0", kind: "html", source: "html_block" },
+        ]}
+      />,
+    ),
+  );
+  const pinned = host.querySelector("[data-artifacts-pinned]");
+  const tree = host.querySelector("[data-file-tree]");
+  expect(pinned?.textContent).toContain("HTML block");
+  expect(host.textContent).not.toContain("html-block:t4#0");
+  expect(tree?.getAttribute("role")).toBeNull();
+  expect(tree?.querySelector('[data-artifact-kind="html"]')).toBeNull();
+  expect(pinned?.compareDocumentPosition(tree as Node)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  expect(tree?.querySelector("[data-tree-folder]")).not.toBeNull();
 });

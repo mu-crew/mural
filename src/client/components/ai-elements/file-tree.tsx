@@ -131,7 +131,7 @@ export function FileTree({
 } & Record<`data-${string}`, string | boolean | undefined>) {
   const only = items.length === 1 ? items[0] : undefined;
   return (
-    <div data-file-tree role="tree" className={`space-y-0.5 text-xs ${className}`} {...rest}>
+    <div data-file-tree className={`space-y-0.5 text-xs ${className}`} {...rest}>
       {only ? (
         <FileRow item={only} name={only.path} selected={selected} onSelect={onSelect} flat />
       ) : (
