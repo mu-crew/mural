@@ -11,6 +11,8 @@ import { describeResult, postAction, type Tone } from "../lib/api";
 import type { PastedImage } from "../lib/clipboard";
 import { sendStoredToAgent, storedOutboxIds } from "../lib/outbox";
 import { useEscapeCapture } from "../lib/useEscapeCapture";
+import { Confirmation } from "./ai-elements/confirmation";
+import { isComposingKey, PromptInput } from "./ai-elements/prompt-input";
 import { ModelSelector } from "./ModelSelector";
 import { PastedImagePills, usePastedImages, withImageRefs } from "./PastedImages";
 
@@ -319,8 +321,9 @@ export function Composer({
       setLastSent(null);
     });
   };
-  const answer = () =>
-    run("answer", { target, keys: keys.split(/\s+/).filter(Boolean) }, () => setKeys(""));
+  const sendKeys = (k: string[]) => run("answer", { target, keys: k }, () => setKeys(""));
+  const answer = () => sendKeys(keys.split(/\s+/).filter(Boolean));
+  const canSend = !sendLocked && !busy && mode.send && (!!text.trim() || paste.images.length > 0);
   // Every abort puts the last sent prompt back in the box (if any), so abort -> edit -> resend is one flow.
   const abort = abortAndEdit;
   const jump = (client?: string) => run("jump", { jumpTarget, ...(client ? { client } : {}) });
@@ -474,73 +477,73 @@ export function Composer({
           </div>
         )}
 
-        <PastedImagePills images={paste.images} onRemove={paste.remove} notice={paste.notice} />
-        <div className="rounded-lg border border-zinc-700 bg-zinc-950 focus-within:border-sky-500/60">
-          {mode.answer ? (
-            <input
-              aria-label="Keys to answer"
-              placeholder="keys, space separated (e.g. y, Enter)"
-              value={keys}
-              disabled={locked}
-              onChange={(e) => setKeys(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Escape") e.currentTarget.blur();
-              }}
-              className="w-full bg-transparent px-3 py-2 text-sm text-zinc-200 outline-none disabled:opacity-50"
-            />
-          ) : (
-            <textarea
-              aria-label="Message"
-              placeholder="Message the agent… (⌘↵ to send)"
-              rows={2}
-              value={text}
-              disabled={sendLocked || !mode.send}
-              // Read-only while a request is pending so success only clears what was submitted.
-              readOnly={busy}
-              onChange={(e) => setText(e.target.value)}
-              onPaste={busy ? (e) => e.preventDefault() : paste.onPaste}
-              onKeyDown={(e) => {
-                if (
-                  e.key === "Enter" &&
-                  (e.metaKey || e.ctrlKey) &&
-                  (text.trim() || paste.images.length > 0) &&
-                  !busy
-                ) {
-                  e.preventDefault();
-                  void send();
-                } else if (e.key === "Escape" && lastSent !== null && mode.abort && !busy) {
-                  e.preventDefault();
-                  e.stopPropagation();
-                  void abortAndEdit();
-                } else if (e.key === "Escape") {
-                  // Never trap focus: Esc leaves the box, the next Esc peels the view.
-                  e.currentTarget.blur();
-                }
-              }}
-              className="w-full resize-none bg-transparent px-3 pt-2 pb-1 text-sm text-zinc-200 outline-none disabled:opacity-50"
-            />
-          )}
-          <div className="flex flex-wrap items-center gap-1.5 border-t border-zinc-800/80 px-2 py-1.5">
-            {diffPill && diffPill.files > 0 && (
+        {mode.answer && (
+          <Confirmation
+            description="Approve or deny the blocked prompt, or type the keys to send below."
+            disabled={locked || busy}
+            onApprove={() => void sendKeys(["y", "Enter"])}
+            onDeny={() => void sendKeys(["n", "Enter"])}
+          />
+        )}
+        <PromptInput
+          value={text}
+          onChange={setText}
+          onSubmit={() => void send()}
+          onPaste={busy ? (e) => e.preventDefault() : paste.onPaste}
+          attachments={paste.images}
+          onRemoveAttachment={paste.remove}
+          attachmentNotice={paste.notice}
+          placeholder="Message the agent… (↵ to send, ⇧↵ for a new line)"
+          disabled={sendLocked || !mode.send}
+          // Read-only while a request is pending so success only clears what was submitted.
+          readOnly={busy}
+          canSubmit={canSend}
+          sendLabel={historical ? "Continue & send ↵" : "Send ↵"}
+          sendTitle={historical ? "Continue on this branch: navigate, then send" : undefined}
+          onKeyDown={(e) => {
+            if (e.key === "Escape" && lastSent !== null && mode.abort && !busy) {
+              e.preventDefault();
+              e.stopPropagation();
+              void abortAndEdit();
+            } else if (e.key === "Escape") {
+              // Never trap focus: Esc leaves the box, the next Esc peels the view.
+              e.currentTarget.blur();
+            }
+          }}
+          field={
+            mode.answer ? (
+              <input
+                aria-label="Keys to answer"
+                placeholder="custom reply: keys, space separated (e.g. y, Enter)"
+                value={keys}
+                disabled={locked}
+                onChange={(e) => setKeys(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Escape") e.currentTarget.blur();
+                  else if (e.key === "Enter" && !isComposingKey(e) && keys.trim() && !busy) {
+                    e.preventDefault();
+                    void answer();
+                  }
+                }}
+                className="w-full bg-transparent px-3 py-2 text-sm text-zinc-200 outline-none disabled:opacity-50"
+              />
+            ) : undefined
+          }
+          action={
+            mode.answer ? (
               <button
                 type="button"
-                data-action="worktree-diff"
-                onClick={onOpenDiff}
-                title={`+${diffPill.additions} −${diffPill.deletions} (d)`}
-                className="rounded border border-zinc-700 px-2 py-0.5 text-xs text-zinc-300 hover:bg-zinc-800"
+                data-action="answer"
+                disabled={locked || busy || !keys.trim()}
+                onClick={answer}
+                className="rounded bg-orange-600 px-3 py-0.5 text-xs font-medium text-white hover:bg-orange-500 disabled:opacity-40"
               >
-                ± {diffPill.files} file{diffPill.files === 1 ? "" : "s"}
+                Answer
               </button>
-            )}
-            <ModelSelector
-              target={target}
-              telemetry={telemetry}
-              models={models}
-              post={post}
-              disabled={locked || historical || busy}
-            />
-            {activity}
-            <span className="ml-auto flex items-center gap-1.5">
+            ) : undefined
+          }
+          trailing={
+            <>
               <button
                 type="button"
                 data-action="jump"
@@ -591,33 +594,29 @@ export function Composer({
                   Abort
                 </button>
               )}
-              {mode.answer ? (
-                <button
-                  type="button"
-                  data-action="answer"
-                  disabled={locked || busy || !keys.trim()}
-                  onClick={answer}
-                  className="rounded bg-orange-600 px-3 py-0.5 text-xs font-medium text-white hover:bg-orange-500 disabled:opacity-40"
-                >
-                  Answer
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  data-action="send"
-                  disabled={
-                    sendLocked || busy || !mode.send || (!text.trim() && paste.images.length === 0)
-                  }
-                  onClick={send}
-                  title={historical ? "Continue on this branch: navigate, then send" : undefined}
-                  className="rounded bg-blue-600 px-3 py-0.5 text-xs font-medium text-white hover:bg-blue-500 disabled:opacity-40"
-                >
-                  {historical ? "Continue & send ↵" : "Send ↵"}
-                </button>
-              )}
-            </span>
-          </div>
-        </div>
+            </>
+          }
+        >
+          {diffPill && diffPill.files > 0 && (
+            <button
+              type="button"
+              data-action="worktree-diff"
+              onClick={onOpenDiff}
+              title={`+${diffPill.additions} −${diffPill.deletions} (d)`}
+              className="rounded border border-zinc-700 px-2 py-0.5 text-xs text-zinc-300 hover:bg-zinc-800"
+            >
+              ± {diffPill.files} file{diffPill.files === 1 ? "" : "s"}
+            </button>
+          )}
+          <ModelSelector
+            target={target}
+            telemetry={telemetry}
+            models={models}
+            post={post}
+            disabled={locked || historical || busy}
+          />
+          {activity}
+        </PromptInput>
 
         {status && (
           <div

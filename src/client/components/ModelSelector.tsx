@@ -7,9 +7,10 @@ import type {
 } from "../../shared/types";
 import { describeResult, postAction } from "../lib/api";
 import { useJson } from "../lib/useJson";
+import { EffortPicker, groupModels, ModelPicker } from "./ai-elements/model-selector";
 
-const sel =
-  "max-w-[11rem] rounded border border-zinc-700 bg-zinc-950 px-1 py-0.5 text-xs text-zinc-200 disabled:opacity-40";
+/** Native selects stay in the DOM (visually hidden, out of tab order) as the form-control twin of the menus. */
+const sel = "sr-only";
 
 /**
  * Composer footer `harness · model · effort`: harness is read-only, model/effort switch a mu pi
@@ -61,6 +62,9 @@ export function ModelSelector({
   };
   const ids = catalog?.models.map((m) => m.id) ?? [];
   const options = chosen && !ids.includes(chosen) ? [chosen, ...ids] : ids;
+  const groups = groupModels(catalog?.models ?? [], chosen);
+  const efforts = catalog?.efforts ?? [];
+  const shownEffort = effort || telemetry?.effort || "";
   return (
     <span data-model-selector className="flex items-center gap-1.5">
       <span
@@ -72,8 +76,25 @@ export function ModelSelector({
       </span>
       {switchable ? (
         <>
+          <ModelPicker
+            value={chosen}
+            groups={groups}
+            onChange={setModel}
+            disabled={frozen || busy || !catalog}
+          />
+          <span aria-hidden="true" className="text-zinc-600">
+            ·
+          </span>
+          <EffortPicker
+            value={shownEffort}
+            efforts={efforts}
+            onChange={setEffort}
+            disabled={frozen || busy || !catalog}
+          />
           <select
             aria-label="Model"
+            aria-hidden="true"
+            tabIndex={-1}
             className={sel}
             value={chosen}
             disabled={frozen || busy || !catalog}
@@ -86,18 +107,17 @@ export function ModelSelector({
               </option>
             ))}
           </select>
-          <span aria-hidden="true" className="text-zinc-600">
-            ·
-          </span>
           <select
             aria-label="Effort"
+            aria-hidden="true"
+            tabIndex={-1}
             className={sel}
-            value={effort || telemetry?.effort || ""}
+            value={shownEffort}
             disabled={frozen || busy || !catalog}
             onChange={(e) => setEffort(e.target.value)}
           >
             {!effort && !telemetry?.effort && <option value="">effort…</option>}
-            {(catalog?.efforts ?? []).map((x) => (
+            {efforts.map((x) => (
               <option key={x} value={x}>
                 {x}
               </option>
