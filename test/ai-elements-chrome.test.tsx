@@ -104,9 +104,9 @@ it("ArtifactsPanel pins HTML above the file tree with a readable label", () => {
     root.render(
       <ArtifactsPanel
         artifacts={[
-          { path: "src/a/b.ts", kind: "code", source: "write" },
-          { path: "docs/x.md", kind: "markdown", source: "edit" },
-          { path: "html-block:t4#0", kind: "html", source: "html_block" },
+          { path: "src/a/b.ts", kind: "code", source: "write", turnId: "t1" },
+          { path: "docs/x.md", kind: "markdown", source: "edit", turnId: "t1" },
+          { path: "html-block:t4#0", kind: "html", source: "html_block", turnId: "t4" },
         ]}
       />,
     ),
