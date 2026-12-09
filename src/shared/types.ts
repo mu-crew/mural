@@ -281,6 +281,8 @@ export interface TurnNode {
     | "mu-return";
   retracted?: boolean;
   text: string;
+  /** Assistant thinking text, when the adapter captured it. */
+  thinking?: string;
   images?: { src?: string; blobId?: string; bytes?: number; mimeType?: string; alt?: string }[];
   htmlArtifacts?: { title?: string; html: string }[];
   headings: string[];

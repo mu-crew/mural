@@ -666,6 +666,8 @@ function ThreadBody({
             });
         }
       : undefined;
+  const agentBusy =
+    !!runningTool || (!!agentState && /^(busy|working|running|starting)$/i.test(agentState));
   const renderTurnFooter = (turnIds: readonly string[]) =>
     pending && "turnId" in pending.anchor && turnIds.includes(pending.anchor.turnId) ? (
       <CommentBox
@@ -846,6 +848,14 @@ function ThreadBody({
                       }
                     : {})}
                   renderTurnFooter={renderTurnFooter}
+                  getReasoning={(n) =>
+                    n.thinking
+                      ? {
+                          text: n.thinking,
+                          streaming: agentBusy && !historical && n.id === path[path.length - 1]?.id,
+                        }
+                      : undefined
+                  }
                   renderTurnActions={(n, anchor) =>
                     actionContext(
                       anchor,

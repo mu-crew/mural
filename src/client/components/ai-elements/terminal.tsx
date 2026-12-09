@@ -56,6 +56,7 @@ export function Terminal({
   status,
   compact = false,
   defaultOpen,
+  truncated = false,
   className,
 }: {
   command?: string | undefined;
@@ -65,6 +66,8 @@ export function Terminal({
   status?: TerminalStatus | undefined;
   compact?: boolean | undefined;
   defaultOpen?: boolean | undefined;
+  /** The recorded output was cut short upstream. */
+  truncated?: boolean | undefined;
   className?: string | undefined;
 }) {
   const st: TerminalStatus =
@@ -82,6 +85,7 @@ export function Terminal({
     return (
       <div data-slot="terminal" data-status={st} data-compact className={className}>
         <AnsiOutput text={output} />
+        {truncated && <TruncatedNote />}
       </div>
     );
 
@@ -128,6 +132,19 @@ export function Terminal({
           <AnsiOutput text={output} />
         </div>
       ) : null}
+      {truncated && (
+        <div className="border-t border-zinc-800 px-2 py-1">
+          <TruncatedNote />
+        </div>
+      )}
     </div>
+  );
+}
+
+function TruncatedNote() {
+  return (
+    <p data-output-truncated className="text-[10px] text-zinc-500">
+      output truncated
+    </p>
   );
 }

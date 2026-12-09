@@ -123,6 +123,10 @@ export function StackTrace({
           ) : null}
         </>
       ) : null}
+      <details data-stack-raw className="mt-1">
+        <summary className="cursor-pointer text-zinc-500 hover:text-zinc-300">Raw output</summary>
+        <pre className="mt-1 max-h-80 overflow-auto whitespace-pre-wrap text-zinc-400">{text}</pre>
+      </details>
     </div>
   );
 }

@@ -24,7 +24,7 @@ export function Subagent({
   const task = brief ?? call.input;
   const out = result ?? call.output;
   return (
-    <div data-subagent={call.name} data-status={status}>
+    <div data-subagent={call.name} data-tool-call={call.name} data-status={status}>
       <Trace
         status={status}
         defaultOpen={status === "error"}
@@ -63,6 +63,21 @@ export function Subagent({
               <p data-subagent-result className="text-zinc-300 whitespace-pre-wrap">
                 {out.length > PREVIEW_CHARS ? `${out.slice(0, PREVIEW_CHARS)}…` : out}
               </p>
+              {out.length > PREVIEW_CHARS && (
+                <details data-subagent-full className="mt-1">
+                  <summary className="cursor-pointer text-zinc-500 hover:text-zinc-300">
+                    Full output ({out.length.toLocaleString()} chars)
+                  </summary>
+                  <pre className="mt-1 max-h-80 overflow-auto whitespace-pre-wrap font-mono text-[11px] text-zinc-300">
+                    {out}
+                  </pre>
+                </details>
+              )}
+              {call.truncated && (
+                <p data-output-truncated className="text-xs text-zinc-500">
+                  output truncated
+                </p>
+              )}
             </TraceSection>
           ) : null}
         </div>

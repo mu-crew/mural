@@ -189,11 +189,14 @@ function DiffToolRow({
   ti,
   node,
   onComment,
+  children,
 }: {
   tc: ToolCall;
   ti: number;
   node: TurnNode;
   onComment: (p: PendingComment) => void;
+  /** The call's shell / error / plain output, rendered under the diffs. */
+  children?: ReactNode;
 }) {
   const files = useContext(FileLinksContext);
   const tp = files ? toolPath(tc) : null;
@@ -231,12 +234,7 @@ function DiffToolRow({
         {diffs.map(({ d, key }) => (
           <ToolDiff key={key} turnId={node.id} toolCallIndex={ti} diff={d} onComment={onComment} />
         ))}
-        {tc.output && (
-          <pre className="max-h-80 overflow-auto whitespace-pre-wrap font-mono text-[11px] text-zinc-400">
-            {tc.output}
-          </pre>
-        )}
-        {tc.truncated && <p className="text-xs text-zinc-500">output truncated</p>}
+        {children}
       </div>
     </details>
   );
@@ -261,23 +259,55 @@ function ToolCallView({
 }) {
   const files = useContext(FileLinksContext);
   const bucket = bucketOf(tc.name);
-  if (tc.diffs?.length) return <DiffToolRow tc={tc} ti={ti} node={node} onComment={onComment} />;
-  if (bucket === "delegate") return <Subagent call={tc} />;
   const output = tc.output ?? "";
   const stack = !!tc.isError && looksLikeStackTrace(output);
+  const shell = bucket === "bash";
+  const delegate = bucket === "delegate";
+  const truncatedNote = tc.truncated && !shell && (stack || delegate) && (
+    <p data-output-truncated className="text-xs text-zinc-500">
+      output truncated
+    </p>
+  );
+  const terminal = shell && (
+    <Terminal
+      command={tc.summary ?? tc.input}
+      output={stack ? "" : output}
+      status={toolStatus(tc)}
+      truncated={tc.truncated}
+    />
+  );
+  const trace = stack && <StackTrace text={output} onOpenFile={onOpenFile} />;
+  if (tc.diffs?.length)
+    return (
+      <DiffToolRow tc={tc} ti={ti} node={node} onComment={onComment}>
+        {delegate ? (
+          <Subagent call={tc} />
+        ) : (
+          <>
+            {terminal}
+            {trace}
+            {!shell && !stack && output && (
+              <pre className="max-h-80 overflow-auto whitespace-pre-wrap font-mono text-[11px] text-zinc-400">
+                {output}
+              </pre>
+            )}
+            {!shell && !stack && tc.truncated && (
+              <p data-output-truncated className="text-xs text-zinc-500">
+                output truncated
+              </p>
+            )}
+            {truncatedNote}
+          </>
+        )}
+      </DiffToolRow>
+    );
+  if (delegate) return <Subagent call={tc} />;
   const tp = files ? toolPath(tc) : null;
   return (
-    <div data-tool-row={tc.name} className="space-y-1">
-      {bucket === "bash" ? (
-        <Terminal
-          command={tc.summary ?? tc.input}
-          output={stack ? "" : output}
-          status={toolStatus(tc)}
-        />
-      ) : (
-        <Tool call={stack ? { ...tc, output: "" } : tc} />
-      )}
-      {stack && <StackTrace text={output} onOpenFile={onOpenFile} />}
+    <div data-tool-row={tc.name} data-tool-call={tc.name} className="space-y-1">
+      {shell ? terminal : <Tool call={stack ? { ...tc, output: "" } : tc} />}
+      {trace}
+      {truncatedNote}
       {tp && files && (
         <div className="text-xs">
           <FileLinkButton fileRef={{ path: tp.path }} files={files} />
@@ -592,7 +622,7 @@ export function AgentThread({
       header={renderTurnHeader?.(n)}
       footer={renderTurnFooter?.([n.id])}
       actions={renderTurnActions?.(n, { ...anchor, turnId: n.id })}
-      reasoning={getReasoning?.(n)}
+      reasoning={getReasoning?.(n) ?? (n.thinking ? { text: n.thinking } : undefined)}
       onComment={onComment}
       onOpenFile={onOpenFile}
       onOpenTask={onOpenTask}
@@ -676,6 +706,7 @@ export function AgentThread({
       viewportRef={viewportRef}
       viewportProps={{ "data-thread-scroller": "", onScroll: onViewportScroll }}
       autoScroll={!host}
+      preserveScrollOnPrepend={!host}
       defaultScrollPosition={host ? false : "end"}
       jump={!host}
     >

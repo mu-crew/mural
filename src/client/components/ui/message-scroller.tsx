@@ -21,6 +21,7 @@ export function MessageScroller({
   autoScroll = true,
   defaultScrollPosition = "end",
   jump = true,
+  preserveScrollOnPrepend = true,
   ...props
 }: Omit<ComponentProps<typeof Scroller.Root>, "children"> & {
   children?: ReactNode;
@@ -36,6 +37,8 @@ export function MessageScroller({
   defaultScrollPosition?: "start" | "end" | "last-anchor" | false;
   /** Render the built-in jump-to-latest pill. */
   jump?: boolean;
+  /** `false`: the host adjusts scrollTop itself when older items are prepended. */
+  preserveScrollOnPrepend?: boolean;
 }) {
   return (
     <Scroller.Provider
@@ -46,6 +49,7 @@ export function MessageScroller({
       <Scroller.Root className={cn("relative flex min-h-0 flex-1 flex-col", className)} {...props}>
         <Scroller.Viewport
           {...viewportProps}
+          preserveScrollOnPrepend={preserveScrollOnPrepend}
           ref={viewportRef}
           className={cn("min-h-0 flex-1 overflow-y-auto", viewportClassName)}
         >
