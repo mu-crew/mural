@@ -198,3 +198,68 @@ it("ModelSelector menus list provider groups and pick model + effort", async () 
     { path: "model", body: { target: muPi, model: "openai/gpt", effort: "medium" } },
   ]);
 });
+
+it("Composer: pasting an image adds a pill that can be removed", async () => {
+  await act(async () => root.render(<Composer target={muPi} models={models} />));
+  const box = el.querySelector("textarea") as HTMLTextAreaElement;
+  const file = new File([new Uint8Array([1, 2, 3])], "shot.png", { type: "image/png" });
+  const ev = new Event("paste", { bubbles: true, cancelable: true });
+  Object.defineProperty(ev, "clipboardData", {
+    value: { files: [file], items: [], getData: () => "" },
+  });
+  await act(async () => {
+    box.dispatchEvent(ev);
+  });
+  await vi.waitFor(() =>
+    expect(el.querySelector('[data-slot="attachment"][data-pasted-image="shot.png"]')).toBeTruthy(),
+  );
+  await act(async () => el.querySelector<HTMLElement>("[aria-label='Remove shot.png']")?.click());
+  expect(el.querySelector("[data-pasted-image]")).toBeNull();
+});
+
+it("Composer shows Stop while working and abortable; Stop posts abort", async () => {
+  const calls: { path: string; body: unknown }[] = [];
+  const post = async (path: string, body: unknown): Promise<ActionResult> => {
+    calls.push({ path, body });
+    return { ok: true, code: "ok" };
+  };
+  await act(async () =>
+    root.render(<Composer target={muPi} agentState="busy" post={post} models={models} />),
+  );
+  expect(el.querySelector('[data-action="send"]')).toBeNull();
+  await act(async () => el.querySelector<HTMLElement>('[data-action="stop"]')?.click());
+  expect(calls).toEqual([{ path: "abort", body: { target: muPi } }]);
+});
+
+it("Composer has no Stop when idle or not abortable", async () => {
+  await act(async () => root.render(<Composer target={muPi} agentState="idle" models={models} />));
+  expect(el.querySelector('[data-action="stop"]')).toBeNull();
+  await act(async () => root.render(<Composer agentState="busy" models={models} />));
+  expect(el.querySelector('[data-action="stop"]')).toBeNull();
+});
+
+const App = ({ blocked }: { blocked: boolean }) => (
+  <PromptInput
+    value={"a\nb\nc\nd"}
+    onChange={() => {}}
+    onSubmit={() => {}}
+    canSubmit
+    field={blocked ? <input aria-label="keys" /> : undefined}
+  />
+);
+
+it("auto-grow re-measures a multiline draft when the textarea remounts", async () => {
+  const heights: string[] = [];
+  const spy = vi.spyOn(HTMLTextAreaElement.prototype, "scrollHeight", "get").mockReturnValue(120);
+  try {
+    await act(async () => root.render(<App blocked={false} />));
+    heights.push(el.querySelector("textarea")?.style.height ?? "");
+    await act(async () => root.render(<App blocked />));
+    expect(el.querySelector("textarea")).toBeNull();
+    await act(async () => root.render(<App blocked={false} />));
+    heights.push(el.querySelector("textarea")?.style.height ?? "");
+  } finally {
+    spy.mockRestore();
+  }
+  expect(heights).toEqual(["120px", "120px"]);
+});

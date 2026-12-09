@@ -1,12 +1,5 @@
 import { ArrowUp, Square } from "lucide-react";
-import {
-  type ClipboardEvent,
-  type KeyboardEvent,
-  type ReactNode,
-  type Ref,
-  useLayoutEffect,
-  useRef,
-} from "react";
+import type { ClipboardEvent, KeyboardEvent, ReactNode, Ref } from "react";
 import type { PastedImage } from "../../lib/clipboard";
 import { PastedImagePills } from "../PastedImages";
 import { Button } from "../ui/button";
@@ -78,16 +71,13 @@ export function PromptInput({
   textareaRef,
   className,
 }: PromptInputProps) {
-  const inner = useRef<HTMLTextAreaElement | null>(null);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: re-measure whenever the text changes
-  useLayoutEffect(() => {
-    const el = inner.current;
-    if (!el) return;
-    el.style.height = "auto";
-    el.style.height = `${Math.min(el.scrollHeight, MAX_HEIGHT_PX)}px`;
-  }, [value]);
+  // Ref callback (new identity each render): re-measures on every render, including when the
+  // textarea remounts (e.g. back from a blocked-reply input) with a multiline draft.
   const setRefs = (el: HTMLTextAreaElement | null) => {
-    inner.current = el;
+    if (el) {
+      el.style.height = "auto";
+      el.style.height = `${Math.min(el.scrollHeight, MAX_HEIGHT_PX)}px`;
+    }
     if (typeof textareaRef === "function") textareaRef(el);
     else if (textareaRef) textareaRef.current = el;
   };

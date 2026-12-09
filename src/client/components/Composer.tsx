@@ -498,6 +498,8 @@ export function Composer({
           // Read-only while a request is pending so success only clears what was submitted.
           readOnly={busy}
           canSubmit={canSend}
+          working={working}
+          onStop={mode.abort && !locked && !busy ? () => void abort() : undefined}
           sendLabel={historical ? "Continue & send ↵" : "Send ↵"}
           sendTitle={historical ? "Continue on this branch: navigate, then send" : undefined}
           onKeyDown={(e) => {
