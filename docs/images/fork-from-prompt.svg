@@ -1,0 +1,59 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 314" width="720" height="314" role="img" aria-labelledby="title desc">
+  <title id="title">Fork before the original prompt</title>
+  <desc id="desc">The same fork point leads to three independent sessions. The original keeps its prompt and answer; the bike and train sessions each get their own prompt and answer.</desc>
+  <style>
+    .background { fill: #f4f6fb; }
+    .arrow { fill: #536888; }
+    .edges { stroke: #536888; }
+    .point { fill: #e1e9f8; stroke: #536888; }
+    .original { fill: #e9effa; stroke: #6880a7; }
+    .fork { fill: #f1e8fa; stroke: #8861a3; }
+    .label { fill: #172745; }
+    .detail { fill: #435876; }
+    @media (prefers-color-scheme: dark) {
+      .background { fill: #111827; }
+      .arrow { fill: #8297bb; }
+      .edges { stroke: #8297bb; }
+      .point { fill: #263752; stroke: #8297bb; }
+      .original { fill: #1c2940; stroke: #6880a7; }
+      .fork { fill: #302349; stroke: #946ab3; }
+      .label { fill: #eff4ff; }
+      .detail { fill: #c3d2ec; }
+    }
+  </style>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path class="arrow" d="M 0 0 L 10 5 L 0 10 Z"/>
+    </marker>
+  </defs>
+  <rect class="background" width="720" height="314" rx="12"/>
+  <g class="edges" fill="none" stroke-width="2" marker-end="url(#arrow)">
+    <path d="M 190 155 H 213 Q 237 155 237 131 V 76 Q 237 48 265 48 H 274"/>
+    <path d="M 190 155 H 274"/>
+    <path d="M 190 155 H 213 Q 237 155 237 179 V 228 Q 237 254 265 254 H 274"/>
+    <path d="M 471 48 H 512"/>
+    <path d="M 471 155 H 512"/>
+    <path d="M 471 254 H 512"/>
+  </g>
+  <rect class="point" x="24" y="124" width="166" height="62" rx="8"/>
+  <g class="original">
+    <rect x="278" y="22" width="193" height="52" rx="8"/>
+    <rect x="516" y="22" width="180" height="52" rx="8"/>
+  </g>
+  <g class="fork">
+    <rect x="278" y="129" width="193" height="52" rx="8"/>
+    <rect x="516" y="129" width="180" height="52" rx="8"/>
+    <rect x="278" y="228" width="193" height="52" rx="8"/>
+    <rect x="516" y="228" width="180" height="52" rx="8"/>
+  </g>
+  <g class="label" font-family="system-ui, sans-serif" font-size="16" text-anchor="middle">
+    <text x="107" y="151">Fork point</text>
+    <text class="detail" x="107" y="171" font-size="13">before the user prompt</text>
+    <text x="374" y="54">Original packing prompt</text>
+    <text x="606" y="54">Original answer</text>
+    <text x="374" y="161">Bike packing prompt</text>
+    <text x="606" y="161">Bike answer</text>
+    <text x="374" y="260">Train packing prompt</text>
+    <text x="606" y="260">Train answer</text>
+  </g>
+</svg>

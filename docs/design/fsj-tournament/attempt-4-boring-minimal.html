@@ -1,0 +1,616 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Attempt 4 — Boring Minimal (mural FSJ Mockup)</title>
+<style>
+  :root {
+    --bg: #09090b; --panel: #111114; --card: #18181b; --line: #27272a; --line2: #3f3f46;
+    --text: #e4e4e7; --muted: #a1a1aa; --dim: #71717a;
+    --sky: #38bdf8; --sky-bg: rgba(56,189,248,.12);
+    --em: #34d399; --em-bg: rgba(52,211,153,.12);
+    --amb: #fbbf24; --amb-bg: rgba(251,191,36,.12);
+    --red: #f87171; --red-bg: rgba(248,113,113,.12);
+    --vio: #a78bfa; --vio-bg: rgba(167,139,250,.14);
+    --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); font: 13px/1.45 var(--sans); }
+  button, input, textarea, select { font: inherit; color: inherit; }
+  button { cursor: pointer; background: var(--card); border: 1px solid var(--line2); border-radius: 5px; padding: 3px 8px; }
+  button:hover:not(:disabled) { border-color: #71717a; background: #202025; }
+  button:disabled { opacity: .42; cursor: not-allowed; }
+  .mono { font-family: var(--mono); }
+  .kbd { font: 11px var(--mono); padding: 1px 4px; border-radius: 3px; border: 1px solid var(--line2); background: #0d0d10; color: var(--muted); }
+  .app { display: flex; flex-direction: column; height: 100vh; }
+
+  /* FocusBar */
+  .focusbar { display: flex; align-items: center; gap: 10px; padding: 7px 12px; background: var(--panel); border-bottom: 1px solid var(--line); }
+  .focusbar .title { font-weight: 600; color: #fafafa; }
+  .pill { display: inline-flex; align-items: center; gap: 4px; padding: 1px 7px; border-radius: 99px; font-size: 11px; border: 1px solid var(--line2); color: var(--muted); }
+  .pill.sky { color: var(--sky); border-color: rgba(56,189,248,.45); background: var(--sky-bg); }
+  .pill.em { color: var(--em); border-color: rgba(52,211,153,.45); background: var(--em-bg); }
+  .pill.amb { color: var(--amb); border-color: rgba(251,191,36,.45); background: var(--amb-bg); }
+  .pill.red { color: var(--red); border-color: rgba(248,113,113,.45); background: var(--red-bg); }
+  .pill.vio { color: var(--vio); border-color: rgba(167,139,250,.45); background: var(--vio-bg); }
+  .pill.dashed { border-style: dashed; }
+  .spacer { flex: 1; }
+
+  /* Toolbar */
+  .toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 6px 12px; background: #0d0d10; border-bottom: 1px solid var(--line); }
+  .toolbar button { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; }
+  .toolbar .primary { border-color: rgba(56,189,248,.55); color: #bae6fd; background: rgba(14,116,144,.22); }
+  .toolbar .em-btn { border-color: rgba(52,211,153,.55); color: #a7f3d0; background: rgba(6,95,70,.24); }
+  .slice-toggle { display: inline-flex; border: 1px solid var(--line2); border-radius: 5px; overflow: hidden; }
+  .slice-toggle button { border: 0; border-radius: 0; font-size: 11px; padding: 3px 8px; background: transparent; color: var(--muted); }
+  .slice-toggle button.active { background: var(--sky-bg); color: var(--sky); font-weight: 600; }
+
+  /* Main split: Goal Left + Compare Drawer Right */
+  .main { display: flex; flex: 1; min-height: 0; }
+  .left { flex: 1; min-width: 0; overflow-y: auto; padding: 10px 12px 24px; display: flex; flex-direction: column; gap: 14px; }
+  .drawer { width: 47%; min-width: 420px; max-width: 680px; border-left: 1px solid var(--line); background: var(--panel); display: flex; flex-direction: column; min-height: 0; }
+  .drawer.hidden { display: none; }
+
+  /* Sections */
+  .sec-hd { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; font-size: 11px; text-transform: uppercase; letter-spacing: .05em; color: var(--dim); }
+  .box { border: 1px solid var(--line); border-radius: 7px; background: var(--panel); overflow: hidden; }
+  .row { display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-bottom: 1px solid #1d1d22; font-size: 12.5px; cursor: pointer; }
+  .row:last-child { border-bottom: 0; }
+  .row:hover { background: #16161b; }
+  .row.selected { background: rgba(56,189,248,.11); outline: 1px solid rgba(56,189,248,.4); outline-offset: -1px; }
+  .row.dimmed { opacity: .62; }
+  .chk { width: 14px; height: 14px; border: 1px solid var(--line2); border-radius: 3px; display: inline-flex; align-items: center; justify-content: center; font-size: 10px; color: var(--sky); flex-shrink: 0; }
+  .chk.on { border-color: var(--sky); background: var(--sky-bg); }
+  .bar { width: 3px; height: 16px; border-radius: 2px; flex-shrink: 0; }
+  .bar.em { background: var(--em); } .bar.sky { background: var(--sky); } .bar.amb { background: var(--amb); } .bar.zinc { background: var(--dim); }
+  .receipt { font: 10.5px var(--mono); color: var(--dim); border: 1px solid var(--line); border-radius: 4px; padding: 0 5px; }
+  .receipt.dashed { border-style: dashed; border-color: rgba(251,191,36,.45); color: var(--amb); }
+  .receipt.em { border-color: rgba(52,211,153,.45); color: var(--em); }
+  .fold { padding: 5px 10px; font-size: 11.5px; color: var(--dim); background: #0d0d10; cursor: pointer; display: flex; align-items: center; gap: 6px; }
+  .fold:hover { color: var(--muted); }
+
+  /* Compare Drawer */
+  .d-hd { padding: 9px 12px; border-bottom: 1px solid var(--line); display: flex; flex-direction: column; gap: 7px; background: #0d0d10; }
+  .d-top { display: flex; align-items: center; gap: 8px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 5px; }
+  .chip { font-size: 11px; padding: 2px 7px; border-radius: 99px; border: 1px solid var(--line2); background: transparent; color: var(--muted); }
+  .chip.on { border-color: var(--sky); color: var(--sky); background: var(--sky-bg); }
+  .d-body { flex: 1; display: flex; min-height: 0; }
+  .rail { width: 175px; border-right: 1px solid var(--line); overflow-y: auto; background: #0d0d10; }
+  .rail-item { padding: 6px 8px; border-bottom: 1px solid #1b1b20; font-size: 11.5px; cursor: pointer; display: flex; flex-direction: column; gap: 3px; }
+  .rail-item:hover { background: #17171d; }
+  .rail-item.cur { background: rgba(56,189,248,.12); }
+  .cols { flex: 1; display: grid; grid-template-columns: 1fr 1fr; min-height: 0; }
+  .col { display: flex; flex-direction: column; min-height: 0; border-right: 1px solid var(--line); }
+  .col:last-child { border-right: 0; }
+  .col-meta { padding: 8px 10px; border-bottom: 1px solid var(--line); background: #141418; display: flex; flex-direction: column; gap: 4px; font-size: 11.5px; }
+  .col-content { flex: 1; overflow-y: auto; padding: 10px; font-size: 12px; color: #d4d4d8; white-space: pre-wrap; }
+  .diff-line { font: 11px/1.4 var(--mono); padding: 1px 4px; border-radius: 3px; }
+  .diff-add { background: rgba(52,211,153,.13); color: #86efac; }
+  .diff-del { background: rgba(248,113,113,.13); color: #fca5a5; }
+
+  /* Modal */
+  .backdrop { position: fixed; inset: 0; background: rgba(0,0,0,.62); display: flex; align-items: center; justify-content: center; z-index: 40; }
+  .backdrop.hidden { display: none; }
+  .modal { width: 560px; max-width: 94vw; max-height: 88vh; overflow-y: auto; background: #141418; border: 1px solid var(--line2); border-radius: 9px; padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; box-shadow: 0 24px 60px rgba(0,0,0,.6); }
+  .modal h2 { margin: 0; font-size: 14px; display: flex; align-items: center; gap: 8px; }
+  .banner { padding: 7px 9px; border-radius: 6px; font-size: 11.5px; border: 1px dashed rgba(251,191,36,.45); background: var(--amb-bg); color: #fde68a; }
+  .banner.ok { border-style: solid; border-color: rgba(52,211,153,.45); background: var(--em-bg); color: #a7f3d0; }
+  .field { display: flex; flex-direction: column; gap: 3px; font-size: 11.5px; color: var(--muted); }
+  .field input, .field textarea, .field select { background: #09090b; border: 1px solid var(--line2); border-radius: 5px; padding: 6px 8px; color: var(--text); font-size: 12px; }
+  .field textarea { font-family: var(--mono); resize: vertical; }
+  .tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--line); padding-bottom: 6px; }
+  .tabs button.on { border-color: var(--sky); color: var(--sky); background: var(--sky-bg); }
+  .cli-preview { background: #09090b; border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; font: 11px/1.45 var(--mono); color: #93c5fd; white-space: pre-wrap; word-break: break-all; }
+  .m-foot { display: flex; align-items: center; justify-content: flex-end; gap: 8px; padding-top: 4px; }
+  .toast { position: fixed; bottom: 12px; left: 50%; transform: translateX(-50%); background: #18181b; border: 1px solid rgba(52,211,153,.55); color: #a7f3d0; padding: 7px 13px; border-radius: 7px; font-size: 12px; z-index: 60; box-shadow: 0 8px 30px rgba(0,0,0,.5); }
+  .toast.hidden { display: none; }
+</style>
+</head>
+<body>
+<div class="app">
+  <!-- Persistent FocusBar -->
+  <header class="focusbar">
+    <span class="pill sky mono">▭ crew-auth/oauth-fix</span>
+    <span class="title">Stabilize OAuth token refresh &amp; retry path</span>
+    <span class="pill em">4/4 subtasks closed</span>
+    <span class="pill vio">❐ ×8 wave</span>
+    <span class="pill">⑂ 3 forks</span>
+    <span class="spacer"></span>
+    <div class="slice-toggle" title="Toggle Slice 1 (today, 0 upstream asks) vs After Asks 1–4">
+      <button id="btn-s1" class="active" onclick="setSlice(1)">Slice 1 (Today)</button>
+      <button id="btn-s2" onclick="setSlice(2)">After Asks 1–4</button>
+    </div>
+    <button id="close-goal-btn" class="em-btn" onclick="openModal('close')" title="Close Goal (--if-ready)">
+      <span class="kbd">C</span> Close ready
+    </button>
+  </header>
+
+  <!-- Thin 4-Verb Action Bar -->
+  <div class="toolbar">
+    <button onclick="openModal('fork')"><span class="kbd">f</span> Fork…</button>
+    <button onclick="openModal('promote')"><span class="kbd">p</span> Promote → task…</button>
+    <button onclick="openModal('split')"><span class="kbd">s</span> Split…</button>
+    <button class="primary" onclick="toggleCompare()"><span class="kbd">v</span> Compare</button>
+    <button onclick="openModal('return')"><span class="kbd">R</span> Return ⇠</button>
+    <button class="em-btn" onclick="openModal('accept')"><span class="kbd">a</span> Accept / Decide…</button>
+    <button onclick="openModal('merge')"><span class="kbd">m</span> Merge handoff…</button>
+    <span class="spacer"></span>
+    <span style="font-size:11px;color:var(--dim)">
+      <span class="kbd">j</span>/<span class="kbd">k</span> move · <span class="kbd">x</span> mark · <span class="kbd">1</span>/<span class="kbd">2</span> pin compare · <span class="kbd">Space</span> star keep · <span class="kbd">Esc</span> close
+    </span>
+  </div>
+
+  <div class="main">
+    <!-- Left: Goal Outline + Wave Roster + Forks -->
+    <section class="left" id="left-pane">
+      <!-- Subtasks (Walkthrough c) -->
+      <div>
+        <div class="sec-hd">
+          <span>▭ Goal Outline · 4 subtasks + 1 merger</span>
+          <span class="spacer"></span>
+          <span style="text-transform:none;color:var(--dim)">press <span class="kbd">x</span> to mark, <span class="kbd">v</span> to compare, <span class="kbd">m</span> for merge handoff</span>
+        </div>
+        <div class="box" id="task-list"></div>
+      </div>
+
+      <!-- Delegate Wave (Walkthrough b) -->
+      <div>
+        <div class="sec-hd">
+          <span>❐ ×8 Wave: <strong class="mono" style="color:var(--text)">auth-options</strong> (scratch → crew-auth/oauth-fix)</span>
+          <span class="pill em">2✓</span>
+          <span class="pill red">1✗</span>
+          <span class="pill sky">5● answered</span>
+          <span class="spacer"></span>
+          <button style="font-size:11px;padding:1px 7px" onclick="openCompareMode('wave')"><span class="kbd">v</span> Compare 8</button>
+          <button style="font-size:11px;padding:1px 7px" onclick="openModal('return')"><span class="kbd">R</span> Return digest ⇠</button>
+        </div>
+        <div class="box" id="wave-list"></div>
+      </div>
+
+      <!-- Conversation Forks (Walkthrough a) -->
+      <div>
+        <div class="sec-hd">
+          <span>⑂ Forks of <span class="mono" style="color:var(--text)">◖ π pi:01a1e942</span></span>
+          <span id="fork-origin-pill" class="receipt dashed">whole-session fork (pi --fork)</span>
+          <span class="spacer"></span>
+          <span class="pill" style="font-size:10.5px">⎇ 4 inactive (≤60s) folded</span>
+          <button style="font-size:11px;padding:1px 7px" onclick="openCompareMode('forks')"><span class="kbd">v</span> Compare 3</button>
+        </div>
+        <div class="box" id="fork-list"></div>
+      </div>
+    </section>
+
+    <!-- Right: Docked Compare Drawer (v) -->
+    <aside class="drawer" id="compare-drawer">
+      <div class="d-hd">
+        <div class="d-top">
+          <strong id="cmp-title">Compare · Wave auth-options (8)</strong>
+          <span class="spacer"></span>
+          <button class="em-btn" style="font-size:11px" onclick="openModal('accept')"><span class="kbd">a</span> Accept starred</button>
+          <button style="font-size:11px" onclick="openModal('return')"><span class="kbd">R</span> Return ⇠</button>
+          <button style="font-size:11px" onclick="toggleCompare()" title="Close drawer (Esc)">✕</button>
+        </div>
+        <div class="chips" id="cmp-chips"></div>
+      </div>
+      <div class="d-body">
+        <div class="rail" id="cmp-rail"></div>
+        <div class="cols" id="cmp-cols"></div>
+      </div>
+    </aside>
+  </div>
+</div>
+
+<!-- Single Modal Backdrop for Boring Minimal's 4 Verb Modals + Merge/Return/Close -->
+<div class="backdrop hidden" id="modal-bg" onclick="if(event.target===this)closeModal()">
+  <div class="modal" id="modal-box" role="dialog" aria-modal="true"></div>
+</div>
+<div class="toast hidden" id="toast"></div>
+
+<script>
+const state = {
+  slice: 1, // 1 = Slice 1 (Today), 2 = After Asks 1-4
+  selectedKey: "crew-auth/api",
+  marked: new Set(["crew-auth/schema", "crew-auth/api", "crew-auth/ui", "crew-auth/e2e"]),
+  compareOpen: true,
+  compareMode: "wave", // "wave" | "forks" | "tasks"
+  filter: "all",
+  leftIdx: 0,
+  rightIdx: 1,
+  railCur: 0,
+  starred: new Set(["call-3", "call-5", "fix-queue"]),
+  showDropped: false,
+  waveReturned: false,
+  waveAccepted: false,
+  splitTab: "subtasks",
+  modal: null,
+};
+
+const TASKS = [
+  { key: "crew-auth/schema", title: "Add refresh_token_family column", status: "CLOSED", sha: "9f21c0a", cherry: "patch", elapsed: "8.2m", report: "Added migration + unique index.\nTests: vitest db/schema.test.ts (14 passed).", diff: ["+ alter table sessions add column token_family text;", "+ create index idx_token_family on sessions(token_family);"] },
+  { key: "crew-auth/api", title: "Serialize token refresh behind per-family lock", status: "CLOSED", sha: "b44d18e", cherry: "unmerged", elapsed: "11.4m", report: "Implemented single-flight mutex keyed by token_family.\nTests: vitest auth/refresh.test.ts (22 passed).", diff: ["+ const inflight = new Map<string, Promise<Token>>();", "+ if (inflight.has(fam)) return inflight.get(fam)!;"] },
+  { key: "crew-auth/ui", title: "Handle 401 retry without double-redirect", status: "CLOSED", sha: "e07a931", cherry: "unmerged", elapsed: "9.6m", report: "Coalesced concurrent 401 handlers in client/lib/api.ts.\nTests: vitest client/api.test.ts (9 passed).", diff: ["+ let pendingRefresh: Promise<void> | null = null;"] },
+  { key: "crew-auth/e2e", title: "Concurrent refresh stress test (20 parallel calls)", status: "CLOSED", sha: "7c19f02", cherry: "unmerged", elapsed: "6.1m", report: "20 concurrent requests trigger 1 refresh call; 0 revoked tokens.\nTests: vitest e2e/oauth-race.test.ts (passed).", diff: ["+ expect(refreshCalls).toBe(1);", "+ expect(results.every(r => r.ok)).toBe(true);"] },
+];
+
+const WAVE = [
+  { id: "call-1", label: "rfc-rotation", verdict: "REFUTED", state: "done", ret: "settle", model: "claude-sonnet", elapsed: "1.9m", body: "REFUTED: Strict RFC 6749 §10.4 rotation without grace window breaks mobile background tabs on flaky networks (observed 401 storm)." },
+  { id: "call-2", label: "redis-lease", verdict: "CONFIRMED", state: "done", ret: "wake_only", model: "gpt-5.4", elapsed: "2.3m", body: "CONFIRMED: Short 15s Redis lease works across multi-node API pods, but adds Redis as a hard dependency for single-node local dev." },
+  { id: "call-3", label: "single-flight", verdict: "CONFIRMED", state: "done", ret: "settle", model: "claude-opus", elapsed: "1.6m", body: "CONFIRMED: In-process single-flight map + 30s grace window on previous refresh token solves 99% of races with zero new infra." },
+  { id: "call-4", label: "cookie-vs-hdr", verdict: null, state: "done", ret: "none", model: "claude-sonnet", elapsed: "1.2m", body: "(No verdict — research helper)\nHttpOnly SameSite=Lax cookie avoids JS storage leaks; keep bearer header only for CLI clients." },
+  { id: "call-5", label: "grace-window", verdict: null, state: "done", ret: "settle", model: "gemini-2.5-pro", elapsed: "1.5m", body: "(No verdict — research helper)\n30s idempotency window keyed by (family, prev_token_hash) lets duplicate retries receive the same fresh token safely." },
+  { id: "call-6", label: "clock-skew", verdict: null, state: "done", ret: "none", model: "claude-haiku", elapsed: "0.8m", body: "(No verdict — research helper)\nRefresh 60s before exp using server Date header delta to survive ±45s client clock skew." },
+  { id: "call-7", label: "audit-log", verdict: null, state: "done", ret: "none", model: "gpt-5.4", elapsed: "1.4m", body: "(No verdict — research helper)\nEmit family_revoked event only when reuse happens after grace window expires." },
+  { id: "call-8", label: "legacy-clients", verdict: null, state: "done", ret: "none", model: "claude-sonnet", elapsed: "1.1m", body: "(No verdict — research helper)\nOlder v0.2 clients omit X-Client-Epoch; fall back to token_id lookup without breaking." },
+];
+
+const FORKS = [
+  { id: "fix-cache", session: "pi:01a2f101", title: "Approach 1: TTL cache", status: "idle", sha: "3a11e2b", elapsed: "3.4m", accepted: false, dropped: true, body: "Caches last token for 10s in memory.\nDownside: still races when two requests arrive before the first resolves.", diff: ["+ tokenCache.set(userId, tok, 10_000);"] },
+  { id: "fix-lock", session: "pi:01a2f109", title: "Approach 2: DB advisory lock", status: "idle", sha: "5d88c44", elapsed: "5.1m", accepted: false, dropped: true, body: "Uses pg_advisory_xact_lock per session.\nDownside: ties up DB pool connections during upstream OAuth RTT (~400ms).", diff: ["+ await db.query('SELECT pg_advisory_xact_lock($1)', [famId]);"] },
+  { id: "fix-queue", session: "pi:01a2f11c", title: "Approach 3: Single-flight promise queue", status: "idle", sha: "b44d18e", elapsed: "4.0m", accepted: true, dropped: false, body: "Coalesces concurrent refresh calls per token_family in memory + 30s grace window.\nPasses 20-way stress test in 42ms with 0 DB lock contention.", diff: ["+ const inflight = new Map<string, Promise<Token>>();", "+ return inflight.get(fam) ?? startRefresh(fam);"] },
+];
+
+function toast(msg) {
+  const el = document.getElementById("toast");
+  el.textContent = msg;
+  el.classList.remove("hidden");
+  clearTimeout(window._tt);
+  window._tt = setTimeout(() => el.classList.add("hidden"), 3200);
+}
+
+function setSlice(n) {
+  state.slice = n;
+  document.getElementById("btn-s1").classList.toggle("active", n === 1);
+  document.getElementById("btn-s2").classList.toggle("active", n === 2);
+  render();
+}
+
+function render() {
+  // Fork origin pill
+  const fpill = document.getElementById("fork-origin-pill");
+  if (state.slice === 1) {
+    fpill.textContent = "whole-session fork (pi --fork)";
+    fpill.className = "receipt dashed";
+  } else {
+    fpill.textContent = "exact origin @ 12a6fb3c (pi --fork-at)";
+    fpill.className = "receipt em";
+  }
+
+  // Tasks
+  const tl = document.getElementById("task-list");
+  tl.innerHTML = TASKS.map(t => {
+    const sel = state.selectedKey === t.key ? "selected" : "";
+    const mk = state.marked.has(t.key);
+    const cherryBadge = t.cherry === "patch"
+      ? `<span class="pill em dashed" title="receipt: git:cherry (inferred patch-equivalent, live_only)">git cherry − patch-matched</span>`
+      : `<span class="pill amb" title="receipt: git:cherry (+ unmerged commit)">unmerged +1</span>`;
+    return `<div class="row ${sel}" onclick="selectRow('${t.key}')">
+      <span class="chk ${mk ? "on" : ""}" onclick="event.stopPropagation();toggleMark('${t.key}')">${mk ? "✓" : ""}</span>
+      <span class="bar em"></span>
+      <span class="mono" style="color:#d4d4d8">▭ ${t.key}</span>
+      <span style="color:var(--muted);flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${t.title}</span>
+      <span class="receipt">${t.sha}</span>
+      ${cherryBadge}
+      <span class="pill em">CLOSED</span>
+    </div>`;
+  }).join("") +
+  `<div class="fold" onclick="state.showDropped=!state.showDropped;render()">
+    ${state.showDropped ? "▾" : "▸"} dropped (2) — folded by Goal --review decision (never deleted)
+  </div>` +
+  (state.showDropped ? `<div class="row dimmed"><span class="bar zinc"></span><span class="mono">⑂ pi:01a2f101</span><span style="flex:1">Approach 1: TTL cache</span><span class="receipt">DROPPED in --review</span></div>
+    <div class="row dimmed"><span class="bar zinc"></span><span class="mono">⑂ pi:01a2f109</span><span style="flex:1">Approach 2: DB advisory lock</span><span class="receipt">DROPPED in --review</span></div>` : "");
+
+  // Wave
+  const wl = document.getElementById("wave-list");
+  wl.innerHTML = WAVE.slice(0, 4).map(c => {
+    const vChip = c.verdict === "CONFIRMED" ? `<span class="pill em">◇ ✓ CONFIRMED</span>`
+      : c.verdict === "REFUTED" ? `<span class="pill red">◇ ✗ REFUTED</span>`
+      : `<span class="pill sky">◇ ● answered</span>`;
+    const retChip = (c.ret === "settle" || state.waveReturned)
+      ? `<span class="receipt em" title="source: ${state.waveReturned && c.ret !== "settle" ? "pi-jsonl:mural-return" : "pi-jsonl:mu-keep-driving"} · entry · durable">⇠ returned</span>`
+      : c.ret === "wake_only"
+        ? `<span class="receipt dashed" title="mu-delegate details.calls wake pointer only — NOT returned">wake only · not returned</span>`
+        : `<span class="receipt" title="result available in mu; no transcript delivery">return not recorded</span>`;
+    const accChip = state.waveAccepted && state.starred.has(c.id)
+      ? `<span class="pill em">accepted</span>`
+      : `<span class="receipt">acceptance not recorded</span>`;
+    return `<div class="row" onclick="openCompareMode('wave','${c.id}')">
+      ${vChip}
+      <span class="mono">${c.label}</span>
+      <span style="color:var(--dim);font-size:11px">${c.model} · ${c.elapsed}</span>
+      <span class="spacer"></span>
+      ${retChip}
+      ${accChip}
+    </div>`;
+  }).join("") +
+  `<div class="fold" onclick="openCompareMode('wave')">▸ +4 more answered calls in wave auth-options (press <span class="kbd">v</span> to inspect all 8 in Compare drawer)</div>`;
+
+  // Forks
+  const fl = document.getElementById("fork-list");
+  fl.innerHTML = FORKS.map(f => {
+    const badge = f.accepted ? `<span class="pill em">accepted (--review)</span>` : `<span class="receipt">dropped</span>`;
+    return `<div class="row ${f.dropped ? "dimmed" : ""}" onclick="openCompareMode('forks','${f.id}')">
+      <span class="mono">⑂ ◖ π ${f.session}</span>
+      <span style="flex:1">${f.title}</span>
+      <span class="receipt">${f.sha}</span>
+      ${badge}
+    </div>`;
+  }).join("");
+
+  renderCompare();
+}
+
+function getCompareItems() {
+  if (state.compareMode === "wave") {
+    return WAVE.filter(c => {
+      if (state.filter === "refuted") return c.verdict === "REFUTED";
+      if (state.filter === "confirmed") return c.verdict === "CONFIRMED";
+      if (state.filter === "answered") return c.verdict === null;
+      return true;
+    }).map(c => ({
+      id: c.id, title: c.label, sub: `${c.model} · ${c.elapsed}`,
+      badge: c.verdict === "REFUTED" ? "✗ REFUTED" : c.verdict === "CONFIRMED" ? "✓ CONFIRMED" : "● answered",
+      tone: c.verdict === "REFUTED" ? "red" : c.verdict === "CONFIRMED" ? "em" : "sky",
+      receipt: (c.ret === "settle" || state.waveReturned) ? "⇠ returned (entry · durable)" : c.ret === "wake_only" ? "wake only · NOT returned" : "return not recorded",
+      body: c.body, diff: []
+    }));
+  }
+  if (state.compareMode === "forks") {
+    return FORKS.map(f => ({
+      id: f.id, title: f.title, sub: `π ${f.session} · ${f.elapsed}`,
+      badge: f.accepted ? "accepted" : "idle", tone: f.accepted ? "em" : "zinc",
+      receipt: state.slice === 1 ? `whole-session fork · ${f.sha}` : `origin @ 12a6fb3c · ${f.sha}`,
+      body: f.body, diff: f.diff
+    }));
+  }
+  return TASKS.filter(t => state.marked.has(t.key) || state.marked.size === 0).map(t => ({
+    id: t.key, title: t.key, sub: `${t.sha} · ${t.elapsed}`,
+    badge: t.cherry === "patch" ? "patch-matched" : "unmerged +1", tone: t.cherry === "patch" ? "em" : "amb",
+    receipt: `CLOSE: ${t.sha} · git cherry ${t.cherry === "patch" ? "-" : "+"}`,
+    body: t.report, diff: t.diff
+  }));
+}
+
+function renderCompare() {
+  const dr = document.getElementById("compare-drawer");
+  dr.classList.toggle("hidden", !state.compareOpen);
+  if (!state.compareOpen) return;
+
+  const items = getCompareItems();
+  const titles = { wave: `Compare · Wave auth-options (${items.length})`, forks: `Compare · ⑂ Forks of pi:01a1e942 (3)`, tasks: `Compare · Marked subtasks (${items.length})` };
+  document.getElementById("cmp-title").textContent = titles[state.compareMode];
+
+  const chips = document.getElementById("cmp-chips");
+  const modeChips = [["wave","Wave (8)"],["forks","Forks (3)"],["tasks","Subtasks (4)"]].map(([m,l]) =>
+    `<button class="chip ${state.compareMode===m?"on":""}" onclick="openCompareMode('${m}')">${l}</button>`
+  ).join("");
+  const fChips = state.compareMode === "wave"
+    ? ["all","refuted","confirmed","answered"].map(f =>
+        `<button class="chip ${state.filter===f?"on":""}" onclick="state.filter='${f}';state.leftIdx=0;state.rightIdx=1;renderCompare()">${f}</button>`
+      ).join("") : "";
+  chips.innerHTML = modeChips + (fChips ? `<span style="width:8px"></span>` + fChips : "");
+
+  const rail = document.getElementById("cmp-rail");
+  rail.innerHTML = items.map((it, idx) => {
+    const pinned = (idx === state.leftIdx ? " [1]" : "") + (idx === state.rightIdx ? " [2]" : "");
+    const star = state.starred.has(it.id) ? "★ " : "";
+    return `<div class="rail-item ${idx===state.railCur?"cur":""}" onclick="state.railCur=${idx};state.leftIdx=${idx};renderCompare()">
+      <div style="display:flex;align-items:center;gap:4px">
+        <span style="color:var(--amb)">${star}</span>
+        <span class="mono" style="font-weight:600;overflow:hidden;text-overflow:ellipsis">${it.title}</span>
+        <span class="spacer"></span>
+        <span class="mono" style="font-size:10px;color:var(--sky)">${pinned}</span>
+      </div>
+      <div style="display:flex;align-items:center;gap:4px;font-size:10.5px;color:var(--dim)">
+        <span>${it.badge}</span>
+        <span class="spacer"></span>
+        <button style="font-size:10px;padding:0 4px" onclick="event.stopPropagation();toggleStar('${it.id}')">${state.starred.has(it.id)?"unstar":"★ keep"}</button>
+      </div>
+    </div>`;
+  }).join("");
+
+  const cols = document.getElementById("cmp-cols");
+  const pair = [items[state.leftIdx] ?? items[0], items[state.rightIdx] ?? items[1] ?? items[0]].filter(Boolean);
+  cols.innerHTML = pair.map((it, slot) => `
+    <div class="col">
+      <div class="col-meta">
+        <div style="display:flex;align-items:center;gap:6px">
+          <span class="kbd">${slot+1}</span>
+          <strong class="mono">${it.title}</strong>
+          <span class="spacer"></span>
+          <span class="pill ${it.tone}">${it.badge}</span>
+        </div>
+        <div style="color:var(--dim);font-size:11px">${it.sub}</div>
+        <div class="receipt" style="align-self:flex-start">${it.receipt}</div>
+      </div>
+      <div class="col-content">${it.body}${it.diff.length ? "\n\n" + it.diff.map(d => `<div class="diff-line ${d.startsWith("+")?"diff-add":"diff-del"}">${d}</div>`).join("") : ""}</div>
+    </div>
+  `).join("");
+}
+
+function selectRow(k) { state.selectedKey = k; render(); }
+function toggleMark(k) { state.marked.has(k) ? state.marked.delete(k) : state.marked.add(k); render(); }
+function toggleStar(id) { state.starred.has(id) ? state.starred.delete(id) : state.starred.add(id); renderCompare(); }
+function toggleCompare() { state.compareOpen = !state.compareOpen; renderCompare(); }
+function openCompareMode(mode, focusId) {
+  state.compareMode = mode; state.compareOpen = true; state.filter = "all";
+  const items = getCompareItems();
+  if (focusId) {
+    const i = items.findIndex(x => x.id === focusId);
+    if (i >= 0) { state.leftIdx = i; state.railCur = i; state.rightIdx = (i + 1) % items.length; }
+  } else { state.leftIdx = 0; state.rightIdx = Math.min(1, items.length - 1); state.railCur = 0; }
+  renderCompare();
+}
+
+function openModal(kind) {
+  state.modal = kind;
+  const bg = document.getElementById("modal-bg");
+  const box = document.getElementById("modal-box");
+  bg.classList.remove("hidden");
+  const keptList = [...state.starred].join(", ") || "call-3, call-5";
+
+  if (kind === "fork") {
+    const banner = state.slice === 1
+      ? `<div class="banner">Slice 1 honest degradation: <code>pi --fork</code> copies full session history (all branches). Turn-level fork awaits Ask 1 (<code>pi --fork-at &lt;entryId&gt;</code>). Remote loop (<code>--host</code>) disabled.</div>`
+      : `<div class="banner ok">After Ask 1: exact turn-level fork at <code>entryId 12a6fb3c</code> via <code>pi --fork &lt;path&gt; --at 12a6fb3c</code>. Writes <code>originEntryId</code> in child header.</div>`;
+    const flag = state.slice === 1 ? "" : " --at 12a6fb3c";
+    box.innerHTML = `
+      <h2>⑂ Fork session <span class="pill">pi:01a1e942</span></h2>
+      ${banner}
+      <div class="field">Workstream (unbound threads default to scratch)<input value="crew-auth" /></div>
+      <div class="field">1..N approaches (one <code>name: prompt</code> per line — creates N parallel forks)
+        <textarea rows="3">fix-cache: Try TTL cache for refresh token
+fix-lock: Try DB advisory lock per family
+fix-queue: Try in-process single-flight promise queue</textarea>
+      </div>
+      <label style="font-size:12px;display:flex;align-items:center;gap:6px"><input type="checkbox" checked /> Isolated git worktree per fork (<code>--worktree --from main</code>)</label>
+      <div class="cli-preview">execFile("mu", ["agent", "spawn", "fix-cache", "-w", "crew-auth", "--next-free", "--cli", "pi", "--command", "pi --fork 01a1e942${flag}", "--worktree", "--from", "main", "--send", "-", "--json"])  # ×3</div>
+      <div class="m-foot"><button onclick="closeModal()">Cancel (Esc)</button><button class="primary" onclick="closeModal();toast('Spawned 3 forks via mu agent spawn')">Fork 3 ways (Ctrl+Enter)</button></div>`;
+  } else if (kind === "promote") {
+    box.innerHTML = `
+      <h2>▭ Promote branch → task</h2>
+      <div class="field">Goal (new task blocks it)<input value="crew-auth/oauth-fix" /></div>
+      <div class="field">Title<input value="Implement single-flight token refresh" /></div>
+      <div class="field">Brief (auto-prefixed with structured ORIGIN header)<textarea rows="3">ORIGIN: pi:01a1e942 @ 12a6fb3c
+Promoted from fork fix-queue. Add 30s grace window + concurrency test.</textarea></div>
+      <label style="font-size:12px;display:flex;align-items:center;gap:6px"><input type="checkbox" checked /> Spawn worker in worktree (<code>--task &lt;id&gt; --attempt &lt;id&gt; --worktree</code>)</label>
+      <div class="cli-preview">1) mu task add single-flight --title=… -w crew-auth --blocks oauth-fix --note - --json
+2) mu agent spawn single-flight -w crew-auth --next-free --task single-flight --attempt single-flight --worktree --json</div>
+      <div class="m-foot"><button onclick="closeModal()">Cancel (Esc)</button><button class="primary" onclick="closeModal();toast('Promoted branch → crew-auth/single-flight')">Promote</button></div>`;
+  } else if (kind === "split") {
+    const isSub = state.splitTab === "subtasks";
+    box.innerHTML = `
+      <h2>Split <span class="pill">crew-auth/oauth-fix</span></h2>
+      <div class="tabs">
+        <button class="${isSub?"on":""}" onclick="state.splitTab='subtasks';openModal('split')"><span class="kbd">1</span> Subtasks (mu task add)</button>
+        <button class="${!isSub?"on":""}" onclick="state.splitTab='wave';openModal('split')"><span class="kbd">2</span> Delegate wave (mu delegates)</button>
+      </div>
+      ${isSub ? `
+        <div class="field">One <code>id: title</code> per line (atomic batch blocking parent)
+          <textarea rows="4">schema: Add refresh_token_family column
+api: Serialize token refresh behind per-family lock
+ui: Handle 401 retry without double-redirect
+e2e: Concurrent refresh stress test</textarea>
+        </div>
+        <label style="font-size:12px;display:flex;align-items:center;gap:6px"><input type="checkbox" checked /> Spawn worktree workers (<code>--worktree --from main --attempt &lt;id&gt;</code>)</label>
+        <div class="cli-preview">1) mu task add schema api ui e2e --title=… -w crew-auth --blocks oauth-fix --json
+2) mu agent spawn &lt;id&gt; -w crew-auth --next-free --task &lt;id&gt; --attempt &lt;id&gt; --worktree --from main --json  # ×4</div>
+      ` : `
+        <div class="banner">Mux-free wave runner (<code>mu delegates run</code>) supports <code>pi</code> only, capped at 8 concurrent. Results land as <em>available</em> until settled or returned via <span class="kbd">R</span>.</div>
+        <div class="field">Wave label &amp; record target<input value="auth-options  →  --record crew-auth/oauth-fix  (-w scratch)" /></div>
+        <div class="field">Questions (one per line)<textarea rows="4">rfc-rotation: Does strict RFC 6749 rotation break flaky mobile clients?
+redis-lease: Tradeoffs of a 15s Redis lock across API pods?
+single-flight: Is in-process promise coalescing + 30s grace safe?
+clock-skew: How should client clock skew affect proactive refresh?</textarea></div>
+        <div class="cli-preview">1) mu delegates register &lt;callId&gt; --caller mural:crew-auth/oauth-fix --wave auth-options --record crew-auth/oauth-fix -w scratch --text - --json  # ×N
+2) mu delegates run &lt;callId&gt; --json  # bounded concurrency ≤ 8</div>
+      `}
+      <div class="m-foot"><button onclick="closeModal()">Cancel (Esc)</button><button class="primary" onclick="closeModal();toast(state.splitTab==='subtasks'?'Created 4 subtasks + spawned 4 worktree workers':'Registered &amp; launched delegate wave')">Split</button></div>`;
+  } else if (kind === "return") {
+    box.innerHTML = `
+      <h2>⇠ Return result digest to live thread</h2>
+      <div class="field">Target live agent (orchestrator)<input value="crew-auth/orch-1 (pi:01a1e942)" /></div>
+      <div class="field">Digest sent via <code>mu agent send</code> (creates durable <code>pi-jsonl:mural-return</code> receipt)
+        <textarea rows="5">[mural-return] wave:auth-options calls:call-1,call-2,call-3,call-5
+- call-1 (REFUTED): strict rotation without grace causes 401 storms
+- call-3 (CONFIRMED): single-flight map + 30s grace solves 99% of races
+- call-5 (answered): key idempotency window by (family, prev_token_hash)</textarea>
+      </div>
+      <div class="cli-preview">mu agent send --json -w crew-auth orch-1 -</div>
+      <div class="m-foot"><button onclick="closeModal()">Cancel (Esc)</button><button class="primary" onclick="state.waveReturned=true;closeModal();render();toast('Delivered digest → ⇠ returned receipt recorded')">Send to thread ⇠</button></div>`;
+  } else if (kind === "accept") {
+    box.innerHTML = `
+      <h2>✓ Accept / Decide <span class="pill em">mu task note --review</span></h2>
+      <div class="field">Target Goal<input value="crew-auth/oauth-fix" /></div>
+      <div class="field">Kept (pre-populated from ★ starred items)<input value="${keptList}" /></div>
+      <div class="field">Dropped<input value="call-1, call-2, fix-cache, fix-lock" /></div>
+      <div class="field">Rationale (required)<textarea rows="3">Single-flight promise queue + 30s grace window passes 20-way stress test without Redis or DB lock contention.</textarea></div>
+      <label style="font-size:12px;display:flex;align-items:center;gap:6px"><input type="checkbox" /> Also close dropped tasks as <code>--as superseded</code></label>
+      <div class="cli-preview">mu task note oauth-fix -w crew-auth --review --json -
+&lt;&lt;EOF
+DECISION: accept
+KEPT: ${keptList}
+DROPPED: call-1, call-2, fix-cache, fix-lock
+RATIONALE:
+Single-flight promise queue + 30s grace window passes 20-way stress test...
+EOF</div>
+      <div class="m-foot"><button onclick="closeModal()">Cancel (Esc)</button><button class="em-btn" onclick="state.waveAccepted=true;closeModal();render();toast('Recorded durable --review decision on crew-auth/oauth-fix')">Record decision</button></div>`;
+  } else if (kind === "merge") {
+    box.innerHTML = `
+      <h2>Merge Handoff <span class="pill amb">mu never merges — git cherry read-only</span></h2>
+      <div class="banner">Worker commits land linearly (99.8% cherry-pick/ff in ground truth). Pick one boring handoff:</div>
+      <div class="cli-preview">git cherry main 9f21c0a  # - (already patch-equivalent on main)
+git cherry main b44d18e  # + unmerged (crew-auth/api)
+git cherry main e07a931  # + unmerged (crew-auth/ui)
+git cherry main 7c19f02  # + unmerged (crew-auth/e2e)</div>
+      <div class="m-foot" style="justify-content:space-between">
+        <button onclick="closeModal();toast('Copied: git cherry-pick b44d18e e07a931 7c19f02')"><span class="kbd">c</span> Copy cherry-pick</button>
+        <button class="primary" onclick="openModal('promote')"><span class="kbd">p</span> Spawn merge-oauth-fix worker</button>
+        <button class="em-btn" onclick="openModal('accept')"><span class="kbd">a</span> Record landed SHA</button>
+      </div>`;
+  } else if (kind === "close") {
+    box.innerHTML = `
+      <h2>▭ Close Goal <span class="pill em">--if-ready</span></h2>
+      <div class="field">Evidence (prefilled from closed blockers' SHAs &amp; --review notes)
+        <textarea rows="3">Merged b44d18e e07a931 7c19f02 (vitest oauth-race + full suite passed, 45/45). See --review decision on crew-auth/oauth-fix.</textarea>
+      </div>
+      <div class="cli-preview">mu task close oauth-fix -w crew-auth --if-ready --evidence="Merged b44d18e e07a931 7c19f02..." --json</div>
+      <div class="m-foot"><button onclick="closeModal()">Cancel (Esc)</button><button class="em-btn" onclick="closeModal();toast('Goal crew-auth/oauth-fix closed (CLOSED/done)')">Close Goal</button></div>`;
+  }
+}
+
+function closeModal() {
+  state.modal = null;
+  document.getElementById("modal-bg").classList.add("hidden");
+}
+
+window.addEventListener("keydown", (e) => {
+  const tag = e.target?.tagName;
+  if (e.key === "Escape") {
+    if (state.modal) closeModal();
+    else if (state.compareOpen) toggleCompare();
+    return;
+  }
+  if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") {
+    if ((e.metaKey || e.ctrlKey) && e.key === "Enter" && state.modal) {
+      closeModal(); toast("Submitted action");
+    }
+    return;
+  }
+  if (state.modal) return;
+  const k = e.key;
+  if (k === "j" || k === "k") {
+    const idx = TASKS.findIndex(t => t.key === state.selectedKey);
+    const next = Math.max(0, Math.min(TASKS.length - 1, idx + (k === "j" ? 1 : -1)));
+    state.selectedKey = TASKS[next].key;
+    render();
+  } else if (k === "x") { toggleMark(state.selectedKey); }
+  else if (k === "v") { toggleCompare(); }
+  else if (k === "f") { openModal("fork"); }
+  else if (k === "p") { openModal("promote"); }
+  else if (k === "s") { openModal("split"); }
+  else if (k === "a") { openModal("accept"); }
+  else if (k === "m") { openModal("merge"); }
+  else if (k === "R") { openModal("return"); }
+  else if (k === "C") { openModal("close"); }
+  else if (k === "1" || k === "2") {
+    if (state.compareOpen) {
+      if (k === "1") state.leftIdx = state.railCur;
+      else state.rightIdx = state.railCur;
+      renderCompare();
+    }
+  } else if (k === " ") {
+    if (state.compareOpen) {
+      e.preventDefault();
+      const it = getCompareItems()[state.railCur];
+      if (it) toggleStar(it.id);
+    }
+  }
+});
+
+render();
+</script>
+</body>
+</html>

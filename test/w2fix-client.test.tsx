@@ -1,0 +1,594 @@
+// @vitest-environment happy-dom
+// @vitest-environment-options {"url":"http://localhost:4317/"}
+// w2fix_client: the wave-2 review's client findings (C2, C4..C10), each on the real projector +
+// Hono app (test/fsj1a-stack.ts) over a REAL mu DB (calls registered / finished through the mu
+// SDK) or real pi transcripts and the real session reader, with CLI writes faked at the argv
+// boundary.
+
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
+import {
+  addNote,
+  addTask,
+  ensureWorkstream,
+  finishDelegate,
+  markDelegate,
+  openDb,
+  registerDelegateCall,
+} from "@mu-crew/mu";
+import { act } from "react";
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { App } from "../src/client/App";
+import { SHELF_POLL_MS } from "../src/client/components/ForkDialog";
+import { ThreadReviewBar } from "../src/client/components/ReviewGestures";
+import { ThreadView } from "../src/client/views/ThreadView";
+import type { Exec, ExecOutcome } from "../src/server/actions.js";
+import { createMuAdapter } from "../src/server/adapters/mu.js";
+import { createSessionAdapter } from "../src/server/adapters/session/index.js";
+import type { SpawnArm } from "../src/server/fork.js";
+import type { Git } from "../src/server/landing.js";
+import { createSplitLauncher, type SplitLauncher } from "../src/server/split.js";
+import { formatLaunch } from "../src/shared/conventions.js";
+import type { ActionResult, DecisionSubmission } from "../src/shared/types";
+import {
+  click,
+  key,
+  keys,
+  mount,
+  q,
+  settle,
+  stack,
+  stubEventSource,
+  type,
+  unmount,
+  until,
+} from "./fsj1a-stack.js";
+import { cleanupTmp, mkTmp } from "./tmp.js";
+
+afterAll(cleanupTmp);
+const closers: (() => void | Promise<void>)[] = [];
+beforeEach(() => {
+  localStorage.clear();
+  stubEventSource();
+  window.location.hash = "#/goal/w/g";
+});
+afterEach(async () => {
+  await unmount();
+  for (const c of closers.splice(0).reverse()) await c();
+  vi.unstubAllGlobals();
+});
+
+const CALLER = "mural:w2fix-test";
+
+function muLive() {
+  const dir = mkTmp("mural-w2fix-");
+  const path = `${dir}/mu.db`;
+  const db = openDb({ path });
+  ensureWorkstream(db, "w");
+  const mu = createMuAdapter({ dbPath: path });
+  const env = {
+    PATH: process.env.PATH,
+    HOME: process.env.HOME,
+    MU_DB_PATH: path,
+    MU_STATE_DIR: dir,
+  };
+  closers.push(() => {
+    mu.close();
+    db.close();
+  });
+  return { db, mu, env };
+}
+
+/** The stack over the real DB only: the Goal's notes are mural's, written as `mu task note`. */
+function realStack(m: ReturnType<typeof muLive>, goalNotes: string[]) {
+  for (const text of goalNotes) addNote(m.db, "g", text, { workstream: "w", author: "mural" });
+  const s = stack({ tasks: [], mu: m.mu, muEnv: m.env });
+  closers.push(() => s.projector.close());
+  s.route();
+  return s;
+}
+
+/** A finished `s` wave in mu: wave `w1` of mural's caller, recorded on the Goal w/g. */
+function finishedWave(db: ReturnType<typeof openDb>) {
+  const answers: Record<string, string> = {
+    "w-w1-a": "VERDICT: CONFIRMED\nangle A holds",
+    "w-w1-b": "angle B: no verdict line here",
+  };
+  for (const [callId, text] of Object.entries(answers)) {
+    registerDelegateCall(db, {
+      callId,
+      caller: CALLER,
+      workstream: "w",
+      wave: "w1",
+      request: { text: `check ${callId}`, label: callId.slice(-1) },
+      record: { workstream: "w", task: "g" },
+    });
+    markDelegate(db, callId, "starting");
+    markDelegate(db, callId, "running", { agent: `d-${callId}` });
+    finishDelegate(db, callId, { outcome: "done", text, author: `d-${callId}`, record: false });
+  }
+  return answers;
+}
+/** What `s` writes: one exact delegate: slot per minted call id. */
+const waveLaunch = () =>
+  formatLaunch({
+    set: "w1",
+    kind: "wave",
+    source: "task:w/g",
+    checkout: { kind: "none" },
+    slots: ["delegate:w-w1-a", "delegate:w-w1-b"],
+  });
+
+describe("C2 (after w2fix2): a wave: slot from another launcher is one candidate", () => {
+  it("one row with the wave's aggregate state; the preview lists its calls and hashes nothing", async () => {
+    const m = muLive();
+    addTask(m.db, { localId: "g", workstream: "w", title: "g" });
+    finishedWave(m.db);
+    const ref = `wave:${CALLER}/w/w1`;
+    const s = realStack(m, [
+      formatLaunch({
+        set: "w1",
+        kind: "wave",
+        source: "task:w/g",
+        checkout: { kind: "none" },
+        slots: [ref],
+      }),
+    ]);
+    await mount(<App />);
+    await s.tick();
+    await until(() => !!q('[data-set="w1"]'));
+    await key("v");
+    await until(() => !!q('[data-join-review="w1"]'));
+    expect(document.querySelectorAll("[data-join-row]")).toHaveLength(1);
+    expect(q(`[data-join-row="${ref}"] [data-state]`)?.textContent).toBe("available");
+    expect(q("[data-join-member]")).toBeNull();
+    await key("Enter");
+    await until(() => !!q("[data-preview-members]"));
+    expect(q("[data-preview-members]")?.textContent).toContain("w-w1-a");
+    expect(q("[data-preview-members]")?.textContent).toContain("w-w1-b");
+    expect(q("[data-preview-missing]")).toBeNull();
+
+    // Record: the decision names the wave ref once, with no evidence (nothing was shown frozen).
+    const posted: string[] = [];
+    const routed = globalThis.fetch;
+    vi.stubGlobal("fetch", async (input: string, init?: RequestInit) => {
+      if (String(input).endsWith("/api/actions/join")) posted.push(String(init?.body));
+      return routed(input, init);
+    });
+    await type("Rationale", "the wave holds");
+    await keys("y", "a");
+    await until(() => posted.length === 1);
+    const j = JSON.parse(posted[0] as string) as DecisionSubmission;
+    expect(j.dispositions.map((e) => [e.verdict, e.ref])).toEqual([["keep", ref]]);
+    expect(j.evidence).toEqual([]);
+    await until(() => !!q("[data-join-result]"));
+    expect(q("[data-join-result]")?.getAttribute("role")).toBe("status");
+    // Written by the real `mu` CLI (a typed decision on this v15 mu): it reads back from mu.
+    await s.tick();
+    await until(() => !!q('[data-set="w1"] [data-set-decision]'));
+  }, 60_000);
+});
+
+// ---- shared helpers for the remaining findings -------------------------------------------
+
+/** Wrap the routed fetch: record POST bodies by path; `hold` paths wait for `release()`. */
+function tapFetch(hold: string[] = []) {
+  const routed = globalThis.fetch;
+  const posts: { path: string; body: Record<string, unknown> }[] = [];
+  const gates: (() => void)[] = [];
+  const gets: string[] = [];
+  vi.stubGlobal("fetch", async (input: string, init?: RequestInit) => {
+    const path = String(input);
+    if (init?.method === "POST") {
+      posts.push({ path, body: JSON.parse(String(init.body ?? "{}")) });
+      if (hold.some((h) => path.endsWith(h)))
+        await new Promise<void>((r) => {
+          gates.push(r);
+        });
+    } else gets.push(path);
+    return routed(input, init);
+  });
+  const release = () => {
+    for (const g of gates.splice(0)) g();
+  };
+  return { posts, gets, release };
+}
+const repeatKey = (k: string) =>
+  act(async () => {
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, repeat: true }));
+  });
+const cancelableKey = async (k: string) => {
+  const e = new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true });
+  await act(async () => {
+    window.dispatchEvent(e);
+  });
+  return e;
+};
+
+async function waveGoal() {
+  const m = muLive();
+  addTask(m.db, { localId: "g", workstream: "w", title: "g" });
+  finishedWave(m.db);
+  const s = realStack(m, [waveLaunch()]);
+  return { ...m, s };
+}
+
+describe("C5: closing Join Review clears the App's goal.review", () => {
+  it("J on Next, Esc, open a task, Esc back: the review stays closed", async () => {
+    const { s } = await waveGoal();
+    await mount(<App />);
+    await s.tick();
+    await until(() => !!q('[data-set="w1"]'));
+    await keys("g", "n");
+    await until(() => !!q('[data-set-card="w1"]'));
+    await key("J");
+    await until(() => !!q('[data-join-review="w1"]'));
+    await key("Escape");
+    await settle();
+    expect(q("[data-join-review]")).toBeNull();
+    await key("Enter");
+    await until(() => window.location.hash.startsWith("#/task/"));
+    await key("Escape");
+    await until(() => !!q("[data-goal-view]"));
+    await settle();
+    expect(q("[data-join-review]")).toBeNull();
+  }, 60_000);
+});
+
+describe("C6: R has an in-flight guard and ignores key repeat", () => {
+  it("Join Review: a held or double-tapped R posts one relay until it settles", async () => {
+    const { s } = await waveGoal();
+    await mount(<App />);
+    await s.tick();
+    await until(() => !!q('[data-set="w1"]'));
+    await key("v");
+    await until(() => !!q('[data-join-review="w1"]'));
+    const t = tapFetch(["/api/actions/relay"]);
+    await key("R");
+    await repeatKey("R");
+    await key("R");
+    await settle();
+    expect(t.posts.filter((p) => p.path.endsWith("/relay"))).toHaveLength(1);
+    t.release();
+    await until(() => !q("[data-relay-result]")?.textContent?.startsWith("relaying"));
+    await repeatKey("R");
+    await settle();
+    expect(t.posts.filter((p) => p.path.endsWith("/relay"))).toHaveLength(1);
+    await key("R");
+    await settle();
+    expect(t.posts.filter((p) => p.path.endsWith("/relay"))).toHaveLength(2);
+    t.release();
+    await settle();
+  }, 60_000);
+
+  it("Thread: a held or double-tapped R posts one relay until it settles", async () => {
+    const gates: (() => void)[] = [];
+    const sent: unknown[] = [];
+    const post = async (_p: string, body: unknown) => {
+      sent.push(body);
+      await new Promise<void>((r) => {
+        gates.push(r);
+      });
+      return { ok: true, code: "ok" } as const;
+    };
+    const ARM = "pi:0b0b0b0b-0000-4000-8000-000000000002";
+    await mount(
+      <ThreadReviewBar
+        sessionKey={ARM}
+        tree={{
+          harness: "pi",
+          activeLeafId: null,
+          nodes: {},
+          forkedFrom: { sessionKey: "pi:0a0a0a0a-0000-4000-8000-000000000001", sessionRef: "/s" },
+        }}
+        post={post}
+      />,
+    );
+    await key("R");
+    await repeatKey("R");
+    await key("R");
+    await settle();
+    expect(sent).toHaveLength(1);
+    for (const g of gates.splice(0)) g();
+    await settle();
+    await repeatKey("R");
+    expect(sent).toHaveLength(1);
+    await key("R");
+    await settle();
+    expect(sent).toHaveLength(2);
+    for (const g of gates.splice(0)) g();
+    await settle();
+  });
+});
+
+describe("C10: the murmur chip filters set cards", () => {
+  it("Next under source=murmur shows no mu Goal set cards", async () => {
+    const { s } = await waveGoal();
+    await mount(<App />);
+    await s.tick();
+    await until(() => !!q('[data-set="w1"]'));
+    await keys("g", "n");
+    await until(() => !!q('[data-set-card="w1"]'));
+    const chip = [...document.querySelectorAll("button")].find((b) => b.textContent === "murmur");
+    if (!chip) throw new Error("no murmur chip");
+    await act(async () => chip.click());
+    await settle();
+    expect(q('[data-set-card="w1"]')).toBeNull();
+  }, 60_000);
+});
+
+describe("C7: dialogs take focus on open; f on the Goal board is consumed", () => {
+  it("SplitLaunchModal focuses its first control on s", async () => {
+    const { s } = await waveGoal();
+    await mount(<App />);
+    await s.tick();
+    await until(() => !!q("[data-goal-view]"));
+    const e = await cancelableKey("s");
+    await until(() => !!q("[data-write-modal=split-launch]"));
+    expect(e.defaultPrevented).toBe(true);
+    expect(q("[data-write-modal=split-launch]")?.contains(document.activeElement)).toBe(true);
+  }, 60_000);
+
+  it("f on the Goal board calls preventDefault", async () => {
+    const { s } = await waveGoal();
+    await mount(<App />);
+    await s.tick();
+    await until(() => !!q("[data-goal-view]"));
+    const e = await cancelableKey("f");
+    expect(e.defaultPrevented).toBe(true);
+  }, 60_000);
+});
+
+// ---- fork: a real pi source transcript, the real session reader, the spawner at the seam ----
+
+const SRC = "11111111-2222-4333-8444-555555555555";
+const T = "2026-11-28T00:00:00Z";
+const line = (o: unknown) => `${JSON.stringify(o)}\n`;
+const msg = (id: string, parentId: string | null, role: string, text: string) => ({
+  type: "message",
+  id,
+  parentId,
+  timestamp: T,
+  message: { role, content: [{ type: "text", text }] },
+});
+
+function forkSetup(o: { fail?: (arm: SpawnArm, n: number) => boolean } = {}) {
+  const dir = mkTmp("mural-w2fix-fork-");
+  const files = new Map<string, string>();
+  const src = join(dir, `2026-11-28T00-00-00-000Z_${SRC}.jsonl`);
+  writeFileSync(
+    src,
+    [
+      { type: "session", version: 3, id: SRC, timestamp: T, cwd: dir },
+      msg("e1", null, "user", "plan it"),
+      msg("e2", "e1", "assistant", "here is a plan"),
+    ]
+      .map(line)
+      .join(""),
+  );
+  files.set(SRC, src);
+  const spawned: SpawnArm[] = [];
+  const started: string[] = [];
+  const s = stack({
+    tasks: [{ id: "a", status: "OPEN" }],
+    session: createSessionAdapter(),
+    resolveSessionFile: (id) => files.get(id),
+    app: {
+      fork: {
+        env: { MU_MUX: "rex" },
+        initiator: "mural:test",
+        spawn: async (arm): Promise<ActionResult> => {
+          spawned.push(arm);
+          if (o.fail?.(arm, spawned.length - 1))
+            return { ok: false, code: "failed", message: "pane refused" };
+          started.push(arm.uuid);
+          return { ok: true, code: "ok", data: { agent: { name: "fork" } } };
+        },
+        navigate: async (n): Promise<ActionResult> => ({
+          ok: true,
+          code: "ok",
+          data: { entryId: n.entryId, state: "busy" },
+        }),
+      },
+    },
+  });
+  // mu's agent rows: one per arm whose pane this fake started (`--session-id <uuid>`).
+  s.f.mu.readSessionAgents = async (id) => ({
+    health: { status: "ok" },
+    data: started.filter((u) => u === id).map(() => ({ name: "fork", workstream: "w" })),
+  });
+  closers.push(() => s.projector.close());
+  s.route();
+  /** pi wrote a child: header lineage to the source, the source entries copied. */
+  const child = (uuid: string) => {
+    const f = join(dir, `2026-11-28T00-01-00-000Z_${uuid}.jsonl`);
+    writeFileSync(
+      f,
+      [
+        { type: "session", version: 3, id: uuid, timestamp: T, cwd: dir, parentSession: src },
+        msg("e1", null, "user", "plan it"),
+        msg("e2", "e1", "assistant", "here is a plan"),
+        msg("c1", "e2", "user", "try A"),
+      ]
+        .map(line)
+        .join(""),
+    );
+    files.set(uuid, f);
+  };
+  return { s, spawned, child };
+}
+const typeArea = (label: string, value: string) =>
+  act(async () => {
+    const el = q(`[aria-label="${label}"]`) as HTMLTextAreaElement | null;
+    if (!el) throw new Error(`no textarea ${label}`);
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set?.call(el, value);
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+async function openForkOnThread() {
+  await mount(<ThreadView sessionKey={`pi:${SRC}`} />);
+  await until(() => !!q("[data-fork-open]"));
+  await click("[data-fork-open]");
+  await until(() => !!q("[data-fork-mux]")?.textContent?.includes("rex"));
+  await type("Workstream", "w");
+  await typeArea("Arm 1 prompt", "try A");
+  await typeArea("Arm 2 prompt", "try B");
+}
+
+describe("C7: ForkDialog focuses its first control on open", () => {
+  it("focus moves into the dialog, never left on the ⑂ button behind it", async () => {
+    forkSetup();
+    await mount(<ThreadView sessionKey={`pi:${SRC}`} />);
+    await until(() => !!q("[data-fork-open]"));
+    (q("[data-fork-open]") as HTMLButtonElement).focus();
+    await click("[data-fork-open]");
+    await until(() => !!q("[data-write-modal=fork]"));
+    expect(q("[data-write-modal=fork]")?.contains(document.activeElement)).toBe(true);
+  }, 60_000);
+});
+
+describe("C4: the Context shelf re-reads an unpinned arm until observed", () => {
+  it("an arm whose transcript appears after the fork turns solid without leaving the thread", async () => {
+    const { spawned, child } = forkSetup();
+    const t = tapFetch();
+    await openForkOnThread();
+    await click("[data-fork-submit]");
+    await until(() => !!q("[data-fork-result]"));
+    await key("Escape");
+    await until(() => !q("[data-write-modal=fork]"));
+    const uuid = spawned[0]?.uuid as string;
+    const row = () => q(`[data-shelf-fork="pi:${uuid}"]`);
+    await until(() => !!row()?.querySelector("[data-launch-requested]"));
+    // pi flushes the child's transcript only now (after the shelf's first read 404ed).
+    child(uuid);
+    await until(() => !!row() && !row()?.querySelector("[data-launch-requested]"), 20_000);
+    expect(row()?.textContent).toContain(`⑂ pi:${uuid}`);
+    const reads = () => t.gets.filter((g) => g.includes(encodeURIComponent(`pi:${uuid}`))).length;
+    const n = reads();
+    expect(n).toBeGreaterThan(1);
+    // Observed: no more re-reads.
+    await act(async () => new Promise((r) => setTimeout(r, SHELF_POLL_MS + 200)));
+    expect(reads()).toBe(n);
+  }, 60_000);
+});
+
+describe("C9: Fork is disabled after a submit; a partial failure retries the failed arms", () => {
+  it("one submit; retry re-posts the same request id and the server re-spawns only the failed arm", async () => {
+    let failedOnce = false;
+    const { spawned } = forkSetup({
+      fail: (_arm, n) => {
+        if (n !== 1 || failedOnce) return false;
+        failedOnce = true;
+        return true;
+      },
+    });
+    const t = tapFetch();
+    await openForkOnThread();
+    await click("[data-fork-submit]");
+    await until(() => !!q("[data-fork-result]"));
+    expect(q('[data-fork-arm="failed"]')).not.toBeNull();
+    expect((q("[data-fork-submit]") as HTMLButtonElement).disabled).toBe(true);
+    // The real fork route (w2fix_fork) echoes the request id, so a retry is offered.
+    await until(() => !!q("[data-fork-retry]"));
+    await click("[data-fork-retry]");
+    await settle();
+    const forks = t.posts.filter((p) => p.path.endsWith("/api/actions/fork"));
+    expect(forks).toHaveLength(2);
+    const [first, retry] = forks;
+    expect(typeof first?.body.requestId).toBe("string");
+    // The same request, marked an explicit Retry (a restarted server refuses it, slice 4).
+    expect(retry?.body).toEqual({ ...first?.body, retry: true });
+    // Server side: arm A once, arm B twice (failed, then retried) under its original uuid.
+    expect(spawned).toHaveLength(3);
+    expect(spawned[2]?.uuid).toBe(spawned[1]?.uuid);
+  }, 60_000);
+});
+
+describe("C8: GoalView shows the split runner's errors for this Goal", () => {
+  it("a wave whose runs exit 71 (nested sandbox) shows the error on the Goal after the modal closes", async () => {
+    const { db, mu, env } = muLive();
+    addTask(db, { localId: "g", workstream: "w", title: "g" });
+    const REPO = "/tmp/w2fix-repo";
+    const git: Git = async (_r, args) =>
+      args[1] === "--show-toplevel" ? { code: 0, stdout: `${REPO}\n` } : { code: 1, stdout: "" };
+    const ok = (data: unknown = {}): ExecOutcome => ({
+      code: 0,
+      stdout: JSON.stringify({ ok: true, data }),
+      stderr: "",
+    });
+    const flag = (a: string[], f: string) => a[a.indexOf(f) + 1] as string;
+    let releaseRun = () => {};
+    const runGate = new Promise<void>((r) => {
+      releaseRun = r;
+    });
+    const exec: Exec = async (_file, a, opts) => {
+      if (a[0] === "task" && a[1] === "note") {
+        const text = (opts.input ?? "").replace(/\n+$/, "");
+        addNote(db, a[2] as string, text, { workstream: "w", author: flag(a, "--author") });
+        return ok();
+      }
+      if (a[0] === "delegates" && a[1] === "register") {
+        registerDelegateCall(db, {
+          callId: a[2] as string,
+          caller: flag(a, "--caller"),
+          workstream: flag(a, "-w"),
+          wave: flag(a, "--wave"),
+          request: { text: opts.input ?? "", label: flag(a, "--label"), cwd: flag(a, "--cwd") },
+          record: { workstream: "w", task: "g" },
+        });
+        return ok({ created: true });
+      }
+      if (a[0] === "delegates" && a[1] === "run") {
+        await runGate;
+        return {
+          code: 71,
+          stdout: "",
+          stderr: "sandbox-exec: sandbox_apply: Operation not permitted",
+        };
+      }
+      throw new Error(`unexpected mu ${a.join(" ")}`);
+    };
+    let launcher: SplitLauncher | null = null;
+    const st = stack({
+      tasks: [],
+      mu,
+      muEnv: env,
+      split: (m) => {
+        launcher = createSplitLauncher({
+          mu: m,
+          exec,
+          git,
+          caller: CALLER,
+          env: {},
+          cap: 2,
+          pollMs: 0,
+        });
+        return launcher;
+      },
+    });
+    closers.push(async () => {
+      await launcher?.stop();
+      st.projector.close();
+    });
+    st.route();
+    await mount(<App />);
+    await st.tick();
+    await until(() => !!q("[data-goal-view]"));
+    await key("s");
+    await until(() => !!q("[data-write-modal=split-launch]"));
+    await type("Set label", "w1");
+    await type("Repo", REPO);
+    await typeArea("Parts", "a: angle A\nb: angle B");
+    await click("[data-write-modal=split-launch] [data-submit]");
+    await until(() => !!q("[data-write-modal=split-launch] [role=status]"));
+    await key("Escape");
+    await until(() => !q("[data-write-modal=split-launch]"));
+    // The runs fail only after the modal is gone (the runner is asynchronous).
+    releaseRun();
+    await until(() => launcher?.status().waves.errors["w-w1-a"] !== undefined);
+    await until(() => !!q("[data-goal-split-errors]"), 20_000);
+    const box = q("[data-goal-split-errors]");
+    expect(box?.textContent).toContain("w-w1-a");
+    expect(box?.textContent).toContain("nested sandbox");
+    expect(box?.getAttribute("role")).toBe("alert");
+  }, 60_000);
+});

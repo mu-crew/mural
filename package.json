@@ -1,23 +1,69 @@
 {
   "name": "@mu-crew/mural",
-  "version": "1.0.0",
-  "description": "T3 Code visual workflow recipes for mu (status, triage, split/fork, join review, landing)",
-  "keywords": ["pi-package", "mu", "t3code", "skills", "workflows"],
+  "version": "0.7.0",
+  "description": "Localhost web control plane over mu and murmur: attention triage, workstream DAG, rich thread viewer.",
   "type": "module",
   "license": "MIT",
   "repository": "https://github.com/mu-crew/mural.git",
-  "homepage": "https://github.com/mu-crew/mural#readme",
-  "bugs": "https://github.com/mu-crew/mural/issues",
-  "files": ["skills", "prompts", "README.md"],
+  "files": [
+    "dist",
+    "docs/usage.md",
+    "docs/goal-workflow.md",
+    "docs/images"
+  ],
   "publishConfig": {
     "access": "public",
     "registry": "https://registry.npmjs.org/"
   },
-  "pi": {
-    "skills": ["./skills"],
-    "prompts": ["./prompts/*.md"]
+  "engines": {
+    "node": ">=22.14 <27"
+  },
+  "bin": {
+    "mural": "dist/cli.js"
   },
   "scripts": {
-    "test": "node --test"
+    "build": "tsup && vite build",
+    "prepack": "npm run build",
+    "dev": "vite",
+    "test": "vitest run",
+    "lint": "biome check src test *.config.ts package.json tsconfig.json biome.json",
+    "lint:fix": "biome check --write src test *.config.ts",
+    "typecheck": "tsc --noEmit",
+    "check": "npm run typecheck && npm run lint && npm run test && npm run build"
+  },
+  "dependencies": {
+    "@base-ui/react": "^1.9.0",
+    "@dagrejs/dagre": "^3.0.0",
+    "@hono/node-server": "^1.19.0",
+    "@mu-crew/mu": "latest",
+    "@mu-crew/murmur": "latest",
+    "@shadcn/react": "^0.3.1",
+    "@xyflow/react": "^12.8.0",
+    "better-sqlite3": "^13.0.3",
+    "clsx": "^2.1.1",
+    "commander": "^15.0.0",
+    "hono": "^4.9.0",
+    "lucide-react": "^1.89.0",
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0",
+    "react-markdown": "^10.1.0",
+    "remark-gfm": "^4.0.1",
+    "shiki": "^3.12.0",
+    "streamdown": "^2.8.2",
+    "tailwind-merge": "^3.7.3"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.5.14",
+    "@tailwindcss/vite": "^4.1.0",
+    "@types/node": "^22.10.0",
+    "@types/react": "^19.2.0",
+    "@types/react-dom": "^19.2.0",
+    "@vitejs/plugin-react": "^5.0.0",
+    "happy-dom": "^21.0.4",
+    "tailwindcss": "^4.1.0",
+    "tsup": "^8.5.1",
+    "typescript": "^5.9.0",
+    "vite": "^7.1.0",
+    "vitest": "^3.2.0"
   }
 }

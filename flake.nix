@@ -1,5 +1,5 @@
 {
-  description = "mural: T3 Code visual workflow recipes for mu.";
+  description = "mural: Localhost web control plane over mu and murmur.";
 
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
 
@@ -11,32 +11,41 @@
       mural-package =
         {
           lib,
-          stdenvNoCC,
+          buildNpmPackage,
+          nodejs_26,
+          python3,
         }:
-        stdenvNoCC.mkDerivation {
+        buildNpmPackage {
           pname = "mural";
           version = packageJson.version;
 
-          src = ./.;
+          nodejs = nodejs_26;
 
-          dontBuild = true;
+          src = lib.fileset.toSource {
+            root = ./.;
+            fileset = lib.fileset.unions [
+              ./src
+              ./docs
+              ./package.json
+              ./package-lock.json
+              ./tsconfig.json
+              ./tsup.config.ts
+              ./vite.config.ts
+              ./README.md
+            ];
+          };
 
-          installPhase = ''
-            runHook preInstall
-            dest=$out/share/pi/mural
-            mkdir -p $dest
-            install -m 644 package.json README.md $dest/
-            for d in skills prompts; do
-              if [ -d "$d" ]; then cp -r "$d" $dest/; fi
-            done
-            runHook postInstall
-          '';
+          npmDepsFetcherVersion = 2;
+          npmDepsHash = "sha256-MIPvsOrjolNqIbyPu8x9zmAxFVOMws3EmJVl7RUWAHE=";
+
+          nativeBuildInputs = [ python3 ];
 
           meta = {
-            description = "T3 Code visual workflow recipes for mu";
+            description = "Localhost web control plane over mu and murmur";
             homepage = "https://github.com/mu-crew/mural";
             license = lib.licenses.mit;
-            platforms = lib.platforms.all;
+            mainProgram = "mural";
+            platforms = lib.platforms.unix;
           };
         };
 
@@ -60,6 +69,7 @@
             packages = [
               pkgs.nodejs_26
               pkgs.git
+              pkgs.python3
             ];
           };
         }
