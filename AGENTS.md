@@ -1,11 +1,13 @@
 # mural (`@mu-crew/mural`)
 
-Localhost web control plane over `@mu-crew/mu` and `@mu-crew/murmur`. Spec: `docs/specs/2026-11-26-mural.md`.
+Pure-recipe Pi package: markdown skills and prompts for T3 Code visual `mu` workflows. Spec: `docs/specs/2026-12-12-mural-t3-recipes.md`. The v0.x web app is tag `v0.7.0`.
 
-Rules: never raw SQL against mu/murmur DBs (SDK reads, CLI writes); never paper over upstream gaps; bind 127.0.0.1 only.
+Rules: no web stack, no build step, no runtime code or dependencies. Recipes use `mu` CLI, read-only `mu sql --all` and read-only `git`; never instruct raw writes to mu's DB.
+
+## Layout
+
+`skills/mural/SKILL.md` (≤ 500 words), `skills/mural/recipes/*.md` (≤ 400 words each), `prompts/mural-*.md` (≤ 80 words each), `test/*.test.mjs`.
 
 ## Gates
 
-- Install: `npm ci` uses the mirror in `.npmrc`. The mu and murmur SDKs come from npm; some tests also use the installed `mu` CLI on `PATH`.
-- `npm run check` = `typecheck` (tsc) + `lint` (biome check) + `test` (vitest run) + `build` (tsup + vite build). Must exit 0.
-- `npm run lint:fix` to autoformat.
+`npm test` (= `node --test`) must exit 0. It checks word budgets, frontmatter and recipe/prompt link integrity. CI runs the same plus `nix flake check`.
