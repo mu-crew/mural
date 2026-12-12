@@ -35,6 +35,8 @@ const parseFm = (fm) => {
       assert.ok(v.endsWith("]"), `unclosed bracket: ${l}`);
     } else if (/^\{/.test(v)) {
       assert.ok(v.endsWith("}"), `unclosed brace: ${l}`);
+    } else if (!/^[>|][+-]?$/.test(m[2].trim())) {
+      assert.ok(!/:\s/.test(v), `unquoted colon in YAML value: ${l}`);
     }
     assert.ok(v.length > 0, `empty value: ${m[1]}`);
     out[m[1]] = v;
@@ -75,7 +77,7 @@ test("recipe links are bidirectional", () => {
   for (const r of recipes) {
     assert.ok(links.includes(`recipes/${r}`), `SKILL.md has no markdown link to recipes/${r}`);
   }
-  for (const l of links.filter((l) => l.startsWith("recipes/"))) {
+  for (const l of links.filter((l) => !/^https?:\/\//.test(l) && !l.startsWith("#"))) {
     assert.ok(existsSync(join(root, "skills/mural", l)), `SKILL.md -> broken ${l}`);
   }
   assert.deepEqual(
@@ -86,7 +88,7 @@ test("recipe links are bidirectional", () => {
   for (const p of prompts) {
     assert.match(p, /^mural-[\w-]+\.md$/, `${p} naming`);
     const name = p.replace(/^mural-/, "");
-    const refs = [...read(`prompts/${p}`).matchAll(/recipes\/([\w.-]+\.md)/g)].map((m) => m[1]);
+    const refs = [...read(`prompts/${p}`).matchAll(/recipes\/([^\s`'"()]+)/g)].map((m) => m[1]);
     assert.deepEqual([...new Set(refs)], [name], `${p} must reference only recipes/${name}`);
   }
   for (const r of recipes) {

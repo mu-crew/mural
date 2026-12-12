@@ -6,8 +6,8 @@
 ## Data to gather
 - `mu task list -w <ws> --all --json`
 - `mu agent list -w <ws> --json`
-- `mu state -w <ws> --json` (active waves, current caller only; for all callers use `mu sql --all` on `delegate_calls` grouped by `caller, wave`)
-- `mu delegates tally -w <delegate-ws> --wave <label> --json`; delegates default to `-w scratch`. Tally aggregates across callers sharing `(ws, wave)`; filter by `caller` to disambiguate.
+- `mu state -w <ws> --json` (active waves, current caller only; for all callers join `delegate_calls dc JOIN tasks t ON t.id = dc.task_id` grouped by `dc.caller, t.wave`)
+- `mu delegates tally -w <delegate-ws> --wave <label> --json` (`-w` required; delegates usually run in `scratch`). Tally aggregates all callers sharing `(ws, wave)`; disambiguate via `mu delegates list -w <delegate-ws> --caller <caller> --json` or filter `delegate_calls` by `dc.caller` first.
 - `mu log -w <ws> --json`
 - `mu decision list <goal-id> -w <ws> --json`, `mu landing list <unit-id> -w <ws> --json`
 - `mu sql --all` for `task_edges`, `task_notes`, `worktrees(path, agent, workstream, root, base, target_ref)` and `human_needs`; join `workstreams w` and filter `w.torn_down_at IS NULL`.

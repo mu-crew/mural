@@ -10,8 +10,8 @@
   - open `human_needs`
   - `OPEN/triage` finding tasks
   - completed `delegate_calls` waves
-- Discover candidate sets independently: `delegate_calls` grouped by `caller, wave`; Goal blocking subtasks; pi `.jsonl` `parentSession` forks.
-- For each: `mu decision show <goal-id> -w <ws> --set <set-id> --json`; `state: "none"` = undecided.
+- Discover candidate sets independently: `delegate_calls dc JOIN tasks t ON t.id = dc.task_id` grouped by `dc.caller, t.wave`; Goal blocking subtasks; pi `.jsonl` `parentSession` forks.
+- For each: `mu decision show <goal-id> -w <ws> --set <set-id> --json`; check the matching candidate roster lane (`state: "none"` or no matching lane = undecided).
 - For an identified closed code unit: `mu landing list <unit-id> -w <ws> --json` (per-unit check, not a global unlanded scan).
 
 ## Invariants

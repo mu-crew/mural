@@ -7,7 +7,7 @@
 - `mu task list -w <ws> --all --json` plus `task_edges` (`mu sql --all`) for the Goal's blockers.
 - `mu landing list <unit-id> -w <ws> --json`
 - Live `worktrees(path, agent, workstream, root, base, target_ref)`.
-- Closed unit whose `worktrees` row was deleted: `mu sql --all` on `ops` (or `mu log --all --intent agent.close --full --json`; default `mu log` truncates). `ops.payload` is JSON text: landing fields nest under `$.landing` (`repo_root, target_ref, base_sha, head_sha, preserved_ref`), incarnation under `$.agent_id`. Match the claimant incarnation, not just agent name; if ambiguous, use rung 4 Unverified.
+- Closed unit whose `worktrees` row was deleted: `mu sql --all` on `ops WHERE intent = 'agent.close' AND json_valid(payload)` (some close rows have non-JSON payloads; for one full record use `mu log --seq <seq> --json`). `ops.payload` is JSON text: landing fields nest under `$.landing` (`repo_root, target_ref, base_sha, head_sha, preserved_ref`), incarnation under `$.agent_id`. Match the claimant incarnation, not just agent name; if ambiguous, use rung 4 Unverified.
 - Read-only git: `git --no-replace-objects -C <repo> ...` with `GIT_*` env scrubbed (`merge-base --is-ancestor`, `cherry`).
 
 ## Invariants

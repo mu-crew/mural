@@ -8,7 +8,7 @@ A wave, subtask set or fork set has finished and candidates need keep/drop/defer
 - `mu sql --all` for `delegate_calls` and `task_notes` (`report`, `verdict`); filter `w.torn_down_at IS NULL`.
 - Fork `.jsonl` headers (`parentSession`) and latest answers.
 - `mu decision list <goal-id> -w <ws> --json`; `mu decision show <goal-id> -w <ws> --set <set-id> --json`
-- `mu state` shows only the current caller's waves; use `mu sql --all` on `delegate_calls` grouped by `caller, wave`. Tally aggregates across callers sharing `(ws, wave)`; filter by `caller`.
+- `mu state` shows only the current caller's waves; for all callers join `delegate_calls dc JOIN tasks t ON t.id = dc.task_id` grouped by `dc.caller, t.wave`. `delegates tally` requires `-w` and aggregates across callers (no `--caller` flag); use `mu delegates list -w <delegate-ws> --caller <caller> --json` or filter `delegate_calls` before aggregating.
 - Per live candidate worktree: `git -C <wt> status --porcelain --untracked-files=all`
 
 ## Invariants
