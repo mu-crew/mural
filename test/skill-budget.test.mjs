@@ -13,7 +13,35 @@ const frontmatter = (s) => {
   assert.ok(m, "missing frontmatter");
   return m[1];
 };
-const hasKey = (fm, k) => new RegExp(`^${k}:\\s*\\S`, "m").test(fm);
+// Strict-enough parser: top-level `key: value` (value may be quoted, or `>-`/`|` block).
+const parseFm = (fm) => {
+  const out = {};
+  const lines = fm.split("\n");
+  for (let i = 0; i < lines.length; i++) {
+    const l = lines[i];
+    const m = l.match(/^([\w-]+):\s*(.*)$/);
+    assert.ok(m, `malformed frontmatter line: ${l}`);
+    let v = m[2].trim();
+    if (/^[>|][+-]?$/.test(v)) {
+      const body = [];
+      while (i + 1 < lines.length && /^\s+\S/.test(lines[i + 1])) body.push(lines[++i].trim());
+      v = body.join(" ");
+    }
+    if (/^["']/.test(v)) {
+      const q = v[0];
+      assert.ok(v.length > 1 && v.endsWith(q), `unclosed quote: ${l}`);
+      v = v.slice(1, -1);
+    } else if (/^\[/.test(v)) {
+      assert.ok(v.endsWith("]"), `unclosed bracket: ${l}`);
+    } else if (/^\{/.test(v)) {
+      assert.ok(v.endsWith("}"), `unclosed brace: ${l}`);
+    }
+    assert.ok(v.length > 0, `empty value: ${m[1]}`);
+    out[m[1]] = v;
+  }
+  return out;
+};
+const mdLinks = (s) => [...s.matchAll(/\[([^\]]+)\]\(([^)\s]+)\)/g)].map((m) => m[2]);
 
 const skill = read("skills/mural/SKILL.md");
 const recipes = ls("skills/mural/recipes");
@@ -33,23 +61,37 @@ test("word budgets", () => {
 });
 
 test("frontmatter", () => {
-  const fm = frontmatter(skill);
-  assert.ok(hasKey(fm, "name") && hasKey(fm, "description"));
+  const fm = parseFm(frontmatter(skill));
+  assert.ok(fm.name && fm.description);
   for (const p of prompts) {
-    const f = frontmatter(read(`prompts/${p}`));
-    assert.ok(hasKey(f, "description"), `${p} description`);
-    assert.ok(hasKey(f, "argument-hint"), `${p} argument-hint`);
+    const f = parseFm(frontmatter(read(`prompts/${p}`)));
+    assert.ok(f.description, `${p} description`);
+    assert.ok(f["argument-hint"], `${p} argument-hint`);
   }
 });
 
 test("recipe links are bidirectional", () => {
+  const links = mdLinks(skill);
   for (const r of recipes) {
-    assert.ok(skill.includes(`recipes/${r}`), `SKILL.md does not link ${r}`);
+    assert.ok(links.includes(`recipes/${r}`), `SKILL.md has no markdown link to recipes/${r}`);
   }
-  const sources = [["SKILL.md", skill], ...prompts.map((p) => [p, read(`prompts/${p}`)])];
-  for (const [name, text] of sources) {
-    for (const m of text.matchAll(/recipes\/([\w.-]+\.md)/g)) {
-      assert.ok(existsSync(join(root, "skills/mural/recipes", m[1])), `${name} -> missing ${m[1]}`);
+  for (const l of links.filter((l) => l.startsWith("recipes/"))) {
+    assert.ok(existsSync(join(root, "skills/mural", l)), `SKILL.md -> broken ${l}`);
+  }
+  assert.deepEqual(
+    prompts.map((p) => p.replace(/^mural-/, "")),
+    recipes,
+    "prompts and recipes must match 1:1 (mural-<name>.md <-> recipes/<name>.md)",
+  );
+  for (const p of prompts) {
+    assert.match(p, /^mural-[\w-]+\.md$/, `${p} naming`);
+    const name = p.replace(/^mural-/, "");
+    const refs = [...read(`prompts/${p}`).matchAll(/recipes\/([\w.-]+\.md)/g)].map((m) => m[1]);
+    assert.deepEqual([...new Set(refs)], [name], `${p} must reference only recipes/${name}`);
+  }
+  for (const r of recipes) {
+    for (const l of mdLinks(read(`skills/mural/recipes/${r}`)).filter((l) => l.endsWith(".md"))) {
+      assert.ok(existsSync(join(root, "skills/mural/recipes", l)), `${r} -> broken ${l}`);
     }
   }
 });
@@ -59,9 +101,12 @@ test("package.json paths and no dependencies", () => {
   for (const k of ["dependencies", "devDependencies", "peerDependencies", "optionalDependencies"]) {
     assert.equal(Object.keys(pkg[k] ?? {}).length, 0, k);
   }
-  for (const p of pkg.pi.skills) assert.ok(existsSync(join(root, p)), p);
+  for (const p of pkg.pi.skills) assert.ok(existsSync(join(root, p, "mural/SKILL.md")), p);
+  const matched = new Set();
   for (const p of pkg.pi.prompts) {
-    const dir = p.replace(/\/?\*.*$/, "");
-    assert.ok(existsSync(join(root, dir)), p);
+    const m = p.match(/^\.\/([\w-]+)\/\*(\.[\w]+)$/);
+    assert.ok(m, `unsupported prompts glob ${p}`);
+    for (const f of readdirSync(join(root, m[1]))) if (f.endsWith(m[2])) matched.add(f);
   }
+  assert.deepEqual([...matched].sort(), prompts, "pi.prompts glob must match exactly the prompt files");
 });

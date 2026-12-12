@@ -6,10 +6,10 @@
 ## Data to gather
 - `mu task list -w <ws> --all --json`
 - `mu agent list -w <ws> --json`
-- `mu state -w <ws> --json` (includes active waves)
-- `mu delegates tally -w <delegate-ws> --wave <label> --json`; delegates default to `-w scratch`.
+- `mu state -w <ws> --json` (active waves, current caller only; for all callers use `mu sql --all` on `delegate_calls` grouped by `caller, wave`)
+- `mu delegates tally -w <delegate-ws> --wave <label> --json`; delegates default to `-w scratch`. Tally aggregates across callers sharing `(ws, wave)`; filter by `caller` to disambiguate.
 - `mu log -w <ws> --json`
-- `mu decision list --json`, `mu landing list --json`
+- `mu decision list <goal-id> -w <ws> --json`, `mu landing list <unit-id> -w <ws> --json`
 - `mu sql --all` for `task_edges`, `task_notes`, `worktrees(path, agent, workstream, root, base, target_ref)` and `human_needs`; join `workstreams w` and filter `w.torn_down_at IS NULL`.
 - Only if diff stats are requested: `git -C <wt> diff --shortstat <base>...HEAD`.
 

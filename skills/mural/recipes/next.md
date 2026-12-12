@@ -5,13 +5,14 @@
 
 ## Data to gather
 - `mu workstream list --all --json`
-- Per live workstream: `mu state --json` or `mu agent list -w <ws> --json`. Never `agents.status` (always `'spawning'`).
+- `mu state --all --full --json`, or `mu agent list -w <ws> --json` per active workstream. Never `agents.status` (always `'spawning'`).
 - `mu sql --all`, joining `workstreams w` with `w.torn_down_at IS NULL`, for:
   - open `human_needs`
   - `OPEN/triage` finding tasks
   - completed `delegate_calls` waves
-- `mu decision list --json` to find undecided sets.
-- `mu landing list --json` to find closed code tasks not landed.
+- Discover candidate sets independently: `delegate_calls` grouped by `caller, wave`; Goal blocking subtasks; pi `.jsonl` `parentSession` forks.
+- For each: `mu decision show <goal-id> -w <ws> --set <set-id> --json`; `state: "none"` = undecided.
+- For an identified closed code unit: `mu landing list <unit-id> -w <ws> --json` (per-unit check, not a global unlanded scan).
 
 ## Invariants
 - **One card per undecided set**, never one per arm.
